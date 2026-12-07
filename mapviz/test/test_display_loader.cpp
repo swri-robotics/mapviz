@@ -29,7 +29,6 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
-#include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <functional>
