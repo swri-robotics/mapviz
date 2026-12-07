@@ -1928,38 +1928,30 @@ void Mapviz::DuplicateDisplay(QListWidgetItem * item)
   MapvizPluginPtr target_plugin = plugins_[item];
   ConfigItem * target_config_item = static_cast<ConfigItem *>(ui_.configs->itemWidget(item));
 
-  // - Save plugin config to a temporary string via an emitter
-  YAML::Emitter out;
-  out << YAML::BeginMap;
-  out << YAML::Key << "type" << YAML::Value << target_plugin->Type();
-  out << YAML::Key << "name" << YAML::Value << target_config_item->Name().toStdString();
-  out << YAML::Key << "config" << YAML::Value;
-  out << YAML::BeginMap;
-  out << YAML::Key << "visible" << YAML::Value << target_plugin->Visible();
-  out << YAML::Key << "collapsed" << YAML::Value << target_config_item->Collapsed();
-  target_plugin->SaveConfigPlugin(out, "");
-  out << YAML::EndMap;
-  out << YAML::EndMap;
+  DisplaySpec original;
+  original.type = target_plugin->Type();
+  original.name = target_config_item->Name().toStdString();
+  original.visible = target_plugin->Visible();
+  original.collapsed = target_config_item->Collapsed();
 
-  // - Create the new display via existing MapvizPlugin::LoadConfig interface
-  YAML::Node temp_node(out.c_str());
-  YAML::Node temp_config_node = temp_node["config"];
-  if (!temp_config_node) {
-    RCLCPP_ERROR(
-      node_->get_logger(), "Cannot duplicate plugin of type %s. Invalid config.",
-      target_plugin->Type().c_str());
-    return;
-  }
   try {
+    // The copy is saved and loaded against the same (empty) base path, so
+    // settings a plugin stores relative to the config file come back as they
+    // were.
+    const DisplaySpec copy = CopyDisplay(
+      original,
+      [&target_plugin](YAML::Emitter & out) {target_plugin->SaveConfigPlugin(out, "");});
+
     MapvizPluginPtr duplicate_plugin = CreateNewDisplay(
-      target_config_item->Name().toStdString(),
-      target_plugin->Type(),
-      target_plugin->Visible(),
-      target_config_item->Collapsed());
-    duplicate_plugin->LoadConfigPlugin(temp_config_node, "");
+      copy.name, copy.type, copy.visible, copy.collapsed);
+    duplicate_plugin->LoadConfigPlugin(copy.config, "");
     duplicate_plugin->DrawIcon();
   } catch (const pluginlib::LibraryLoadException & e) {
     RCLCPP_ERROR(node_->get_logger(), "%s", e.what());
+  } catch (const std::exception & e) {
+    RCLCPP_ERROR(
+      node_->get_logger(), "Cannot duplicate display %s of type %s: %s",
+      original.name.c_str(), original.type.c_str(), e.what());
   }
 }
 

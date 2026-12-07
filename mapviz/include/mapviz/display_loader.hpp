@@ -53,6 +53,7 @@ struct DisplaySpec
 
 /// Creates and configures one display.  May throw to report that it failed.
 using LoadDisplayFunction = std::function<void (const DisplaySpec & display)>;
+using SaveDisplayConfigFunction = std::function<void (YAML::Emitter & emitter)>;
 
 /**
  * Loads every entry of a config file's "displays" list with @p load_display.
@@ -87,6 +88,26 @@ std::vector<std::string> LoadDisplays(
 std::optional<YAML::Node> LoadConfigFile(
   const std::string & filename,
   const rclcpp::Logger & logger);
+
+/**
+ * Captures a display's current settings the way a config file stores them,
+ * so they can be loaded into a new display.
+ *
+ * The settings are written out and read back exactly as saving and loading a
+ * config file would, so the copy is read by the same code that reads a
+ * display from a file.
+ *
+ * @param[in] display     The display's type, name, visibility and collapsed
+ *                        state.  Its config is ignored.
+ * @param[in] save_config Writes the plugin's own settings into the display's
+ *                        config map.
+ * @return The display, with a config holding what @p save_config wrote.
+ * @throws YAML::Exception if @p save_config leaves the emitter in an error state
+ *         or writes something that can't be read back.
+ */
+DisplaySpec CopyDisplay(
+  const DisplaySpec & display,
+  const SaveDisplayConfigFunction & save_config);
 }  // namespace mapviz
 
 #endif  // MAPVIZ__DISPLAY_LOADER_HPP_

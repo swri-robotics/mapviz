@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -40,6 +41,7 @@
 #include <pluginlib/exceptions.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+using mapviz::CopyDisplay;
 using mapviz::DisplaySpec;
 using mapviz::LoadConfigFile;
 using mapviz::LoadDisplays;
@@ -297,4 +299,83 @@ TEST(ConfigFile, ReportsAFileThatIsNotAMapOfSettings)
   const ConfigFile file("- mapviz_plugins/grid\n- mapviz_plugins/path\n");
 
   EXPECT_FALSE(LoadConfigFile(file.Path(), kLogger));
+}
+
+DisplaySpec OdometryDisplay()
+{
+  DisplaySpec display;
+  display.type = "mapviz_plugins/odometry";
+  display.name = "wheel odometry";
+  display.visible = false;
+  display.collapsed = true;
+  return display;
+}
+
+TEST(CopyDisplay, KeepsThePluginsSettings)
+{
+  // Duplicating a display used to throw YAML::BadSubscript, which crashed
+  // mapviz (#1001): the settings were never parsed back into a map.
+  const DisplaySpec copy = CopyDisplay(
+    OdometryDisplay(), [](YAML::Emitter & out) {
+      out << YAML::Key << "topic" << YAML::Value << "/odom";
+      out << YAML::Key << "buffer_size" << YAML::Value << 250;
+      out << YAML::Key << "arrow_size" << YAML::Value << 12.5;
+      out << YAML::Key << "qos" << YAML::Value << YAML::BeginMap;
+      out << YAML::Key << "depth" << YAML::Value << 10;
+      out << YAML::EndMap;
+      out << YAML::Key << "frames" << YAML::Value << YAML::Flow << YAML::BeginSeq;
+      out << "map" << "odom";
+      out << YAML::EndSeq;
+    });
+
+  ASSERT_TRUE(copy.config.IsMap());
+  EXPECT_EQ("/odom", copy.config["topic"].as<std::string>());
+  EXPECT_EQ(250, copy.config["buffer_size"].as<int>());
+  EXPECT_DOUBLE_EQ(12.5, copy.config["arrow_size"].as<double>());
+  EXPECT_EQ(10, copy.config["qos"]["depth"].as<int>());
+  EXPECT_EQ(
+    (std::vector<std::string>{"map", "odom"}),
+    copy.config["frames"].as<std::vector<std::string>>());
+}
+
+TEST(CopyDisplay, KeepsTheDisplaysTypeNameAndState)
+{
+  const DisplaySpec copy = CopyDisplay(OdometryDisplay(), [](YAML::Emitter &) {});
+
+  EXPECT_EQ("mapviz_plugins/odometry", copy.type);
+  EXPECT_EQ("wheel odometry", copy.name);
+  EXPECT_FALSE(copy.visible);
+  EXPECT_TRUE(copy.collapsed);
+  // The plugin reads these from its config, as it does when loaded from a file.
+  ASSERT_TRUE(copy.config.IsMap());
+  EXPECT_FALSE(copy.config["visible"].as<bool>());
+  EXPECT_TRUE(copy.config["collapsed"].as<bool>());
+}
+
+TEST(CopyDisplay, KeepsStringsThatLookLikeYaml)
+{
+  const std::vector<std::string> values = {
+    "a: b", "- item", "{x: 1}", "#ff0000", "'quoted'", "two\nlines", "", "true"};
+
+  DisplaySpec display = OdometryDisplay();
+  display.name = "name: with a colon";
+  const DisplaySpec copy = CopyDisplay(
+    display, [&values](YAML::Emitter & out) {
+      for (size_t i = 0; i < values.size(); i++) {
+        out << YAML::Key << "value" + std::to_string(i) << YAML::Value << values[i];
+      }
+    });
+
+  EXPECT_EQ("name: with a colon", copy.name);
+  for (size_t i = 0; i < values.size(); i++) {
+    EXPECT_EQ(values[i], copy.config["value" + std::to_string(i)].as<std::string>());
+  }
+}
+
+TEST(CopyDisplay, ReportsSettingsThatCannotBeWritten)
+{
+  // A sequence left open makes the emitter reject the end of the config map.
+  EXPECT_THROW(
+    CopyDisplay(OdometryDisplay(), [](YAML::Emitter & out) {out << YAML::BeginSeq;}),
+    YAML::Exception);
 }

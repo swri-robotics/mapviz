@@ -128,4 +128,28 @@ std::optional<YAML::Node> LoadConfigFile(
   }
   return config;
 }
+
+DisplaySpec CopyDisplay(
+  const DisplaySpec & display,
+  const SaveDisplayConfigFunction & save_config)
+{
+  YAML::Emitter out;
+  out << YAML::BeginMap;
+  out << YAML::Key << "type" << YAML::Value << display.type;
+  out << YAML::Key << "name" << YAML::Value << display.name;
+  out << YAML::Key << "config" << YAML::Value;
+  out << YAML::BeginMap;
+  out << YAML::Key << "visible" << YAML::Value << display.visible;
+  out << YAML::Key << "collapsed" << YAML::Value << display.collapsed;
+  save_config(out);
+  out << YAML::EndMap;
+  out << YAML::EndMap;
+  if (!out.good()) {
+    throw YAML::EmitterException(out.GetLastError());
+  }
+
+  // YAML::Load() parses the text; constructing a YAML::Node from it would
+  // instead make a single scalar holding the whole document.
+  return ReadDisplay(YAML::Load(out.c_str()));
+}
 }  // namespace mapviz
