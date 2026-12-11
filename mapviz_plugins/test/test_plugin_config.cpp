@@ -28,10 +28,14 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QColor>
 #include <QCoreApplication>
 #include <QFont>
+#include <QImage>
 #include <QLabel>
 #include <QOpenGLWidget>
+#include <QPainter>
+#include <QRect>
 #include <QString>
 #include <yaml-cpp/yaml.h>
 
@@ -236,6 +240,126 @@ TEST(SpeedometerConfig, RoundTripsSettings)
   EXPECT_EQ(55, saved["y"].as<int>());
   EXPECT_EQ(180, saved["width"].as<int>());
   EXPECT_EQ(190, saved["height"].as<int>());
+}
+
+TEST(SpeedometerConfig, SupportsPainting)
+{
+  // The dial is drawn entirely in Paint(), which MapCanvas skips for plugins
+  // that don't support painting.
+  mapviz_plugins::SpeedometerPlugin plugin;
+  EXPECT_TRUE(plugin.SupportsPainting());
+}
+
+namespace
+{
+/// Paints @p plugin onto a transparent image, the way MapCanvas paints it
+/// onto the map.
+QImage PaintOntoImage(mapviz::MapvizPlugin & plugin)
+{
+  QImage image(300, 300, QImage::Format_ARGB32);
+  image.fill(Qt::transparent);
+  {
+    QPainter painter(&image);
+    plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
+  }
+  return image;
+}
+
+/// The bounding box of the pixels drawn on @p image; empty if none were.
+QRect DrawnArea(const QImage & image)
+{
+  QRect area;
+  for (int y = 0; y < image.height(); ++y) {
+    for (int x = 0; x < image.width(); ++x) {
+      if (qAlpha(image.pixel(x, y)) != 0) {
+        area |= QRect(x, y, 1, 1);
+      }
+    }
+  }
+  return area;
+}
+
+/// Places text plugins' text 40 pixels from the left and 50 from the top.
+const char kTextPlacement[] =
+  "anchor: top left\n"
+  "units: pixels\n"
+  "offset_x: 40\n"
+  "offset_y: 50\n";
+
+/// Checks that text placed with kTextPlacement was drawn, starting near its
+/// offset.  The glyphs start a little right of and below the point the text is
+/// anchored at, so allow some slack there.
+void ExpectTextAtPlacement(const QRect & area)
+{
+  ASSERT_FALSE(area.isEmpty()) << "no text was drawn";
+  EXPECT_GE(area.left(), 40);
+  EXPECT_LT(area.left(), 50);
+  EXPECT_GE(area.top(), 50);
+  EXPECT_LT(area.top(), 70);
+}
+}  // namespace
+
+TEST(SpeedometerPaint, PaintsTheDialInsideItsRect)
+{
+  mapviz_plugins::SpeedometerPlugin plugin;
+  plugin.SetNode(*g_node);
+  SaveAfterLoading(plugin, "x: 50\ny: 60\nwidth: 100\nheight: 120\n");
+  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
+
+  const QRect area = DrawnArea(PaintOntoImage(plugin));
+  plugin.Shutdown();
+
+  EXPECT_FALSE(area.isEmpty()) << "the dial drew nothing";
+  EXPECT_TRUE(QRect(50, 60, 100, 120).contains(area)) << "the dial drew outside its rect";
+}
+
+TEST(StringPaint, PaintsTextAtItsOffset)
+{
+  mapviz_plugins::StringPlugin plugin;
+  plugin.SetNode(*g_node);
+  SaveAfterLoading(plugin, kTextPlacement);
+  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
+
+  EXPECT_TRUE(DrawnArea(PaintOntoImage(plugin)).isEmpty())
+    << "drew text before any was received";
+
+  plugin.SetText("Mapviz");
+  ExpectTextAtPlacement(DrawnArea(PaintOntoImage(plugin)));
+}
+
+TEST(FloatPaint, PaintsTheValueAtItsOffset)
+{
+  const std::string topic = "/test_float_paint/value";
+  auto pub = g_node->create_publisher<std_msgs::msg::Float64>(topic, 1);
+
+  mapviz_plugins::FloatPlugin plugin;
+  plugin.SetNode(*g_node);
+  SaveAfterLoading(plugin, "topic: " + topic + "\n" + kTextPlacement);
+  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
+  ASSERT_TRUE(HasSubscribers(topic));
+
+  EXPECT_TRUE(DrawnArea(PaintOntoImage(plugin)).isEmpty())
+    << "drew a value before any was received";
+
+  // Nothing else spins the node in this test.  Spinning it here runs the
+  // subscription, which hands the value to the GUI thread for
+  // processEvents() to deliver.  Publish until the value shows up, since the
+  // first messages can arrive before the subscription is matched.
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(g_node);
+  std_msgs::msg::Float64 msg;
+  msg.data = 1.5;
+  QRect area;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (area.isEmpty() && std::chrono::steady_clock::now() < deadline) {
+    pub->publish(msg);
+    executor.spin_some();
+    QCoreApplication::processEvents();
+    area = DrawnArea(PaintOntoImage(plugin));
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  executor.remove_node(g_node);
+  ExpectTextAtPlacement(area);
 }
 
 TEST(SpeedometerConfig, UsesDefaultMaxSpeedWhenUnset)

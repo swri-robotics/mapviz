@@ -70,6 +70,13 @@ public:
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
+  // All drawing happens in Paint(), which MapCanvas only calls for plugins
+  // that support painting.
+  bool SupportsPainting() override
+  {
+    return true;
+  }
+
 protected:
   void Paint(QPainter * painter, double x, double y, double scale) override;
 
