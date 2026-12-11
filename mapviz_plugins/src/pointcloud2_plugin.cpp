@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -89,7 +90,6 @@ PointCloud2Plugin::PointCloud2Plugin()
   point_size_(3),
   buffer_size_(1),
   has_message_(false),
-  num_of_feats_(0),
   need_new_list_(true),
   need_minmax_(false),
   point_buffer_(QOpenGLBuffer::VertexBuffer),
@@ -272,18 +272,68 @@ void PointCloud2Plugin::SetSubscription(bool subscribe)
   }
 }
 
-QColor PointCloud2Plugin::CalculateColor(const StampedPoint & point)
+void PointCloud2Plugin::RebuildColorTransformers(const std::vector<std::string> & fields)
 {
-  float val;
-  unsigned int color_transformer =
-    static_cast<unsigned int>(ui_.color_transformer->currentIndex());
-  unsigned int transformer_index = color_transformer - 1;
-  if (num_of_feats_ > 0 && color_transformer > 0) {
-    val = point.features[transformer_index];
-  } else {
-    // No intensity or  (color_transformer == COLOR_FLAT)
+  const std::string selected = ui_.color_transformer->currentIndex() > COLOR_FLAT ?
+    ui_.color_transformer->currentText().toStdString() : std::string();
+  const auto index_of = [&fields](const std::string & field) {
+      const auto it = std::find(fields.begin(), fields.end(), field);
+      return it == fields.end() ? COLOR_FLAT : static_cast<int>(it - fields.begin()) + 1;
+    };
+
+  {
+    // Recoloring against a half built list would pick the wrong fields, so
+    // ColorTransformerChanged() waits until the list is complete.
+    const QSignalBlocker blocker(ui_.color_transformer);
+
+    while (ui_.color_transformer->count() > COLOR_FLAT + 1) {
+      ui_.color_transformer->removeItem(ui_.color_transformer->count() - 1);
+    }
+    field_names_ = fields;
+    for (size_t i = 0; i < fields.size(); i++) {
+      ui_.color_transformer->addItem(
+        QString::fromStdString(fields[i]), QVariant(static_cast<int>(i) + 1));
+    }
+
+    // A transformer from the config waits for a cloud with its field.
+    // Otherwise the selected field stays selected if the new clouds have it.
+    int index = COLOR_FLAT;
+    if (!saved_color_transformer_.empty()) {
+      index = index_of(saved_color_transformer_);
+      if (index != COLOR_FLAT) {
+        saved_color_transformer_.clear();
+      }
+    }
+    if (index == COLOR_FLAT && !selected.empty()) {
+      index = index_of(selected);
+    }
+    ui_.color_transformer->setCurrentIndex(index);
+  }
+
+  ColorTransformerChanged(ui_.color_transformer->currentIndex());
+}
+
+int PointCloud2Plugin::SelectedFeature(const Scan & scan) const
+{
+  if (ui_.color_transformer->currentIndex() <= COLOR_FLAT) {
+    return -1;
+  }
+  // Looked up by name, because buffered scans can predate a change in the
+  // cloud's fields.  Each point's features are in the order of the names.
+  const auto it = scan.new_features.find(ui_.color_transformer->currentText().toStdString());
+  if (it == scan.new_features.end()) {
+    return -1;
+  }
+  return static_cast<int>(std::distance(scan.new_features.begin(), it));
+}
+
+QColor PointCloud2Plugin::CalculateColor(const StampedPoint & point, int feature)
+{
+  if (feature < 0 || static_cast<size_t>(feature) >= point.features.size()) {
+    // Flat color, or a scan without the selected field.
     return ui_.min_color->color();
   }
+  float val = point.features[static_cast<size_t>(feature)];
 
   if (ui_.unpack_rgb->isChecked()) {
     uint8_t * pixelColor = reinterpret_cast<uint8_t *>(&val);
@@ -351,8 +401,9 @@ void PointCloud2Plugin::ColorScan(Scan & scan)
 {
   scan.gl_color.clear();
   scan.gl_color.reserve(scan.points.size() * 4);
+  const int feature = SelectedFeature(scan);
   for (const StampedPoint & point : scan.points) {
-    const QColor color = CalculateColor(point);
+    const QColor color = CalculateColor(point, feature);
     scan.gl_color.push_back(color.red());
     scan.gl_color.push_back(color.green());
     scan.gl_color.push_back(color.blue());
@@ -535,32 +586,17 @@ void PointCloud2Plugin::handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Pl
     has_message_ = true;
   }
 
-  num_of_feats_ = scan->new_features.size();
-
-  int label = 1;
-  if (need_new_list_) {
-    int new_feature_index = ui_.color_transformer->currentIndex();
-    std::map<std::string, FieldInfo>::const_iterator it;
-    for (it = scan->new_features.begin(); it != scan->new_features.end(); ++it) {
-      ui_.color_transformer->removeItem(static_cast<int>(num_of_feats_));
-      num_of_feats_--;
-    }
-
-    for (it = scan->new_features.begin(); it != scan->new_features.end(); ++it) {
-      std::string const field = it->first;
-      if (field == saved_color_transformer_) {
-        // The very first time we see a new set of features, that means the
-        // plugin was just created; if we have a saved value, set the current
-        // index to that and clear the saved value.
-        new_feature_index = label;
-        saved_color_transformer_ = "";
-      }
-
-      ui_.color_transformer->addItem(QString::fromStdString(field), QVariant(label));
-      num_of_feats_++;
-      label++;
-    }
-    ui_.color_transformer->setCurrentIndex(new_feature_index);
+  // Each point's features are in the order of the cloud's field names.  The
+  // color transformer list is rebuilt whenever they change, so every choice
+  // names a field of the clouds coming in, and after subscribing, so a
+  // transformer saved in the config gets applied.
+  std::vector<std::string> fields;
+  fields.reserve(scan->new_features.size());
+  for (const auto & feature : scan->new_features) {
+    fields.push_back(feature.first);
+  }
+  if (need_new_list_ || fields != field_names_) {
+    RebuildColorTransformers(fields);
     need_new_list_ = false;
   }
 
@@ -751,11 +787,6 @@ void PointCloud2Plugin::Transform()
     }
     use_latest_transforms_ = was_using_latest_transforms;
   }
-  // Z color is based on transformed color, so it is dependent on the
-  // transform
-  if (ui_.color_transformer->currentIndex() == COLOR_Z) {
-    UpdateColors();
-  }
 }
 
 void PointCloud2Plugin::LoadConfig(
@@ -781,7 +812,22 @@ void PointCloud2Plugin::LoadConfig(
   }
 
   if (node["color_transformer"]) {
-    saved_color_transformer_ = node["color_transformer"].as<std::string>();
+    // Applied now if it is in the list, as when the config is loaded into a
+    // display already showing clouds.  Otherwise it waits for a cloud with its
+    // field, and so does one loaded with a new topic, whose clouds may have
+    // other fields; until then the display shows the flat color, as a new
+    // display would, rather than the field selected before.
+    // ColorTransformerChanged() below recolors.
+    const std::string transformer = node["color_transformer"].as<std::string>();
+    const int index = ui_.color_transformer->findText(QString::fromStdString(transformer));
+    const bool apply_now = index == COLOR_FLAT || (index > COLOR_FLAT && !need_new_list_);
+    const QSignalBlocker blocker(ui_.color_transformer);
+    ui_.color_transformer->setCurrentIndex(apply_now ? index : static_cast<int>(COLOR_FLAT));
+    if (apply_now) {
+      saved_color_transformer_.clear();
+    } else {
+      saved_color_transformer_ = transformer;
+    }
   }
 
   if (node["min_color"]) {
@@ -875,13 +921,10 @@ bool PointCloud2Plugin::UpdateAutoRange()
   }
 
   const int color_transformer = ui_.color_transformer->currentIndex();
-  if (color_transformer <= COLOR_FLAT || num_of_feats_ == 0 ||
-    ui_.unpack_rgb->isChecked())
-  {
+  if (color_transformer <= COLOR_FLAT || ui_.unpack_rgb->isChecked()) {
     // Nothing is being scaled against a range, so there is none to report.
     return false;
   }
-  const size_t transformer_index = static_cast<size_t>(color_transformer) - 1;
 
   // Recomputed from scratch over what is currently buffered rather than
   // accumulated forever, so the range tracks the data on screen and shrinks
@@ -889,12 +932,15 @@ bool PointCloud2Plugin::UpdateAutoRange()
   double min = std::numeric_limits<double>::max();
   double max = -std::numeric_limits<double>::max();
   for (const Scan & scan : scans_) {
+    const int feature = SelectedFeature(scan);
+    if (feature < 0) {
+      continue;
+    }
     for (const StampedPoint & point : scan.points) {
-      // Buffered scans can predate a change in the cloud's field layout.
-      if (transformer_index >= point.features.size()) {
+      if (static_cast<size_t>(feature) >= point.features.size()) {
         continue;
       }
-      const double val = point.features[transformer_index];
+      const double val = point.features[static_cast<size_t>(feature)];
       min = std::min(min, val);
       max = std::max(max, val);
     }
