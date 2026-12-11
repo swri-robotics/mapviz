@@ -63,7 +63,7 @@ class PointCloud2Plugin : public mapviz::MapvizPlugin,
   Q_OBJECT
 
   /// Clouds arrive through a subscription, so the unit test fixture is a
-  /// friend that can decode them directly.
+  /// friend that can decode and deliver them directly.
   friend class PointCloud2PluginTest;
 
 public:
@@ -75,8 +75,7 @@ public:
 
   enum
   {
-    COLOR_FLAT = 0,
-    COLOR_Z = 3
+    COLOR_FLAT = 0
   };
 
   struct StampedPoint
@@ -150,7 +149,14 @@ private:
   // configuration-dependent.
   void handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Plugin::Scan> scan);
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
-  QColor CalculateColor(const StampedPoint & point);
+  // Replaces the color transformer choices after "Flat Color" with
+  // @p fields, keeping the selected field selected if it is still there.
+  void RebuildColorTransformers(const std::vector<std::string> & fields);
+  // Where the selected color transformer's field is among the features of
+  // @p scan's points, or -1 for flat color or a scan without that field.
+  int SelectedFeature(const Scan & scan) const;
+  // The color of @p point colored by its @p feature, from SelectedFeature().
+  QColor CalculateColor(const StampedPoint & point, int feature);
   void ColorScan(Scan & scan);
   void UpdateMinMaxWidgets();
   // In auto mode, recomputes min_value_/max_value_ over the buffered scans for
@@ -172,7 +178,9 @@ private:
   size_t point_size_;
   size_t buffer_size_;
   bool has_message_;
-  size_t num_of_feats_;
+  /// The fields listed after "Flat Color" in the color transformer list, in
+  /// the order of each point's features.
+  std::vector<std::string> field_names_;
   bool need_new_list_;
   std::string saved_color_transformer_;
   bool need_minmax_;

@@ -27,9 +27,16 @@
 // *****************************************************************************
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QColor>
+#include <QComboBox>
+#include <QOpenGLWidget>
+#include <QString>
+#include <Qt>
+#include <yaml-cpp/yaml.h>
 
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -45,6 +52,7 @@
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "ui_pointcloud2_config.h"  // NOLINT(build/include_subdir)
 
 using map_msgs::msg::OccupancyGridUpdate;
 using nav_msgs::msg::OccupancyGrid;
@@ -116,6 +124,27 @@ std::shared_ptr<PointCloud2> Cloud(size_t count)
   }
   return cloud;
 }
+
+/// A cloud of one point with a FLOAT32 field for each of @p names, holding
+/// the matching entry of @p values, or zero.
+std::shared_ptr<PointCloud2> CloudWithFields(
+  const std::vector<std::string> & names, const std::vector<float> & values = {})
+{
+  auto cloud = std::make_shared<PointCloud2>();
+  cloud->header.frame_id = "map";
+  cloud->height = 1;
+  cloud->width = 1;
+  for (size_t i = 0; i < names.size(); i++) {
+    cloud->fields.push_back(Field(names[i], static_cast<uint32_t>(4 * i)));
+  }
+  cloud->point_step = static_cast<uint32_t>(4 * names.size());
+  cloud->row_step = cloud->point_step;
+  cloud->data.resize(cloud->row_step);
+  for (size_t i = 0; i < values.size() && i < names.size(); i++) {
+    std::memcpy(&cloud->data[4 * i], &values[i], sizeof(float));
+  }
+  return cloud;
+}
 }  // namespace
 
 namespace mapviz_plugins
@@ -160,6 +189,75 @@ protected:
 
   /// handleScan() drops a scan without features.
   static bool Dropped(const PointCloud2Plugin::Scan & scan) {return scan.new_features.empty();}
+
+  void SetUp() override
+  {
+    plugin_.SetNode(*g_node);
+    // Receiving a cloud looks up its transform and repaints, which Mapviz
+    // normally makes possible through Initialize().  That also needs an
+    // OpenGL context, so hand over a transform manager and canvas directly.
+    plugin_.tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    plugin_.canvas_ = &canvas_;
+  }
+
+  /// Delivers @p cloud the way the subscription does.
+  void Receive(const PointCloud2::ConstSharedPtr & cloud)
+  {
+    plugin_.handleScan(std::make_shared<PointCloud2Plugin::Scan>(Decode(cloud)));
+  }
+
+  /// Subscribes to another topic, as picking one in the config widget does.
+  void ChangeTopic(const std::string & topic) {plugin_.connectCallback(topic, plugin_.qos_);}
+
+  void LoadConfig(const std::string & yaml) {plugin_.LoadConfigPlugin(YAML::Load(yaml), "");}
+
+  /// The choices in the Color Transformer list, in order.
+  std::vector<std::string> Transformers() const
+  {
+    std::vector<std::string> transformers;
+    for (int i = 0; i < plugin_.ui_.color_transformer->count(); i++) {
+      transformers.push_back(plugin_.ui_.color_transformer->itemText(i).toStdString());
+    }
+    return transformers;
+  }
+
+  void SelectTransformer(const std::string & transformer)
+  {
+    const int index = plugin_.ui_.color_transformer->findText(QString::fromStdString(transformer));
+    ASSERT_GE(index, 0) << transformer << " is not in the list";
+    plugin_.ui_.color_transformer->setCurrentIndex(index);
+  }
+
+  std::string SelectedTransformer() const
+  {
+    return plugin_.ui_.color_transformer->currentText().toStdString();
+  }
+
+  /// The transformer the display's config would be saved with.
+  std::string SavedTransformer()
+  {
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    plugin_.SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    return YAML::Load(emitter.c_str())["color_transformer"].as<std::string>();
+  }
+
+  size_t BufferedScans() const {return plugin_.scans_.size();}
+
+  /// The color of the first point of the @p index th buffered scan.
+  QColor ScanColor(size_t index) const
+  {
+    const std::vector<uint8_t> & color = plugin_.scans_.at(index).gl_color;
+    if (color.size() < 3) {
+      return QColor();
+    }
+    return QColor(color[0], color[1], color[2]);
+  }
+
+  QOpenGLWidget canvas_;
+  PointCloud2Plugin plugin_;
 };
 }  // namespace mapviz_plugins
 
@@ -242,6 +340,127 @@ TEST_F(OccupancyGridPluginTest, RejectsAnUpdateWithTooLittleData)
   Receive(Update(0, 0, 4, 4, 0));
 
   EXPECT_EQ(0, Cell(0, 0));
+}
+
+using Fields = std::vector<std::string>;
+
+TEST_F(PointCloud2PluginTest, ListsTheTransformersForACloudsFields)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+
+  EXPECT_EQ(Fields({"Flat Color", "intensity", "ring", "x", "y", "z"}), Transformers());
+}
+
+TEST_F(PointCloud2PluginTest, ReplacesTheTransformersWhenTheTopicChanges)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+  ChangeTopic("/test_pointcloud2_fields/fewer_fields");
+  Receive(CloudWithFields({"x", "y", "z"}));
+
+  EXPECT_EQ(Fields({"Flat Color", "x", "y", "z"}), Transformers());
+}
+
+TEST_F(PointCloud2PluginTest, ReplacesTheTransformersWhenTheFieldsChange)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+  Receive(CloudWithFields({"x", "y", "z"}));
+  EXPECT_EQ(Fields({"Flat Color", "x", "y", "z"}), Transformers());
+
+  Receive(CloudWithFields({"x", "y", "z", "intensity"}));
+  EXPECT_EQ(Fields({"Flat Color", "intensity", "x", "y", "z"}), Transformers());
+}
+
+TEST_F(PointCloud2PluginTest, KeepsTheSelectedFieldWhenTheFieldsChange)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity"}));
+  SelectTransformer("y");
+
+  // Adding "ring" moves "y" further down the list.
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+  EXPECT_EQ("y", SelectedTransformer());
+}
+
+TEST_F(PointCloud2PluginTest, FallsBackToFlatColorWhenTheSelectedFieldGoesAway)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity"}));
+  SelectTransformer("intensity");
+
+  Receive(CloudWithFields({"x", "y", "z"}));
+  EXPECT_EQ("Flat Color", SelectedTransformer());
+}
+
+TEST_F(PointCloud2PluginTest, SavedTransformerWaitsForACloudWithItsField)
+{
+  LoadConfig("color_transformer: ring\n");
+
+  Receive(CloudWithFields({"x", "y", "z"}));
+  EXPECT_EQ("Flat Color", SelectedTransformer());
+
+  Receive(CloudWithFields({"x", "y", "z", "ring"}));
+  EXPECT_EQ("ring", SelectedTransformer());
+}
+
+TEST_F(PointCloud2PluginTest, AppliesALoadedTransformerToADisplayShowingClouds)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+  SelectTransformer("intensity");
+
+  LoadConfig("color_transformer: ring\n");
+  EXPECT_EQ("ring", SelectedTransformer());
+
+  LoadConfig("color_transformer: Flat Color\n");
+  EXPECT_EQ("Flat Color", SelectedTransformer());
+
+  // Nothing is left waiting to override a later choice.
+  SelectTransformer("x");
+  EXPECT_EQ("x", SavedTransformer());
+}
+
+TEST_F(PointCloud2PluginTest, LoadedTransformerWithANewTopicWaitsForItsField)
+{
+  Receive(CloudWithFields({"x", "y", "z", "intensity", "ring"}));
+  SelectTransformer("intensity");
+
+  LoadConfig(
+    "topic: /test_pointcloud2_fields/new_topic\n"
+    "color_transformer: ring\n");
+  EXPECT_EQ("Flat Color", SelectedTransformer());
+
+  // The field selected before the config was loaded doesn't come back.
+  Receive(CloudWithFields({"x", "y", "z", "intensity"}));
+  EXPECT_EQ("Flat Color", SelectedTransformer());
+
+  Receive(CloudWithFields({"x", "y", "z", "ring"}));
+  EXPECT_EQ("ring", SelectedTransformer());
+}
+
+TEST_F(PointCloud2PluginTest, ColorsEachBufferedScanByItsOwnFields)
+{
+  // Clouds in the map frame need no transform, so they are buffered.
+  plugin_.SetTargetFrame("map");
+  LoadConfig(
+    "buffer_size: 2\n"
+    "use_rainbow: false\n"
+    "use_automaxmin: false\n"
+    "min_color: '#000000'\n"
+    "max_color: '#ffffff'\n"
+    "value_min: 0\n"
+    "value_max: 10\n");
+
+  // "intensity" is the first feature of the first cloud's points, but the
+  // second of the next cloud's, after "amplitude".
+  Receive(CloudWithFields({"x", "y", "z", "intensity"}, {0, 0, 0, 10}));
+  Receive(CloudWithFields({"x", "y", "z", "amplitude", "intensity"}, {0, 0, 0, 10, 10}));
+  ASSERT_EQ(2u, BufferedScans());
+
+  SelectTransformer("intensity");
+  EXPECT_EQ(QColor(Qt::white), ScanColor(0));
+  EXPECT_EQ(QColor(Qt::white), ScanColor(1));
+
+  // The first cloud has no "amplitude", so it gets the flat color.
+  SelectTransformer("amplitude");
+  EXPECT_EQ(QColor(Qt::black), ScanColor(0));
+  EXPECT_EQ(QColor(Qt::white), ScanColor(1));
 }
 
 TEST_F(PointCloud2PluginTest, DecodesACloud)
