@@ -32,6 +32,8 @@
 #include <QLineF>
 #include <QDateTime>
 #include <QEvent>
+#include <QPointF>
+#include <Qt>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
 
@@ -56,14 +58,21 @@ void CanvasClickFilter::setMaxClickMovement(qreal max_distance)
 
 bool CanvasClickFilter::eventFilter(QObject * /*object*/, QEvent * event)
 {
+  // Only the left button clicks; the others pan and zoom the map.
+  if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease) {
+    return false;
+  }
+  QMouseEvent * me = dynamic_cast<QMouseEvent *>(event);
+  if (me == nullptr || me->button() != Qt::LeftButton) {
+    return false;
+  }
+
   if (event->type() == QEvent::MouseButtonPress) {
     is_mouse_down_ = true;
-    QMouseEvent * me = dynamic_cast<QMouseEvent *>(event);
     mouse_down_pos_ = mapviz::MouseEventPosition(me);
     mouse_down_time_ = QDateTime::currentMSecsSinceEpoch();
-  } else if (event->type() == QEvent::MouseButtonRelease) {
+  } else {
     if (is_mouse_down_) {
-      QMouseEvent * me = dynamic_cast<QMouseEvent *>(event);
       const QPointF mouse_position = mapviz::MouseEventPosition(me);
 
       qreal distance = QLineF(mouse_down_pos_, mouse_position).length();
