@@ -31,6 +31,7 @@
 #include <QImage>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QObject>
 #include <QPainter>
 #include <QRect>
 #include <QRgb>
@@ -41,6 +42,7 @@
 #include <QtGlobal>
 #include <yaml-cpp/yaml.h>
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
