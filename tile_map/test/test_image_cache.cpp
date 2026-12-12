@@ -32,6 +32,7 @@
 #include <QHostAddress>
 #include <QImage>
 #include <QIODevice>
+#include <QMap>
 #include <QMutexLocker>
 #include <QObject>
 #include <QString>
@@ -41,7 +42,10 @@
 #include <Qt>
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
+#include <memory>
+#include <string>
 #include <thread>
 
 #include <tile_map/image_cache.hpp>
@@ -107,15 +111,14 @@ private:
 /// five seconds pass.
 bool WaitFor(const std::function<bool()> & done)
 {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!done()) {
-    if (std::chrono::steady_clock::now() > deadline) {
-      return false;
+  for (int tries = 0; tries < 1000; tries++) {
+    if (done()) {
+      return true;
     }
     QCoreApplication::processEvents();
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
-  return true;
+  return done();
 }
 }  // namespace
 
