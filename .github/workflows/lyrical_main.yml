@@ -2,6 +2,13 @@ name: Lyrical (main)
 
 on: [push, pull_request]
 
+# A newer push to the same branch or pull request makes a running check
+# pointless, so cancel it.  Runs on the default branch are never cancelled, so
+# every merged commit is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
 jobs:
   industrial_ci:
     strategy:
@@ -10,7 +17,26 @@ jobs:
         env:
           - {ROS_DISTRO: lyrical, ROS_REPO: main, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
     runs-on: ubuntu-latest
+    # GitHub times out by default at 6 hours, which is far too long
+    timeout-minutes: 60
+    env:
+      # Enable cache to speed up CI process
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - name: Restore the compiler cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/.ccache
+          # A new cache per commit, starting from the newest one for this
+          # distro and repository.
+          key: ccache-${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}-
+      - name: Limit the compiler cache size
+        # Because we build multiple distros in parallel, cap the cache storage to stay under
+        # the repo limit
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          echo "max_size = 500M" > "$CCACHE_DIR/ccache.conf"
       - uses: 'ros-industrial/industrial_ci@master'
         env: ${{matrix.env}}
