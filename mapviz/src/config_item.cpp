@@ -167,9 +167,13 @@ void ConfigItem::contextMenuEvent(QContextMenuEvent * event)
 
 void ConfigItem::SetName(QString name)
 {
+  const bool changed = name != name_;
   name_ = name;
   full_label_text_ = type_ + " (" + name_ + ")";
   updateNameLabel();
+  if (changed) {
+    Q_EMIT NameChanged(item_, name_);
+  }
 }
 
 void ConfigItem::SetType(QString type)
