@@ -152,7 +152,7 @@ void MultiresImagePlugin::AcceptConfiguration()
     if (tile_set_->Load()) {
       loaded_ = true;
 
-      source_frame_ = tile_set_->GeoReference().Projection();
+      source_frame_ = tile_set_->Frame();
       if (source_frame_.empty() || source_frame_[0] != '/') {
         source_frame_ = std::string("/") + source_frame_;
       }

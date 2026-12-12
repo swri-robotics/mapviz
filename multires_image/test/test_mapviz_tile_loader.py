@@ -129,11 +129,12 @@ def test_rejects_an_invalid_utm_band(tmp_path, band):
     assert parse(tmp_path, utm_geo(band=band)) is None
 
 
-def test_bounds_a_wgs84_tile_set(tmp_path):
+@pytest.mark.parametrize('projection', ['wgs84', 'geographic', 'WGS84'])
+def test_bounds_a_wgs84_tile_set(tmp_path, projection):
     # In the wgs84 frame, x is longitude and y is latitude.
     georef = parse(tmp_path, {
         'image_path': 'tiles',
-        'projection': 'wgs84',
+        'projection': projection,
         'tiepoints': [
             {'point': [0, 0, -98.62, 29.46]},
             {'point': [1000, 0, -98.60, 29.46]},
@@ -147,7 +148,7 @@ def test_bounds_a_wgs84_tile_set(tmp_path):
     assert georef.max_lon == pytest.approx(-98.60)
 
 
-@pytest.mark.parametrize('projection', ['geographic', 'map', None])
+@pytest.mark.parametrize('projection', ['map', None])
 def test_skips_a_projection_without_latitude_and_longitude(tmp_path, projection):
     geodata = utm_geo()
     del geodata['projection']

@@ -34,13 +34,32 @@
 
 // C++ standard libraries
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <string>
 
 #include <multires_image/tile_set_layer.hpp>
+#include "swri_transform_util/frames.h"
 #include "swri_transform_util/georeference.h"
 
 namespace multires_image
 {
+std::string TileSet::ProjectionFrame(const std::string & projection)
+{
+  std::string lower = projection;
+  std::transform(
+    lower.begin(), lower.end(), lower.begin(),
+    [](unsigned char c) {return static_cast<char>(std::tolower(c));});
+
+  if (lower == "wgs84" || lower == "geographic") {
+    return swri_transform_util::_wgs84_frame;
+  }
+  if (lower == "utm") {
+    return swri_transform_util::_utm_frame;
+  }
+  return projection;
+}
+
 TileSet::TileSet(const std::string & geofile)
 : m_geo(geofile),
   m_extension("jpg")
