@@ -94,6 +94,10 @@ class MarkerPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_1_1
 {
   Q_OBJECT
 
+  /// Markers arrive through a subscription, so the unit test fixture is a
+  /// friend that can hand them over directly and read back what is drawn.
+  friend class MarkerPluginTest;
+
 public:
   MarkerPlugin();
   ~MarkerPlugin() override = default;
@@ -195,6 +199,13 @@ private:
   std::unordered_map<std::string, bool, MarkerNsHash> marker_visible_;
 
   void processMarker(const visualization_msgs::msg::Marker & marker);
+  /// Whether markers in namespace @p ns are drawn.
+  bool NamespaceVisible(const std::string & ns) const;
+  /// The outline of an ellipse @p diameter_x by @p diameter_y around
+  /// @p center, turned by @p yaw, as SPHERE, SPHERE_LIST and CYLINDER markers
+  /// are drawn; the first point is repeated at the end.
+  static std::vector<tf2::Vector3> EllipseOutline(
+    const tf2::Vector3 & center, double yaw, double diameter_x, double diameter_y);
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   std::string advertisedType();
   void transformArrow(
