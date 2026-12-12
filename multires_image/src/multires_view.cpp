@@ -38,6 +38,7 @@
 #include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_set_layer.hpp>
+#include "swri_transform_util/frames.h"
 #include "swri_transform_util/georeference.h"
 #include "swri_transform_util/transform_util.h"
 
@@ -63,7 +64,7 @@ MultiresView::MultiresView(multires_image::TileSet * tiles, QOpenGLWidget * widg
     bottom);
 
   double width_m, height_m;
-  if (tiles->GeoReference().Projection() == "wgs84") {
+  if (tiles->Frame() == swri_transform_util::_wgs84_frame) {
     width_m = swri_transform_util::GreatCircleDistance(top, left, top, right);
     height_m = swri_transform_util::GreatCircleDistance(top, left, bottom, left);
   } else {

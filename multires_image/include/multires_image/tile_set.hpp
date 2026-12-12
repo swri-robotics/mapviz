@@ -57,6 +57,15 @@ public:
 
   swri_transform_util::GeoReference & GeoReference() {return m_geo;}
 
+  /// The swri_transform_util frame the tile set's coordinates are in.
+  std::string Frame() const {return ProjectionFrame(m_geo.Projection());}
+
+  /// The swri_transform_util frame for a .geo file's projection.  Both
+  /// "wgs84" and "geographic" mean latitude and longitude, which is the wgs84
+  /// frame.  The known projections match in any case; anything else, such as
+  /// a tf frame, is returned unchanged.
+  static std::string ProjectionFrame(const std::string & projection);
+
   TileSetLayer * GetLayer(int layer) {return m_layers[layer];}
 
 private:

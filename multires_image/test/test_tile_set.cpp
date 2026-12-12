@@ -150,6 +150,34 @@ TEST(TileSet, FailsWhenTheTileSizeIsZero)
   EXPECT_FALSE(loaded);
 }
 
+TEST(TileSet, GeographicProjectionIsTheWgs84Frame)
+{
+  // The package's test.geo uses "geographic", which used to become a
+  // /geographic frame that nothing can transform (#1011).
+  EXPECT_EQ("wgs84", multires_image::TileSet::ProjectionFrame("geographic"));
+  EXPECT_EQ("wgs84", multires_image::TileSet::ProjectionFrame("Geographic"));
+  EXPECT_EQ("wgs84", multires_image::TileSet::ProjectionFrame("wgs84"));
+  EXPECT_EQ("wgs84", multires_image::TileSet::ProjectionFrame("WGS84"));
+  EXPECT_EQ("utm", multires_image::TileSet::ProjectionFrame("utm"));
+  EXPECT_EQ("utm", multires_image::TileSet::ProjectionFrame("UTM"));
+}
+
+TEST(TileSet, OtherProjectionsAreUsedAsFrames)
+{
+  EXPECT_EQ("map", multires_image::TileSet::ProjectionFrame("map"));
+  EXPECT_EQ("/Base_Link", multires_image::TileSet::ProjectionFrame("/Base_Link"));
+  EXPECT_EQ("", multires_image::TileSet::ProjectionFrame(""));
+}
+
+TEST(TileSet, FrameComesFromTheGeoFile)
+{
+  const TileSetOnDisk on_disk(256, 256);
+  bool loaded = false;
+  auto tile_set = Load(on_disk, loaded);
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ("utm", tile_set->Frame());
+}
+
 TEST(TileSet, FailsWhenATileIsMissing)
 {
   const TileSetOnDisk on_disk(1024, 1024);

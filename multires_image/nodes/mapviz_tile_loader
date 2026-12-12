@@ -170,8 +170,9 @@ class MapvizTileLoader(Node):
             def to_lat_lon(easting, northing):
                 lon, lat = utm_proj(easting, northing, inverse=True)
                 return lat, lon
-        elif projection == 'wgs84':
-            self.get_logger().info('  projection: wgs84')
+        elif projection in ('wgs84', 'geographic'):
+            # Mapviz reads both as the wgs84 frame.
+            self.get_logger().info(f'  projection: {projection}')
 
             # In the wgs84 frame, x is longitude and y is latitude.
             def to_lat_lon(lon, lat):
