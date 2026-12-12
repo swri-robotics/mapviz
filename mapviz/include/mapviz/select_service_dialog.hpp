@@ -74,22 +74,24 @@ class ServiceUpdaterThread : public QThread
 public:
   ServiceUpdaterThread(
     std::function<TopicSource::NamesAndTypes()> services,
-    const std::string & allowed_datatype,
+    std::string allowed_datatype,
     QObject * parent)
   : QThread(parent),
     services_(std::move(services)),
-    allowed_datatype_(allowed_datatype)
+    allowed_datatype_(std::move(allowed_datatype))
   {
   }
   void run() override;
 
 Q_SIGNALS:
-  void servicesFetched(ServiceStringVector services);
+  /// @p datatype is the type the services were fetched for.
+  void servicesFetched(ServiceStringVector services, QString datatype);
   void fetchingFailed(const QString error_msg);
 
 private:
   std::function<TopicSource::NamesAndTypes()> services_;
-  const std::string & allowed_datatype_;
+  // A copy: the dialog changes its own on the GUI thread while this runs.
+  const std::string allowed_datatype_;
 };
 
 /**
@@ -154,9 +156,10 @@ private Q_SLOTS:
    */
   void updateDisplayedServices();
   /**
-   * Sets our list of known services.
+   * Sets our list of known services, unless they were fetched for a type
+   * other than the one now selected.
    */
-  void updateKnownServices(ServiceStringVector services);
+  void updateKnownServices(ServiceStringVector services, QString datatype);
   /**
    * Displays a message box indicating that there was an error and stops our
    * update timer.

@@ -65,7 +65,7 @@ void ServiceUpdaterThread::run()
     for (auto const & service : service_map) {
       service_list.push_back(service.first);
     }
-    Q_EMIT servicesFetched(service_list);
+    Q_EMIT servicesFetched(service_list, QString::fromStdString(allowed_datatype_));
   } else {
     std::vector<std::string> service_list;
     for (auto const & service : service_map) {
@@ -77,7 +77,7 @@ void ServiceUpdaterThread::run()
         service_list.push_back(service.first);
       }
     }
-    Q_EMIT servicesFetched(service_list);
+    Q_EMIT servicesFetched(service_list, QString::fromStdString(allowed_datatype_));
   }
 }
 
@@ -166,10 +166,8 @@ void SelectServiceDialog::fetchServices()
   if (!worker_thread_ || worker_thread_->isFinished()) {
     worker_thread_.reset(new ServiceUpdaterThread(source_.services, allowed_datatype_, this));
     QObject::connect(
-      worker_thread_.get(),
-      SIGNAL(servicesFetched(ServiceStringVector)),
-      this,
-      SLOT(updateKnownServices(ServiceStringVector)));
+      worker_thread_.get(), &ServiceUpdaterThread::servicesFetched,
+      this, &SelectServiceDialog::updateKnownServices);
     QObject::connect(
       worker_thread_.get(),
       SIGNAL(fetchingFailed(const QString)),
@@ -179,8 +177,17 @@ void SelectServiceDialog::fetchServices()
   }
 }
 
-void SelectServiceDialog::updateKnownServices(ServiceStringVector services)
+void SelectServiceDialog::updateKnownServices(ServiceStringVector services, QString datatype)
 {
+  if (datatype.toStdString() != allowed_datatype_) {
+    // Fetched before the type filter changed.  The thread has sent its
+    // results and is finishing, so fetch again for the new type.
+    if (worker_thread_) {
+      worker_thread_->wait();
+    }
+    fetchServices();
+    return;
+  }
   known_services_ = services;
   updateDisplayedServices();
 }
@@ -269,7 +276,12 @@ void SelectServiceDialog::updateDisplayedServices()
 
 void SelectServiceDialog::setDatatypeFilter(const std::string & datatype)
 {
-  allowed_datatype_ = datatype;
+  if (datatype != allowed_datatype_) {
+    allowed_datatype_ = datatype;
+    // The services found so far are of the old type.
+    known_services_.clear();
+    fetchServices();
+  }
   updateDisplayedServices();
 }
 
