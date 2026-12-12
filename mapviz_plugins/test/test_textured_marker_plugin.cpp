@@ -1,0 +1,236 @@
+// *****************************************************************************
+//
+// Copyright (c) 2026, Southwest Research Institute® (SwRI®)
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above copyright
+//       notice, this list of conditions and the following disclaimer in the
+//       documentation and/or other materials provided with the distribution.
+//     * Neither the name of the Southwest Research Institute® (SwRI®) nor the
+//       names of its contributors may be used to endorse or promote products
+//       derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+#include <gtest/gtest.h>
+#include <QApplication>
+#include <QOpenGLWidget>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <marti_visualization_msgs/msg/textured_marker.hpp>
+#include <mapviz_plugins/textured_marker_plugin.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/image_encodings.hpp>
+#include "swri_transform_util/transform_manager.h"
+#include <tf2_ros/buffer.hpp>
+
+using marti_visualization_msgs::msg::TexturedMarker;
+
+namespace
+{
+rclcpp::Node::SharedPtr g_node;
+
+/// A 2 by 1 BGR image marker in the map frame, which is also the display's
+/// target frame, so it needs no transform.
+TexturedMarker Marker(int32_t id = 1, int32_t lifetime_seconds = 0)
+{
+  TexturedMarker marker;
+  marker.header.frame_id = "map";
+  marker.ns = "test";
+  marker.id = id;
+  marker.action = TexturedMarker::ADD;
+  marker.lifetime.sec = lifetime_seconds;
+  marker.pose.orientation.w = 1.0;
+  marker.resolution = 1.0;
+  marker.alpha = 1.0f;
+  marker.image.encoding = sensor_msgs::image_encodings::BGR8;
+  marker.image.width = 2;
+  marker.image.height = 1;
+  marker.image.step = 6;
+  marker.image.data = {1, 2, 3, 4, 5, 6};
+  return marker;
+}
+}  // namespace
+
+namespace mapviz_plugins
+{
+class TexturedMarkerPluginTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    plugin_.SetNode(*g_node);
+    // Receiving a marker looks up its transform, which Mapviz normally makes
+    // possible through Initialize().  That also needs an OpenGL context, so
+    // hand over a transform manager and canvas directly.
+    plugin_.tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    plugin_.canvas_ = &canvas_;
+    plugin_.SetTargetFrame("map");
+  }
+
+  /// Receives @p marker the way the subscription does.  This used to make and
+  /// fill the OpenGL texture with no OpenGL context current (#1017).
+  void Receive(const TexturedMarker & marker) {plugin_.ProcessMarker(marker);}
+
+  bool Has(int32_t id) const
+  {
+    auto ns = plugin_.markers_.find("test");
+    return ns != plugin_.markers_.end() && ns->second.count(id) == 1;
+  }
+
+  TexturedMarkerPlugin::MarkerData & Data(int32_t id) {return plugin_.markers_.at("test").at(id);}
+
+  /// Stands in for Draw() making the marker's texture.
+  void GiveTexture(int32_t id, int32_t texture)
+  {
+    Data(id).texture_id_ = texture;
+    Data(id).texture_dirty_ = false;
+  }
+
+  std::vector<GLuint> Released() const {return plugin_.textures_to_delete_;}
+
+  rclcpp::Time Now() {return plugin_.Now();}
+
+  void RemoveExpired(const rclcpp::Time & now) {plugin_.RemoveExpiredMarkers(now);}
+
+  void ClearHistory() {plugin_.ClearHistory();}
+
+  void ChangeTopic(const std::string & topic) {plugin_.connectCallback(topic, plugin_.qos_);}
+
+  QOpenGLWidget canvas_;
+  TexturedMarkerPlugin plugin_;
+};
+}  // namespace mapviz_plugins
+
+using mapviz_plugins::TexturedMarkerPluginTest;
+
+TEST_F(TexturedMarkerPluginTest, KeepsTheImageForDrawToUpload)
+{
+  Receive(Marker());
+
+  auto & data = Data(1);
+  EXPECT_EQ(-1, data.texture_id_);
+  EXPECT_TRUE(data.texture_dirty_);
+  // The 2 by 1 image fills the top half of a 2 by 2 texture.
+  EXPECT_EQ(2, data.texture_size_);
+  EXPECT_EQ(
+    (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0}), data.texture_);
+  EXPECT_FLOAT_EQ(1.0f, data.texture_x_);
+  EXPECT_FLOAT_EQ(0.5f, data.texture_y_);
+}
+
+TEST_F(TexturedMarkerPluginTest, MarkerWithALifetimeExpires)
+{
+  // The lifetime used to count from time 0, and was compared with time 0, so
+  // these markers were drawn forever (#1017).
+  Receive(Marker(1, 1));
+  Receive(Marker(2, 0));
+  const rclcpp::Time now = Now();
+
+  // A second of lifetime, plus the 5 s grace period markers get.
+  const double left = (Data(1).expire_time - now).seconds();
+  EXPECT_GT(left, 5.5);
+  EXPECT_LE(left, 6.0);
+
+  RemoveExpired(now + rclcpp::Duration::from_seconds(5.0));
+  EXPECT_TRUE(Has(1));
+
+  RemoveExpired(now + rclcpp::Duration::from_seconds(7.0));
+  EXPECT_FALSE(Has(1));
+  // Without a lifetime, a marker stays.
+  EXPECT_TRUE(Has(2));
+}
+
+TEST_F(TexturedMarkerPluginTest, ReleasesTexturesOfMarkersThatGo)
+{
+  // Dropping markers used to leave their textures behind (#1017).
+  Receive(Marker(1, 1));
+  Receive(Marker(2));
+  Receive(Marker(3));
+  GiveTexture(1, 11);
+  GiveTexture(2, 12);
+  GiveTexture(3, 13);
+
+  RemoveExpired(Now() + rclcpp::Duration::from_seconds(60.0));
+  EXPECT_EQ((std::vector<GLuint>{11}), Released());
+
+  TexturedMarker remove = Marker(2);
+  remove.action = TexturedMarker::DELETE;
+  Receive(remove);
+  EXPECT_EQ((std::vector<GLuint>{11, 12}), Released());
+
+  ClearHistory();
+  EXPECT_EQ((std::vector<GLuint>{11, 12, 13}), Released());
+  EXPECT_FALSE(Has(3));
+}
+
+TEST_F(TexturedMarkerPluginTest, ReleasesTexturesWhenTheTopicChanges)
+{
+  ChangeTopic("/textured_markers");
+  Receive(Marker());
+  GiveTexture(1, 21);
+
+  ChangeTopic("/other_textured_markers");
+  EXPECT_EQ((std::vector<GLuint>{21}), Released());
+  EXPECT_FALSE(Has(1));
+}
+
+TEST_F(TexturedMarkerPluginTest, LargerImageGetsANewTexture)
+{
+  Receive(Marker());
+  GiveTexture(1, 31);
+
+  TexturedMarker larger = Marker();
+  larger.image.width = 3;
+  larger.image.step = 9;
+  larger.image.data = std::vector<uint8_t>(9, 7);
+  Receive(larger);
+
+  EXPECT_EQ((std::vector<GLuint>{31}), Released());
+  EXPECT_EQ(-1, Data(1).texture_id_);
+  EXPECT_TRUE(Data(1).texture_dirty_);
+  EXPECT_EQ(4, Data(1).texture_size_);
+}
+
+TEST_F(TexturedMarkerPluginTest, DropsAnImageWithTooLittleData)
+{
+  TexturedMarker marker = Marker();
+  marker.image.data.resize(3);
+  Receive(marker);
+  EXPECT_FALSE(Data(1).texture_dirty_);
+}
+
+int main(int argc, char ** argv)
+{
+  // The plugins build QWidget based config panels in their constructors, so a
+  // QApplication has to exist first.  The test runs headless; see the ENV set
+  // on this target in CMakeLists.txt.
+  QApplication app(argc, argv);
+  rclcpp::init(argc, argv);
+  g_node = std::make_shared<rclcpp::Node>("test_textured_marker_plugin");
+
+  testing::InitGoogleTest(&argc, argv);
+  int result = RUN_ALL_TESTS();
+
+  g_node.reset();
+  rclcpp::shutdown();
+  return result;
+}

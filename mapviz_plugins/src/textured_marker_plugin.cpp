@@ -39,6 +39,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -91,7 +92,7 @@ TexturedMarkerPlugin::TexturedMarkerPlugin()
 void TexturedMarkerPlugin::ClearHistory()
 {
   RCLCPP_DEBUG(Logger(), "TexturedMarkerPlugin::ClearHistory()");
-  markers_.clear();
+  ClearMarkers();
 }
 
 // TODO(P. J. Reed) could instead use the value() function on alphaSlide when needed,
@@ -141,7 +142,7 @@ void TexturedMarkerPlugin::connectCallback(const std::string & topic, const rmw_
 
   if ((topic != topic_) || !qosEqual(qos, qos_)) {
     initialized_ = false;
-    markers_.clear();
+    ClearMarkers();
     has_message_ = false;
     PrintWarning("No messages received");
 
@@ -218,10 +219,13 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     // Handle lifetime parameter
     rclcpp::Duration lifetime = marker.lifetime;
     if (lifetime.seconds() == 0 && lifetime.nanoseconds() == 0) {
-      markerData.expire_time = rclcpp::Time::max();
+      // In the clock Draw() compares it with; times from different clocks
+      // can't be compared.
+      markerData.expire_time = rclcpp::Time(
+        rclcpp::Time::max().nanoseconds(), Clock()->get_clock_type());
     } else {
       // Temporarily add 5 seconds to fix some existing markers.
-      markerData.expire_time = rclcpp::Time() + lifetime + rclcpp::Duration(5s);
+      markerData.expire_time = Now() + lifetime + rclcpp::Duration(5s);
     }
 
     tf2::Transform offset(
@@ -270,148 +274,160 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       new_size = new_size << 1;
     }
 
+    size_t bpp = 0;
+    if (marker.image.encoding == sensor_msgs::image_encodings::BGRA8) {
+      bpp = 4;
+    } else if (marker.image.encoding == sensor_msgs::image_encodings::BGR8) {
+      bpp = 3;
+    } else if (marker.image.encoding == sensor_msgs::image_encodings::MONO8) {
+      bpp = 1;
+    } else {
+      RCLCPP_WARN(Logger(), "Unsupported encoding: %s", marker.image.encoding.c_str());
+    }
+
+    size_t expected = marker.image.height * marker.image.width * bpp;
+    if (bpp != 0 && marker.image.data.size() < expected) {
+      RCLCPP_ERROR(
+        Logger(),
+        "TexturedMarker image had expected data size %li but only got %li. Dropping message.",
+        expected,
+        marker.image.data.size());
+      return;
+    }
+
     if (new_size != markerData.texture_size_ || markerData.encoding_ != marker.image.encoding) {
+      // Draw() makes a new texture of the new size.
+      ReleaseTexture(markerData);
       markerData.texture_size_ = new_size;
-
       markerData.encoding_ = marker.image.encoding;
-
-      GLuint ids[1];
-
-      //  Free the current texture.
-      if (markerData.texture_id_ != -1) {
-        ids[0] = static_cast<GLuint>(markerData.texture_id_);
-        glDeleteTextures(1, &ids[0]);
-      }
-
-      // Get a new texture id.
-      glGenTextures(1, &ids[0]);
-      markerData.texture_id_ = ids[0];
-
-      // Bind the texture with the correct size and null memory.
-      glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(markerData.texture_id_));
-
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-      size_t bpp = 0;
-      if (markerData.encoding_ == sensor_msgs::image_encodings::BGRA8) {
-        bpp = 4;
-        markerData.texture_.resize(
-          static_cast<size_t>(markerData.texture_size_ *
-          markerData.texture_size_ * 4));
-      } else if (markerData.encoding_ == sensor_msgs::image_encodings::BGR8) {
-        bpp = 3;
-        markerData.texture_.resize(
-          static_cast<size_t>(markerData.texture_size_ *
-          markerData.texture_size_ * 3));
-      } else if (markerData.encoding_ == sensor_msgs::image_encodings::MONO8) {
-        bpp = 1;
-        markerData.texture_.resize(
-          static_cast<size_t>(markerData.texture_size_ *
-          markerData.texture_size_));
-      } else {
-        RCLCPP_WARN(Logger(), "Unsupported encoding: %s", markerData.encoding_.c_str());
-      }
-
-      size_t expected = marker.image.height * marker.image.width * bpp;
-      if (!markerData.texture_.empty() && marker.image.data.size() < expected) {
-        RCLCPP_ERROR(
-          Logger(),
-          "TexturedMarker image had expected data size %li but only got %li. Dropping message.",
-          expected,
-          marker.image.data.size());
-        return;
-      }
-
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-      glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-
-      glBindTexture(GL_TEXTURE_2D, 0);
-
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      markerData.texture_.assign(
+        static_cast<size_t>(markerData.texture_size_) *
+        static_cast<size_t>(markerData.texture_size_) * bpp, 0);
     }
 
-    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(markerData.texture_id_));
-
-    if (markerData.encoding_ == sensor_msgs::image_encodings::BGRA8) {
+    // Copy the image into the top left of the square, power of two texture.
+    // OpenGL needs the canvas's context, which only Draw() has, so this only
+    // fills in the pixels and leaves uploading them to Draw().
+    if (bpp != 0) {
+      const size_t row_bytes = marker.image.width * bpp;
       for (size_t row = 0; row < marker.image.height; row++) {
-        for (size_t col = 0; col < marker.image.width; col++) {
-          size_t src_index = (row * marker.image.width + col) * 4;
-          size_t dst_index = (row * markerData.texture_size_ + col) * 4;
-
-          markerData.texture_[dst_index + 0] = marker.image.data[src_index + 0];
-          markerData.texture_[dst_index + 1] = marker.image.data[src_index + 1];
-          markerData.texture_[dst_index + 2] = marker.image.data[src_index + 2];
-          markerData.texture_[dst_index + 3] = marker.image.data[src_index + 3];
-        }
+        std::copy_n(
+          marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * row_bytes),
+          row_bytes,
+          markerData.texture_.begin() +
+          static_cast<std::ptrdiff_t>(row * static_cast<size_t>(markerData.texture_size_) * bpp));
       }
-
-      glTexImage2D(
-        GL_TEXTURE_2D,
-        0,
-        GL_RGBA,
-        markerData.texture_size_,
-        markerData.texture_size_,
-        0,
-        GL_BGRA,
-        GL_UNSIGNED_BYTE,
-        markerData.texture_.data());
-    } else if (markerData.encoding_ == sensor_msgs::image_encodings::BGR8) {
-      for (size_t row = 0; row < marker.image.height; row++) {
-        for (size_t col = 0; col < marker.image.width; col++) {
-          size_t src_index = (row * marker.image.width + col) * 3;
-          size_t dst_index = (row * markerData.texture_size_ + col) * 3;
-
-          markerData.texture_[dst_index + 0] = marker.image.data[src_index + 0];
-          markerData.texture_[dst_index + 1] = marker.image.data[src_index + 1];
-          markerData.texture_[dst_index + 2] = marker.image.data[src_index + 2];
-        }
-      }
-
-      glTexImage2D(
-        GL_TEXTURE_2D,
-        0,
-        GL_RGB,
-        markerData.texture_size_,
-        markerData.texture_size_,
-        0,
-        GL_BGR,
-        GL_UNSIGNED_BYTE,
-        markerData.texture_.data());
-    } else if (markerData.encoding_ == sensor_msgs::image_encodings::MONO8) {
-      for (size_t row = 0; row < marker.image.height; row++) {
-        for (size_t col = 0; col < marker.image.width; col++) {
-          size_t src_index = row * marker.image.width + col;
-          size_t dst_index = row * markerData.texture_size_ + col;
-
-          markerData.texture_[dst_index] = marker.image.data[src_index];
-        }
-      }
-
-      glTexImage2D(
-        GL_TEXTURE_2D,
-        0,
-        GL_LUMINANCE,
-        markerData.texture_size_,
-        markerData.texture_size_,
-        0,
-        GL_LUMINANCE,
-        GL_UNSIGNED_BYTE,
-        markerData.texture_.data());
+      markerData.texture_dirty_ = true;
     }
-
-    glBindTexture(GL_TEXTURE_2D, 0);
 
     markerData.texture_x_ = static_cast<float>(marker.image.width) /
       static_cast<float>(markerData.texture_size_);
     markerData.texture_y_ = static_cast<float>(marker.image.height) /
       static_cast<float>(markerData.texture_size_);
   } else {
-    markers_[marker.ns].erase(marker.id);
+    auto ns = markers_.find(marker.ns);
+    if (ns != markers_.end()) {
+      auto erased = ns->second.find(marker.id);
+      if (erased != ns->second.end()) {
+        ReleaseTexture(erased->second);
+        ns->second.erase(erased);
+      }
+    }
+  }
+}
+
+void TexturedMarkerPlugin::ReleaseTexture(MarkerData & marker)
+{
+  if (marker.texture_id_ != -1) {
+    textures_to_delete_.push_back(static_cast<GLuint>(marker.texture_id_));
+    marker.texture_id_ = -1;
+  }
+}
+
+void TexturedMarkerPlugin::ClearMarkers()
+{
+  for (auto & ns : markers_) {
+    for (auto & marker : ns.second) {
+      ReleaseTexture(marker.second);
+    }
+  }
+  markers_.clear();
+}
+
+void TexturedMarkerPlugin::RemoveExpiredMarkers(const rclcpp::Time & now)
+{
+  for (auto & ns : markers_) {
+    for (auto marker = ns.second.begin(); marker != ns.second.end(); ) {
+      if (marker->second.expire_time > now) {
+        ++marker;
+      } else {
+        ReleaseTexture(marker->second);
+        marker = ns.second.erase(marker);
+      }
+    }
+  }
+}
+
+void TexturedMarkerPlugin::DeleteReleasedTextures()
+{
+  if (!textures_to_delete_.empty()) {
+    glDeleteTextures(static_cast<GLsizei>(textures_to_delete_.size()), textures_to_delete_.data());
+    textures_to_delete_.clear();
+  }
+}
+
+void TexturedMarkerPlugin::UploadTexture(MarkerData & marker)
+{
+  GLenum format = GL_LUMINANCE;
+  GLint internal_format = GL_LUMINANCE;
+  if (marker.encoding_ == sensor_msgs::image_encodings::BGRA8) {
+    format = GL_BGRA;
+    internal_format = GL_RGBA;
+  } else if (marker.encoding_ == sensor_msgs::image_encodings::BGR8) {
+    format = GL_BGR;
+    internal_format = GL_RGB;
+  }
+
+  if (marker.texture_id_ == -1) {
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    marker.texture_id_ = static_cast<int32_t>(id);
+  }
+
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(marker.texture_id_));
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+  glTexImage2D(
+    GL_TEXTURE_2D,
+    0,
+    internal_format,
+    marker.texture_size_,
+    marker.texture_size_,
+    0,
+    format,
+    GL_UNSIGNED_BYTE,
+    marker.texture_.data());
+
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  marker.texture_dirty_ = false;
+}
+
+void TexturedMarkerPlugin::Shutdown()
+{
+  // The canvas removes a display through here while its context is still
+  // around, which is the last chance to free the display's textures.
+  ClearMarkers();
+  if (canvas_ != nullptr && !textures_to_delete_.empty()) {
+    canvas_->makeCurrent();
+    DeleteReleasedTextures();
+    canvas_->doneCurrent();
   }
 }
 
@@ -449,7 +465,10 @@ bool TexturedMarkerPlugin::Initialize(QOpenGLWidget * canvas)
 
 void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
-  rclcpp::Time now = rclcpp::Time();
+  RemoveExpiredMarkers(Now());
+  // Draw() runs with the canvas's context current, so textures are made and
+  // freed here rather than when markers arrive.
+  DeleteReleasedTextures();
 
   float alphaVal = alphaVal_;   // Set all markers to same alpha value
 
@@ -460,41 +479,43 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
       MarkerData & marker = markerIter->second;
       marker.alpha_ = alphaVal;   // Update current marker's alpha value
 
-      if (marker.expire_time > now) {
-        if (marker.transformed) {
-          glEnable(GL_TEXTURE_2D);
+      if (marker.texture_dirty_) {
+        UploadTexture(marker);
+      }
 
-          glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(marker.texture_id_));
+      if (marker.transformed && marker.texture_id_ != -1) {
+        glEnable(GL_TEXTURE_2D);
 
-          glBegin(GL_TRIANGLES);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(marker.texture_id_));
 
-          glColor4f(1.0f, 1.0f, 1.0f, marker.alpha_);
+        glBegin(GL_TRIANGLES);
 
-          double marker_x = marker.texture_x_;
-          double marker_y = marker.texture_y_;
+        glColor4f(1.0f, 1.0f, 1.0f, marker.alpha_);
 
-          glTexCoord2d(0, 0); glVertex2d(
-            marker.transformed_quad_[0].x(), marker.transformed_quad_[0].y());
-          glTexCoord2d(marker_x, 0); glVertex2d(
-            marker.transformed_quad_[1].x(), marker.transformed_quad_[1].y());
-          glTexCoord2d(marker_x, marker_y); glVertex2d(
-            marker.transformed_quad_[2].x(), marker.transformed_quad_[2].y());
+        double marker_x = marker.texture_x_;
+        double marker_y = marker.texture_y_;
 
-          glTexCoord2d(0, 0); glVertex2d(
-            marker.transformed_quad_[3].x(), marker.transformed_quad_[3].y());
-          glTexCoord2d(marker_x, marker_y); glVertex2d(
-            marker.transformed_quad_[4].x(), marker.transformed_quad_[4].y());
-          glTexCoord2d(0, marker_y); glVertex2d(
-            marker.transformed_quad_[5].x(), marker.transformed_quad_[5].y());
+        glTexCoord2d(0, 0); glVertex2d(
+          marker.transformed_quad_[0].x(), marker.transformed_quad_[0].y());
+        glTexCoord2d(marker_x, 0); glVertex2d(
+          marker.transformed_quad_[1].x(), marker.transformed_quad_[1].y());
+        glTexCoord2d(marker_x, marker_y); glVertex2d(
+          marker.transformed_quad_[2].x(), marker.transformed_quad_[2].y());
 
-          glEnd();
+        glTexCoord2d(0, 0); glVertex2d(
+          marker.transformed_quad_[3].x(), marker.transformed_quad_[3].y());
+        glTexCoord2d(marker_x, marker_y); glVertex2d(
+          marker.transformed_quad_[4].x(), marker.transformed_quad_[4].y());
+        glTexCoord2d(0, marker_y); glVertex2d(
+          marker.transformed_quad_[5].x(), marker.transformed_quad_[5].y());
 
-          glBindTexture(GL_TEXTURE_2D, 0);
+        glEnd();
 
-          glDisable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
 
-          PrintInfo("OK");
-        }
+        glDisable(GL_TEXTURE_2D);
+
+        PrintInfo("OK");
       }
     }
   }

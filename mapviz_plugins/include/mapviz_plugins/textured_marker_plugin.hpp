@@ -57,12 +57,16 @@ class TexturedMarkerPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunct
 {
   Q_OBJECT
 
+  /// Markers arrive through a subscription, so the unit test fixture is a
+  /// friend that can hand them over directly and read back what is kept.
+  friend class TexturedMarkerPluginTest;
+
 public:
   TexturedMarkerPlugin();
   ~TexturedMarkerPlugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -95,13 +99,16 @@ private:
     rclcpp::Time stamp;
     rclcpp::Time expire_time;
 
-    float alpha_;
+    float alpha_{1.0f};
 
     std::vector<uint8_t> texture_;
-    int32_t texture_id_;
-    int32_t texture_size_;
-    float texture_x_;
-    float texture_y_;
+    /// The OpenGL texture, or -1 before Draw() makes one.
+    int32_t texture_id_{-1};
+    int32_t texture_size_{0};
+    float texture_x_{0.0f};
+    float texture_y_{0.0f};
+    /// texture_ has pixels Draw() hasn't uploaded yet.
+    bool texture_dirty_{false};
 
     std::string encoding_;
 
@@ -110,8 +117,21 @@ private:
 
     std::string source_frame_;
 
-    bool transformed;
+    bool transformed{false};
   };
+
+  /// Queues @p marker's texture for Draw() to delete.
+  void ReleaseTexture(MarkerData & marker);
+  /// Drops every marker, queueing their textures for deletion.
+  void ClearMarkers();
+  /// Drops the markers whose lifetime has run out by @p now.
+  void RemoveExpiredMarkers(const rclcpp::Time & now);
+  /// These need the canvas's OpenGL context to be current.
+  void DeleteReleasedTextures();
+  void UploadTexture(MarkerData & marker);
+
+  /// Textures whose markers are gone, for Draw() to delete.
+  std::vector<GLuint> textures_to_delete_;
 
   Ui::textured_marker_config ui_{};
   QWidget * config_widget_;
