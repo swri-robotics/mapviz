@@ -138,6 +138,7 @@ void TileMapView::SetTileSource(const std::shared_ptr<TileSource> & tile_source)
 {
   tile_source_ = tile_source;
   level_ = -1;
+  source_revision_ = tile_source_ ? tile_source_->TileRevision() : 0;
   ++texture_revision_;
   // Clear existing tiles to avoid using stale textures from the old source
   // which can cause segfaults when switching tile sources
@@ -149,6 +150,11 @@ void TileMapView::SetTileSource(const std::shared_ptr<TileSource> & tile_source)
     tile_cache_->AddTexture(tile.texture);
   }
   precache_.clear();
+}
+
+bool TileMapView::TilesAreStale() const
+{
+  return tile_source_ && tile_source_->TileRevision() != source_revision_;
 }
 
 void TileMapView::SetTransform(const swri_transform_util::Transform & transform)
@@ -240,8 +246,11 @@ void TileMapView::SetView(
     return;
   }
 
-  if (size_ != size || level_ != level || center_x_ != center_x || center_y_ != center_y) {
+  if (size_ != size || level_ != level || center_x_ != center_x || center_y_ != center_y ||
+    TilesAreStale())
+  {
     ++texture_revision_;
+    source_revision_ = tile_source_->TileRevision();
     size_ = size;
     level_ = level;
     center_x_ = center_x;

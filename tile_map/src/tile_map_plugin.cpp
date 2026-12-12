@@ -1058,7 +1058,8 @@ void TileMapPlugin::Draw(double x, double y, double scale)
       center.x() != last_center_x_ ||
       scale != last_scale_ ||
       canvas_->width() != last_width_ ||
-      canvas_->height() != last_height_)
+      canvas_->height() != last_height_ ||
+      tile_map_.TilesAreStale())
     {
       // Draw() is called very frequently, and SetView is a fairly expensive operation, so we
       // can save some CPU time by only calling it when the relevant parameters have changed.

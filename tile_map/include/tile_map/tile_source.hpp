@@ -159,6 +159,14 @@ public:
    */
   static constexpr int32_t MAX_SUPPORTED_ZOOM = 30;
 
+  /**
+   * Changes whenever GenerateTileUrl() or GenerateTileHash() may give
+   * different results for the same tile, such as when an API key is set.
+   * Tiles keep the URL and hash they were made with, so a view compares this
+   * with the value it made its tiles at to know when to make them again.
+   */
+  uint64_t TileRevision() const {return tile_revision_;}
+
 Q_SIGNALS:
   void ErrorMessage(const std::string & error_msg) const;
   void InfoMessage(const std::string & info_msg) const;
@@ -173,6 +181,9 @@ protected:
     min_zoom_(0)
   {}
 
+  /// Call when the tile URLs or hashes change; see TileRevision().
+  void TileUrlsChanged() {++tile_revision_;}
+
   QString attribution_;
   QString base_url_;
   bool is_custom_;
@@ -180,6 +191,9 @@ protected:
   int32_t max_zoom_;
   int32_t min_zoom_;
   QString name_;
+
+private:
+  uint64_t tile_revision_ = 0;
 };
 }  // namespace tile_map
 

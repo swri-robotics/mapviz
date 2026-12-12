@@ -60,7 +60,11 @@ QString StadiaSource::GetApiKey() const
 
 void StadiaSource::SetApiKey(const QString & api_key)
 {
-  api_key_ = api_key.trimmed();
+  const QString trimmed = api_key.trimmed();
+  if (trimmed != api_key_) {
+    api_key_ = trimmed;
+    TileUrlsChanged();
+  }
 }
 
 size_t StadiaSource::GenerateTileHash(int32_t level, int64_t x, int64_t y)

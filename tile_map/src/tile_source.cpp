@@ -52,7 +52,10 @@ const QString & TileSource::GetBaseUrl() const
 
 void TileSource::SetBaseUrl(const QString & base_url)
 {
-  base_url_ = base_url;
+  if (base_url != base_url_) {
+    base_url_ = base_url;
+    TileUrlsChanged();
+  }
 }
 
 bool TileSource::IsCustom() const
