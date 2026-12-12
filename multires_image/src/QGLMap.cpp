@@ -34,6 +34,7 @@
 #include <QWheelEvent>
 
 // C++ standard libraries
+#include <algorithm>
 #include <cmath>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
@@ -255,54 +256,37 @@ void QGLMap::MousePan(int x, int y)
   }
 }
 
+double QGLMap::ClampViewCenter(
+  double center, double view_size, double scene_edge1, double scene_edge2)
+{
+  const double scene_min = std::min(scene_edge1, scene_edge2);
+  const double scene_max = std::max(scene_edge1, scene_edge2);
+  if (view_size >= scene_max - scene_min) {
+    return (scene_min + scene_max) * 0.5;
+  }
+  return std::clamp(center, scene_min + view_size * 0.5, scene_max - view_size * 0.5);
+}
+
 void QGLMap::Recenter()
 {
-  double scene_width = std::fabs(m_scene_top_left.x() - m_scene_bottom_right.x());
-  double scene_height = std::fabs(m_scene_top_left.y() - m_scene_bottom_right.y());
-  double view_width = width() * m_scale;
-  double view_height = height() * m_scale;
+  const double view_width = width() * m_scale;
+  const double view_height = height() * m_scale;
 
-  m_view_top_left.setX(m_view_center.x() - (view_width * 0.5));
-  m_view_top_left.setY(m_view_center.y() - (view_width * 0.5));
+  // The scene's top left is the image's first pixel, which can have either the
+  // larger or the smaller y, so each axis is clamped without assuming which.
+  m_view_center.setX(
+    ClampViewCenter(
+      m_view_center.x(), view_width, m_scene_top_left.x(), m_scene_bottom_right.x()));
+  m_view_center.setY(
+    ClampViewCenter(
+      m_view_center.y(), view_height, m_scene_top_left.y(), m_scene_bottom_right.y()));
 
-  m_view_bottom_right.setX(m_view_center.x() + (view_width * 0.5));
-  m_view_bottom_right.setY(m_view_center.y() + (view_width * 0.5));
-
-  if (view_width > scene_width) {
-    m_view_center.setX(m_scene_center.x());
-    m_view_top_left.setX(m_view_center.x() - (view_width * 0.5));
-    m_view_bottom_right.setX(m_view_center.x() + (view_width * 0.5));
-  } else {
-    if (m_view_top_left.x() < m_scene_top_left.x()) {
-      m_view_top_left.setX(m_scene_top_left.x());
-      m_view_bottom_right.setX(m_view_top_left.x() + view_width);
-      m_view_center.setX(m_view_top_left.x() + (view_width * 0.5));
-    }
-
-    if (m_view_bottom_right.x() > m_scene_bottom_right.x()) {
-      m_view_bottom_right.setX(m_scene_bottom_right.x());
-      m_view_top_left.setX(m_view_bottom_right.x() - view_width);
-      m_view_center.setX(m_view_top_left.x() + (view_width * 0.5));
-    }
-  }
-
-  if (view_height < scene_height) {
-    m_view_center.setY(m_scene_center.y());
-    m_view_top_left.setY(m_scene_center.y() - (view_height * 0.5));
-    m_view_bottom_right.setY(m_scene_center.y() + (view_height * 0.5));
-  } else {
-    if (m_view_top_left.y() > m_scene_top_left.y()) {
-      m_view_top_left.setY(m_scene_top_left.y());
-      m_view_bottom_right.setY(m_view_top_left.y() + (view_height));
-      m_view_center.setY(m_view_top_left.y() + (view_height * 0.5));
-    }
-
-    if (m_view_bottom_right.y() < m_scene_bottom_right.y()) {
-      m_view_bottom_right.setY(m_scene_bottom_right.y());
-      m_view_top_left.setY(m_view_bottom_right.y() - (view_height));
-      m_view_center.setY(m_view_top_left.y() + (view_height * 0.5));
-    }
-  }
+  // UpdateView() puts the view's top left at the top of the screen, which
+  // glOrtho() gives the smaller y.
+  m_view_top_left.setX(m_view_center.x() - view_width * 0.5);
+  m_view_top_left.setY(m_view_center.y() - view_height * 0.5);
+  m_view_bottom_right.setX(m_view_center.x() + view_width * 0.5);
+  m_view_bottom_right.setY(m_view_center.y() + view_height * 0.5);
 }
 
 }  // namespace multires_image
