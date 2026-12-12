@@ -193,6 +193,29 @@ ViewBounds ViewAround(
   }
   return view;
 }
+
+using TileSourceMap = std::map<QString, std::shared_ptr<TileSource>>;
+
+/// The source with this name if it is a T, otherwise nullptr.  Unlike
+/// operator[], this never adds an empty entry to the map.
+template<typename T>
+std::shared_ptr<T> FindSource(const TileSourceMap & sources, const QString & name)
+{
+  auto iter = sources.find(name);
+  if (iter == sources.end()) {
+    return nullptr;
+  }
+  return std::dynamic_pointer_cast<T>(iter->second);
+}
+
+/// True if a built-in source has this name.  A custom source with the same
+/// name would replace it, and the API key handling expects to find the
+/// built-in one there.
+bool IsBuiltInSourceName(const TileSourceMap & sources, const QString & name)
+{
+  auto iter = sources.find(name);
+  return iter != sources.end() && !iter->second->IsCustom();
+}
 }  // namespace
 
 TileMapPlugin::TileMapPlugin()
@@ -926,15 +949,25 @@ void TileMapPlugin::SaveCustomSource()
     }
   }
 
-  bool ok;
-  QString name = QInputDialog::getText(
-    config_widget_,
-    tr("Save New Tile Source"),
-    tr("Tile Source Name:"),
-    QLineEdit::Normal,
-    default_name,
-    &ok);
-  name = name.trimmed();
+  QString name = default_name;
+  bool ok = false;
+  while (true) {
+    name = QInputDialog::getText(
+      config_widget_,
+      tr("Save New Tile Source"),
+      tr("Tile Source Name:"),
+      QLineEdit::Normal,
+      name,
+      &ok).trimmed();
+    if (!ok || !IsBuiltInSourceName(tile_sources_, name)) {
+      break;
+    }
+    // Saving under a built-in source's name would replace that source.
+    QMessageBox::warning(
+      config_widget_,
+      tr("Save New Tile Source"),
+      tr("\"%1\" is the name of a built-in tile source. Choose another name.").arg(name));
+  }
   if (ok && !name.isEmpty()) {
     std::shared_ptr<WmtsSource> source = std::make_shared<WmtsSource>(
       name,
@@ -1054,7 +1087,7 @@ void TileMapPlugin::Draw(double x, double y, double scale)
     tile_map_.Draw();
     if (render_25d_) {
       // All the Stadia sources share one key.
-      auto stadia = std::dynamic_pointer_cast<StadiaSource>(tile_sources_[STAMEN_TERRAIN_NAME]);
+      auto stadia = FindSource<StadiaSource>(tile_sources_, STAMEN_TERRAIN_NAME);
       if (stadia) {
         map_25d_.Buildings().SetStadiaApiKey(stadia->GetApiKey());
       }
@@ -1247,46 +1280,64 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
         // If the type isn't set, we'll assume it's WMTS
         type = source_yaml[TYPE_KEY].as<std::string>();
       }
+      if (!source_yaml[NAME_KEY]) {
+        PrintWarning("Skipping a custom tile source that has no name");
+        continue;
+      }
+      const QString name = QString::fromStdString(source_yaml[NAME_KEY].as<std::string>());
+      if (IsBuiltInSourceName(tile_sources_, name)) {
+        PrintWarning(
+          "Skipping custom tile source \"" + name.toStdString() +
+          "\": a built-in source has that name");
+        continue;
+      }
       std::shared_ptr<TileSource> source;
       if (type == "wmts" || type.empty()) {
-        std::string name;
-        std::string base_url;
-        int max_zoom;
-        name = source_yaml[NAME_KEY].as<std::string>();
-        base_url = source_yaml[BASE_URL_KEY].as<std::string>();
-        max_zoom = source_yaml[MAX_ZOOM_KEY].as<int>();
+        if (!source_yaml[BASE_URL_KEY] || !source_yaml[MAX_ZOOM_KEY]) {
+          PrintWarning(
+            "Skipping custom tile source \"" + name.toStdString() +
+            "\": it needs both " + BASE_URL_KEY + " and " + MAX_ZOOM_KEY);
+          continue;
+        }
         source = std::make_shared<WmtsSource>(
-          QString::fromStdString(name),
-          QString::fromStdString(base_url),
+          name,
+          QString::fromStdString(source_yaml[BASE_URL_KEY].as<std::string>()),
           true,
-          max_zoom);
+          source_yaml[MAX_ZOOM_KEY].as<int>());
       } else if (type == "bing") {
-        std::string name;
-        name = source_yaml[NAME_KEY].as<std::string>();
-        source = std::make_shared<BingSource>(QString::fromStdString(name));
+        source = std::make_shared<BingSource>(name);
+      } else {
+        PrintWarning(
+          "Skipping custom tile source \"" + name.toStdString() +
+          "\": unknown type \"" + type + "\"");
+        continue;
       }
-      tile_sources_[source->GetName()] = source;
-      ui_.source_combo->addItem(source->GetName());
+      if (tile_sources_.count(name) == 0) {
+        ui_.source_combo->addItem(name);
+      }
+      tile_sources_[name] = source;
     }
   }
 
   if (node[BING_API_KEY]) {
     std::string key = node[BING_API_KEY].as<std::string>();
-    BingSource * source = dynamic_cast<BingSource *>(tile_sources_[BING_NAME].get());
-    source->SetApiKey(QString::fromStdString(key));
+    if (auto source = FindSource<BingSource>(tile_sources_, BING_NAME)) {
+      source->SetApiKey(QString::fromStdString(key));
+    }
   }
 
   if (node[CARTO_API_KEY]) {
     std::string key = node[CARTO_API_KEY].as<std::string>();
-    CartoSource * source = dynamic_cast<CartoSource *>(tile_sources_[CARTO_NAME].get());
-    source->SetApiKey(QString::fromStdString(key));
+    if (auto source = FindSource<CartoSource>(tile_sources_, CARTO_NAME)) {
+      source->SetApiKey(QString::fromStdString(key));
+    }
   }
 
   if (node[STADIA_API_KEY]) {
     std::string key = node[STADIA_API_KEY].as<std::string>();
     for (auto & source_pair : tile_sources_) {
-      if (source_pair.second->GetType() == StadiaSource::STADIA_TYPE) {
-        StadiaSource * stadia_source = dynamic_cast<StadiaSource *>(source_pair.second.get());
+      auto stadia_source = std::dynamic_pointer_cast<StadiaSource>(source_pair.second);
+      if (stadia_source) {
         stadia_source->SetApiKey(QString::fromStdString(key));
       }
     }
@@ -1424,19 +1475,21 @@ void TileMapPlugin::SaveConfig(YAML::Emitter & emitter, const std::string &)
   }
   emitter << YAML::EndSeq;
 
-  BingSource * bing_source = dynamic_cast<BingSource *>(tile_sources_[BING_NAME].get());
-  std::string bing_key = TrimString(bing_source->GetApiKey().toStdString());
-  emitter << YAML::Key << BING_API_KEY << YAML::Value << bing_key;
+  if (auto bing_source = FindSource<BingSource>(tile_sources_, BING_NAME)) {
+    std::string bing_key = TrimString(bing_source->GetApiKey().toStdString());
+    emitter << YAML::Key << BING_API_KEY << YAML::Value << bing_key;
+  }
 
-  CartoSource * carto_source = dynamic_cast<CartoSource *>(tile_sources_[CARTO_NAME].get());
-  std::string carto_key = TrimString(carto_source->GetApiKey().toStdString());
-  emitter << YAML::Key << CARTO_API_KEY << YAML::Value << carto_key;
+  if (auto carto_source = FindSource<CartoSource>(tile_sources_, CARTO_NAME)) {
+    std::string carto_key = TrimString(carto_source->GetApiKey().toStdString());
+    emitter << YAML::Key << CARTO_API_KEY << YAML::Value << carto_key;
+  }
 
   // Save Stadia API key (all Stadia sources share the same key, so just get it from one)
-  StadiaSource * stadia_source =
-    dynamic_cast<StadiaSource *>(tile_sources_[STAMEN_TERRAIN_NAME].get());
-  std::string stadia_key = TrimString(stadia_source->GetApiKey().toStdString());
-  emitter << YAML::Key << STADIA_API_KEY << YAML::Value << stadia_key;
+  if (auto stadia_source = FindSource<StadiaSource>(tile_sources_, STAMEN_TERRAIN_NAME)) {
+    std::string stadia_key = TrimString(stadia_source->GetApiKey().toStdString());
+    emitter << YAML::Key << STADIA_API_KEY << YAML::Value << stadia_key;
+  }
 
   std::string combo_str = TrimString(ui_.source_combo->currentText().toStdString());
   emitter << YAML::Key << SOURCE_KEY << YAML::Value << combo_str;

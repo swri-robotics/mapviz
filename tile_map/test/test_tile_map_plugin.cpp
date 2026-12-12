@@ -29,10 +29,14 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QImage>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QPainter>
 #include <QRect>
 #include <QRgb>
 #include <QString>
+#include <QTimer>
+#include <QWidget>
 #include <Qt>
 #include <QtGlobal>
 #include <yaml-cpp/yaml.h>
@@ -50,13 +54,14 @@ namespace
 {
 rclcpp::Node::SharedPtr g_node;
 
-/// Paint() and CurrentAttribution() are protected.
+/// Paint(), CurrentAttribution() and SaveCustomSource() are protected.
 class TestTileMapPlugin : public tile_map::TileMapPlugin
 {
 public:
   using tile_map::TileMapPlugin::CurrentAttribution;
   using tile_map::TileMapPlugin::CurrentMaxZoom;
   using tile_map::TileMapPlugin::Paint;
+  using tile_map::TileMapPlugin::SaveCustomSource;
 };
 
 /// Paints the plugin onto a transparent canvas of the given size.
@@ -102,6 +107,16 @@ const char kCustomSource[] =
   "    name: OSM Basemap\n"
   "    type: wmts\n"
   "source: OSM Basemap\n";
+
+/// The names of the custom sources in a saved config.
+std::vector<std::string> CustomSourceNames(const YAML::Node & saved)
+{
+  std::vector<std::string> names;
+  for (const YAML::Node & source : saved["custom_sources"]) {
+    names.push_back(source["name"].as<std::string>());
+  }
+  return names;
+}
 
 /// Qt only warns when a connection made by name fails, so collect those
 /// warnings.
@@ -178,6 +193,129 @@ TEST(TileMapConfig, SurvivesASecondReload)
 
   EXPECT_EQ("OSM Basemap", saved_again["source"].as<std::string>());
   EXPECT_EQ(1u, saved_again["custom_sources"].size());
+}
+
+TEST(TileMapConfig, SkipsCustomSourceOfUnknownType)
+{
+  tile_map::TileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  // A type other than wmts or bing used to leave the source null, and loading
+  // crashed on it.
+  YAML::Node saved = SaveAfterLoading(
+    plugin,
+    "custom_sources:\n"
+    "  - base_url: https://example.com/{level}/{x}/{y}.png\n"
+    "    max_zoom: 15\n"
+    "    name: Future Source\n"
+    "    type: tms\n"
+    "  - base_url: https://tile.openstreetmap.org/{level}/{x}/{y}.png\n"
+    "    max_zoom: 15\n"
+    "    name: OSM Basemap\n"
+    "    type: wmts\n"
+    "source: OSM Basemap\n");
+
+  EXPECT_EQ(std::vector<std::string>{"OSM Basemap"}, CustomSourceNames(saved));
+  EXPECT_EQ("OSM Basemap", saved["source"].as<std::string>());
+}
+
+TEST(TileMapConfig, SkipsCustomSourceMissingFields)
+{
+  tile_map::TileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  YAML::Node saved = SaveAfterLoading(
+    plugin,
+    "custom_sources:\n"
+    "  - base_url: https://example.com/{level}/{x}/{y}.png\n"
+    "    max_zoom: 15\n"
+    "  - name: No URL\n"
+    "    max_zoom: 15\n"
+    "  - name: No Zoom\n"
+    "    base_url: https://example.com/{level}/{x}/{y}.png\n");
+
+  EXPECT_TRUE(CustomSourceNames(saved).empty());
+}
+
+TEST(TileMapConfig, KeepsBuiltInSourcesNamedByCustomSources)
+{
+  // A custom source named after a built-in one used to replace it, and the
+  // API keys, which are kept by the built-in sources, then crashed both
+  // loading and saving.
+  const std::vector<std::string> built_in_names = {
+    "Bing Maps (terrain)", "Carto", "Stamen (terrain)", "Stamen (toner)",
+    "Stamen (watercolor)", "OpenStreetMap", "USGS Satellite"};
+
+  for (const std::string & name : built_in_names) {
+    tile_map::TileMapPlugin plugin;
+    plugin.SetNode(*g_node);
+
+    YAML::Node saved = SaveAfterLoading(
+      plugin,
+      "custom_sources:\n"
+      "  - base_url: https://example.com/{level}/{x}/{y}.png\n"
+      "    max_zoom: 15\n"
+      "    name: \"" + name + "\"\n"
+      "    type: wmts\n"
+      "bing_api_key: bing-key\n"
+      "carto_api_key: carto-key\n"
+      "stadia_api_key: stadia-key\n"
+      "source: \"" + name + "\"\n");
+
+    EXPECT_TRUE(CustomSourceNames(saved).empty()) << name;
+    EXPECT_EQ("bing-key", saved["bing_api_key"].as<std::string>()) << name;
+    EXPECT_EQ("carto-key", saved["carto_api_key"].as<std::string>()) << name;
+    EXPECT_EQ("stadia-key", saved["stadia_api_key"].as<std::string>()) << name;
+    EXPECT_EQ(name, saved["source"].as<std::string>());
+  }
+}
+
+TEST(TileMapConfig, WontSaveCustomSourceUnderBuiltInName)
+{
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  plugin.LoadConfigPlugin(YAML::Load(kCustomSource), "");
+
+  // Answers the dialogs that saving opens: the name prompt gets "Carto"
+  // first, which should be refused with a warning, and then "My Carto".
+  const std::vector<QString> answers = {"Carto", "My Carto"};
+  size_t prompts = 0;
+  int warnings = 0;
+  QTimer answerer;
+  answerer.setInterval(10);
+  QObject::connect(
+    &answerer, &QTimer::timeout, [&]() {
+      QWidget * modal = QApplication::activeModalWidget();
+      if (auto * input = qobject_cast<QInputDialog *>(modal)) {
+        if (prompts < answers.size()) {
+          input->setTextValue(answers[prompts]);
+          input->accept();
+        } else {
+          input->reject();
+        }
+        ++prompts;
+      } else if (auto * box = qobject_cast<QMessageBox *>(modal)) {
+        ++warnings;
+        box->accept();
+      }
+    });
+  answerer.start();
+  plugin.SaveCustomSource();
+  answerer.stop();
+
+  EXPECT_EQ(2u, prompts);
+  EXPECT_EQ(1, warnings);
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  YAML::Node saved = YAML::Load(emitter.c_str());
+
+  EXPECT_EQ(
+    (std::vector<std::string>{"My Carto", "OSM Basemap"}), CustomSourceNames(saved));
+  EXPECT_EQ("My Carto", saved["source"].as<std::string>());
+  EXPECT_TRUE(saved["carto_api_key"]);
 }
 
 TEST(TileMapAttribution, CreditsEachBuiltInSource)
