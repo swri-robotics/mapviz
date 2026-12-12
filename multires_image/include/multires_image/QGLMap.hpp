@@ -60,6 +60,12 @@ public:
   tf2::Vector3 SceneCenter() {return m_scene_center;}
   tf2::Vector3 ViewCenter() {return m_view_center;}
 
+  /// Where to center a view @p view_size wide, along one axis, to keep it
+  /// inside the scene between @p scene_edge1 and @p scene_edge2 (in either
+  /// order), or centered on the scene when the scene is smaller than the view.
+  static double ClampViewCenter(
+    double center, double view_size, double scene_edge1, double scene_edge2);
+
 signals:
   void SignalZoomChange(double z);
   void SignalViewChange(double x1, double y1, double x2, double y2);
