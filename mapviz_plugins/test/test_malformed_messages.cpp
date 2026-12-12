@@ -656,6 +656,21 @@ TEST_F(LaserScanPluginTest, DropsRangesOutsideTheLimitsAndNaN)
   EXPECT_EQ((std::vector<float>{1.0f, 2.0f, 0.1f, 50.0f}), KeptRanges());
 }
 
+TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)
+{
+  // A scan without an upper limit still has no point where there was no
+  // return.
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "map";
+  scan->angle_increment = 0.1f;
+  scan->range_min = 0.0f;
+  scan->range_max = std::numeric_limits<float>::infinity();
+  scan->ranges = {1.0f, std::numeric_limits<float>::infinity(), 1000.0f};
+  Receive(scan);
+
+  EXPECT_EQ((std::vector<float>{1.0f, 1000.0f}), KeptRanges());
+}
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a
