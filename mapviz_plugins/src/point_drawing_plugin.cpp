@@ -195,6 +195,15 @@ void PointDrawingPlugin::ClearPoints()
   // DrawCovariance()), so it has to be reset as well or the last point
   // received would keep being rendered after a clear.
   cur_point_ = StampedPoint();
+
+  // Start lap collection over too.  Give back the buffer size it parked, or
+  // the next collection would park INT_MAX in its place.
+  if (got_begin_) {
+    buffer_size_ = buffer_holder_;
+  }
+  laps_.clear();
+  got_begin_ = false;
+  new_lap_ = true;
 }
 
 double PointDrawingPlugin::bufferSize() const
@@ -216,6 +225,12 @@ double PointDrawingPlugin::positionTolerance() const
 const std::deque<PointDrawingPlugin::StampedPoint> & PointDrawingPlugin::points() const
 {
   return points_;
+}
+
+const std::vector<std::deque<PointDrawingPlugin::StampedPoint>> &
+PointDrawingPlugin::laps() const
+{
+  return laps_;
 }
 
 void PointDrawingPlugin::BufferSizeChanged(int value)
@@ -282,7 +297,9 @@ void PointDrawingPlugin::CollectLaps()
     new_lap_ = true;
     if (!points_.empty()) {
       laps_.push_back(points_);
-      laps_[0].pop_back();
+      // The finished lap ends where the new one begins; leave that point to
+      // the new lap.
+      laps_.back().pop_back();
       points_.clear();
       points_.push_back(cur_point_);
     }
@@ -532,15 +549,20 @@ bool PointDrawingPlugin::DrawLaps()
   return transformed;
 }
 
+QColor PointDrawingPlugin::LapColor(const QColor & base, int lap)
+{
+  int hue = static_cast<int>(base.hue() + lap * 10.0 * M_PI) % 360;
+  if (hue < 0) {
+    hue += 360;
+  }
+  QColor color;
+  color.setHsv(hue, base.saturation(), base.value());
+  return color;
+}
+
 void PointDrawingPlugin::UpdateColor(QColor base_color, int i)
 {
-  int hue = static_cast<int>(color_.hue() + (i + 1.0) * 10.0 * M_PI);
-  if (hue > 360) {
-    hue %= 360;
-  }
-  int sat = color_.saturation();
-  int v = color_.value();
-  base_color.setHsv(hue, sat, v);
+  base_color = LapColor(color_, i + 1);
   glColor4d(
     base_color.redF(), base_color.greenF(), base_color.blueF(),
     0.5);
@@ -603,12 +625,8 @@ bool PointDrawingPlugin::DrawLapsArrows()
         glEnd();
       }
     }
-    glEnd();
 
-    int hue = static_cast<int>(color_.hue() + laps_.size() * 10.0 * M_PI);
-    int sat = color_.saturation();
-    int v = color_.value();
-    base_color.setHsv(hue, sat, v);
+    base_color = LapColor(color_, static_cast<int>(laps_.size()));
     glColor4d(
       base_color.redF(), base_color.greenF(), base_color.blueF(),
       0.5);

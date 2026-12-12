@@ -100,6 +100,9 @@ public:
     StampedPoint & point,
     const swri_transform_util::Transform & transform);
   virtual void UpdateColor(QColor base_color, int i);
+  /// @p base rotated around the color wheel for lap number @p lap, with the
+  /// hue kept in the 0 to 359 range QColor::setHsv() accepts.
+  static QColor LapColor(const QColor & base, int lap);
   virtual void DrawCovariance();
 
 protected Q_SLOTS:
@@ -124,6 +127,7 @@ protected:
   double bufferSize() const;
   double positionTolerance() const;
   const std::deque<StampedPoint> & points() const;
+  const std::vector<std::deque<StampedPoint>> & laps() const;
 
 private:
   int arrow_size_;
