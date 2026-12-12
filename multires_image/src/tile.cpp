@@ -31,6 +31,7 @@
 // QT libraries
 #include <QImage>
 #include <QFile>
+#include <QMutexLocker>
 #include <QOpenGLTexture>
 #include <QOpenGLFunctions>
 #include <Qt>
@@ -39,6 +40,7 @@
 // C++ standard libraries
 #include <cmath>
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <utility>
@@ -68,7 +70,9 @@ Tile::Tile(
   m_failed(false),
   m_textureLoaded(false),
   m_dimension(0),
-  m_tileId(1000000 * level + 1000 * column + row),
+  // 24 bits each for the row and column, so IDs stay unique well past the
+  // 1000 rows or columns the old decimal packing allowed.
+  m_tileId((static_cast<int64_t>(level) << 48) | (static_cast<int64_t>(column) << 24) | row),
   m_memorySize(0),
   m_texture(nullptr)
 {
@@ -79,11 +83,18 @@ bool Tile::Exists()
   return QFile::exists(m_path.c_str());
 }
 
+QImage Tile::Image() const
+{
+  // QImage copies share their pixels, so this is cheap.
+  QMutexLocker locker(&m_mutex);
+  return m_image;
+}
+
 bool Tile::LoadImageToMemory(bool gl)
 {
-  if (!m_failed) {
-    m_mutex.lock();
+  m_mutex.lock();
 
+  if (!m_failed) {
     try {
       QImage nullImage;
       m_image = nullImage;
@@ -119,9 +130,9 @@ bool Tile::LoadImageToMemory(bool gl)
       std::cout << "An exception occurred loading image: " << e.what() << std::endl;
       m_failed = true;
     }
-
-    m_mutex.unlock();
   }
+
+  m_mutex.unlock();
 
   return !m_failed;
 }
@@ -138,9 +149,9 @@ void Tile::UnloadImage()
 
 bool Tile::LoadTexture()
 {
-  if (!m_textureLoaded && !m_failed) {
-    m_mutex.lock();
+  m_mutex.lock();
 
+  if (!m_textureLoaded && !m_failed) {
     initializeOpenGLFunctions();
 
     try {
@@ -163,9 +174,9 @@ bool Tile::LoadTexture()
       std::cout << "An exception occured loading texture: " << e.what() << std::endl;
       m_failed = true;
     }
-
-    m_mutex.unlock();
   }
+
+  m_mutex.unlock();
 
   return m_textureLoaded;
 }

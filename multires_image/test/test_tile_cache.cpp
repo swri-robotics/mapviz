@@ -138,6 +138,45 @@ TEST_F(TileCacheTest, DestroysWhileAThreadWaitsOnATexture)
   EXPECT_FALSE(tile->TextureLoaded());
 }
 
+TEST(TileCacheProximity, NeedsTheRowAndTheColumnNearby)
+{
+  // 8 by 8 tiles in the full-resolution layer.
+  const TileSetOnDisk on_disk(2048, 2048);
+  multires_image::TileSet tile_set(on_disk.GeoFile());
+  ASSERT_TRUE(tile_set.Load());
+  QOpenGLWidget widget;
+  multires_image::TileCache cache(&tile_set, &widget);
+
+  // The middle of the top left tile.
+  cache.Precache(1128.0, 1872.0);
+  multires_image::TileSetLayer * layer = tile_set.GetLayer(0);
+
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(0, 0), 3));
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(3, 3), 3));
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(3, 0), 3));
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(0, 3), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(4, 4), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(4, 0), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(0, 4), 3));
+
+  // A tile in the same row but far across used to count as near (#1010).
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(7, 0), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(0, 7), 3));
+
+  // The radius the free thread keeps textures within.
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(6, 6), 6));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(7, 0), 6));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(0, 7), 6));
+
+  // Ten tiles past the right edge, in the top row: the views draw the tiles
+  // along the edge, so those count from the nearest one.
+  cache.Precache(1000.0 + 18 * 256 + 128, 1872.0);
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(7, 0), 3));
+  EXPECT_TRUE(cache.IsNear(*layer->GetTile(4, 3), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(3, 0), 3));
+  EXPECT_FALSE(cache.IsNear(*layer->GetTile(7, 4), 3));
+}
+
 int main(int argc, char ** argv)
 {
   // QOpenGLWidget needs a QApplication, which needs a display.

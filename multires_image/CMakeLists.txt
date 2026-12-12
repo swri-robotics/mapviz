@@ -277,6 +277,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_tile_set ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_tile test/test_tile.cpp)
+  if(TARGET test_tile)
+    target_link_libraries(test_tile ${PROJECT_NAME})
+  endif()
+
   ament_add_gtest(test_tile_cache test/test_tile_cache.cpp)
   if(TARGET test_tile_cache)
     target_link_libraries(test_tile_cache ${PROJECT_NAME})

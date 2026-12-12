@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <sstream>
 
 #include <multires_image/tile.hpp>
@@ -63,7 +64,7 @@ TileSetLayer::TileSetLayer(
 
   m_tiles.reserve(m_columns);
   for (int c = 0; c < m_columns; c++) {
-    m_tiles.emplace_back(std::vector<Tile *>());
+    m_tiles.emplace_back();
     m_tiles[c].reserve(m_rows);
   }
 }
@@ -118,7 +119,7 @@ bool TileSetLayer::Load(const std::string extension)
       std::stringstream ss;
       ss << m_path << "/tile" << rowString << "x" << columnString << "." << extension;
       m_tiles[c].push_back(
-        new Tile(
+        std::make_unique<Tile>(
           ss.str(), c, r, m_layer, top_left, top_right, bottom_left, bottom_right));
 
       needsTiles |= !m_tiles[c][r]->Exists();

@@ -60,6 +60,7 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
   , m_currentLayer(0)
   , m_currentPosition(0, 0, 0)
   , m_exit(false)
+  , m_workQueued(false)
   , m_memorySize(0)
   , m_cacheThread(this)
   , m_freeThread(this)
@@ -72,15 +73,16 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
     this, SIGNAL(SignalDeleteTexture(Tile*)),
     SLOT(DeleteTextureSlot(Tile*)), Qt::BlockingQueuedConnection);
 
+  // The cache thread reads the precache queues as soon as it starts.
+  for (int i = 0; i < m_tileSet->LayerCount(); i++) {
+    m_precacheRequests.emplace_back(std::queue<Tile *>());
+  }
+
   m_cacheThread.setPriority(QThread::NormalPriority);
   m_cacheThread.start();
 
   m_freeThread.setPriority(QThread::LowPriority);
   m_freeThread.start();
-
-  for (int i = 0; i < m_tileSet->LayerCount(); i++) {
-    m_precacheRequests.emplace_back(std::queue<Tile *>());
-  }
 }
 
 TileCache::~TileCache()
@@ -132,6 +134,8 @@ void TileCache::Load(Tile * tile)
 
   m_renderRequestSetLock.unlock();
   m_renderRequestsLock.unlock();
+
+  WakeCacheThread();
 }
 
 void TileCache::Precache(double x, double y)
@@ -142,23 +146,47 @@ void TileCache::Precache(double x, double y)
 
 void TileCache::Precache(const tf2::Vector3 & position)
 {
-  m_currentPosition = position;
+  {
+    std::lock_guard<std::mutex> lock(m_currentPositionLock);
+    m_currentPosition = position;
+  }
 
   int sizes[] = {3, 2, 2, 1, 1, 1};
 
-  PrecacheLayer(m_currentLayer, m_currentPosition, sizes[0]);
+  const int32_t current_layer = m_currentLayer;
+  PrecacheLayer(current_layer, position, sizes[0]);
 
   for (int i = 1; i <= 5; i++) {
-    int layer = m_currentLayer + i;
+    int layer = current_layer + i;
     if (layer < m_tileSet->LayerCount()) {
-      PrecacheLayer(layer, m_currentPosition, sizes[i]);
+      PrecacheLayer(layer, position, sizes[i]);
     }
 
-    layer = m_currentLayer - i;
+    layer = current_layer - i;
     if (layer >= 0) {
-      PrecacheLayer(layer, m_currentPosition, sizes[i]);
+      PrecacheLayer(layer, position, sizes[i]);
     }
   }
+
+  WakeCacheThread();
+}
+
+tf2::Vector3 TileCache::CurrentPosition() const
+{
+  std::lock_guard<std::mutex> lock(m_currentPositionLock);
+  return m_currentPosition;
+}
+
+bool TileCache::IsNear(const Tile & tile, int radius) const
+{
+  TileSetLayer * layer = m_tileSet->GetLayer(tile.Layer());
+  int row, column;
+  layer->GetTileIndex(CurrentPosition(), row, column);
+  // The views clamp the tiles they draw to the layer, so measure from the
+  // nearest tile when the position is off the edge of the image.
+  row = std::clamp(row, 0, layer->RowCount() - 1);
+  column = std::clamp(column, 0, layer->ColumnCount() - 1);
+  return std::abs(tile.Row() - row) <= radius && std::abs(tile.Column() - column) <= radius;
 }
 
 void TileCache::PrecacheLayer(int layerNum, const tf2::Vector3 & position, int size)
@@ -199,18 +227,26 @@ void TileCache::PrecacheLayer(int layerNum, const tf2::Vector3 & position, int s
 void TileCache::Exit()
 {
   {
-    std::lock_guard<std::mutex> lock(m_exitMutex);
+    std::lock_guard<std::mutex> lock(m_wakeMutex);
     m_exit = true;
   }
-  m_exitCondition.notify_all();
+  m_wakeCondition.notify_all();
+}
+
+void TileCache::WakeCacheThread()
+{
+  {
+    std::lock_guard<std::mutex> lock(m_wakeMutex);
+    m_workQueued = true;
+  }
+  m_wakeCondition.notify_all();
 }
 
 void TileCache::LoadTexture(Tile * tile)
 {
   Q_EMIT SignalLoadTexture(tile);
 
-  m_memorySize += tile->MemorySize();
-  Q_EMIT SignalMemorySize(m_memorySize);
+  Q_EMIT SignalMemorySize(m_memorySize += tile->MemorySize());
 
   m_textureLoadedLock.lock();
 
@@ -231,8 +267,7 @@ void TileCache::UnloadTexture(Tile * tile)
 {
   Q_EMIT SignalDeleteTexture(tile);
 
-  m_memorySize -= tile->MemorySize();
-  Q_EMIT SignalMemorySize(m_memorySize);
+  Q_EMIT SignalMemorySize(m_memorySize -= tile->MemorySize());
 
   m_textureLoadedLock.lock();
 
@@ -261,10 +296,7 @@ void TileCache::CacheThread::run()
     if (tile != nullptr) {
       if (!tile->Failed()) {
         if (tile->Layer() == p->m_currentLayer) {
-          int row, column;
-          p->m_tileSet->GetLayer(tile->Layer())->GetTileIndex(p->m_currentPosition, row, column);
-
-          if (abs(tile->Row() - row) <= 3 || abs(tile->Column() - column) < 3) {
+          if (p->IsNear(*tile, 3)) {
             if (!tile->TextureLoaded()) {
               if (tile->LoadImageToMemory()) {
                 p->LoadTexture(tile);
@@ -275,7 +307,9 @@ void TileCache::CacheThread::run()
             }
           }
         } else {
+          p->m_precacheRequestsLock.lock();
           p->m_precacheRequests[tile->Layer()].push(tile);
+          p->m_precacheRequestsLock.unlock();
         }
 
         p->m_renderRequestSetLock.lock();
@@ -287,15 +321,16 @@ void TileCache::CacheThread::run()
       p->m_precacheRequestsLock.lock();
 
       try {
+        const int32_t current_layer = p->m_currentLayer;
         for (uint32_t i = 0; (i < p->m_precacheRequests.size()) && (tile == nullptr); i++) {
-          int32_t index = p->m_currentLayer + i;
+          int32_t index = current_layer + i;
           if ((index < (int64_t)p->m_precacheRequests.size()) &&
             (!p->m_precacheRequests[index].empty()))
           {
             tile = p->m_precacheRequests[index].front();
             p->m_precacheRequests[index].pop();
           } else if (i != 0) {
-            index = p->m_currentLayer - i;
+            index = current_layer - i;
             if (index >= 0 && !p->m_precacheRequests[index].empty()) {
               tile = p->m_precacheRequests[index].front();
               p->m_precacheRequests[index].pop();
@@ -309,9 +344,7 @@ void TileCache::CacheThread::run()
       p->m_precacheRequestsLock.unlock();
 
       if (tile != nullptr && !tile->Failed() && !tile->TextureLoaded()) {
-        int row, column;
-        p->m_tileSet->GetLayer(tile->Layer())->GetTileIndex(p->m_currentPosition, row, column);
-        if (abs(tile->Row() - row) <= 3 || abs(tile->Column() - column) <= 3) {
+        if (p->IsNear(*tile, 3)) {
           if (tile->LoadImageToMemory()) {
             p->LoadTexture(tile);
 
@@ -328,7 +361,10 @@ void TileCache::CacheThread::run()
     }
 
     if (tile == nullptr) {
-      usleep(10);
+      // Both queues were empty; sleep until Load() or Precache() adds a tile.
+      std::unique_lock<std::mutex> lock(p->m_wakeMutex);
+      p->m_wakeCondition.wait(lock, [this] {return p->m_exit || p->m_workQueued;});
+      p->m_workQueued = false;
     }
   }
 }
@@ -347,10 +383,7 @@ void TileCache::FreeThread::run()
 
     for (iter = tiles->begin(); iter != tiles->end(); ++iter) {
       Tile * tile = iter->second;
-      int row, column;
-      p->m_tileSet->GetLayer(tile->Layer())->GetTileIndex(p->m_currentPosition, row, column);
-
-      if (abs(tile->Row() - row) > 6 || abs(tile->Column() - column) > 6) {
+      if (!p->IsNear(*tile, 6)) {
         p->m_renderRequestSetLock.lock();
         p->m_renderRequestSet.erase(tile->TileID());
         p->m_renderRequestSetLock.unlock();
@@ -365,8 +398,8 @@ void TileCache::FreeThread::run()
 
     delete tiles;
 
-    std::unique_lock<std::mutex> lock(p->m_exitMutex);
-    p->m_exitCondition.wait_for(lock, std::chrono::seconds(2), [this] {return p->m_exit.load();});
+    std::unique_lock<std::mutex> lock(p->m_wakeMutex);
+    p->m_wakeCondition.wait_for(lock, std::chrono::seconds(2), [this] {return p->m_exit.load();});
   }
 }
 }  // namespace multires_image
