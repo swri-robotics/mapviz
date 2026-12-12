@@ -114,19 +114,22 @@ protected Q_SLOTS:
   void VisibilityChanged(bool);
 
 Q_SIGNALS:
-  // Emitted from the ROS spin thread when the PlanRoute service responds;
-  // delivered as a queued connection to handlePlanRouteResponse() on the
-  // GUI thread, which owns all plugin state.
-  void PlanRouteCompleted(rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future);
+  // Emitted from the ROS spin thread when the PlanRoute service responds to
+  // @p request; delivered as a queued connection to handlePlanRouteResponse()
+  // on the GUI thread, which owns all plugin state.
+  void PlanRouteCompleted(
+    rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request);
 
 private Q_SLOTS:
-  void handlePlanRouteResponse(rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future);
+  void handlePlanRouteResponse(
+    rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request);
 
 private:
-  // void Retry(const ros::TimerEvent& e);
+  /// Plans again if a route is still needed.  Runs every second.
   void Retry();
 
-  void ClientCallback(rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future);
+  void ClientCallback(
+    rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request);
 
   Ui::plan_route_config ui_{};
   QWidget * config_widget_;
@@ -137,7 +140,14 @@ private:
   rclcpp::Publisher<marti_nav_msgs::msg::Route>::SharedPtr route_pub_;
   QTimer retry_timer_;
 
+  /// Set when a route is still needed because the service was unavailable,
+  /// its last response was a failure, or the display was hidden, so Retry()
+  /// plans again.
   bool failed_service_;
+  /// Counts PlanRoute() and Clear() calls.  A response is used only if
+  /// nothing has replaced its request since, so a route can't arrive after
+  /// a newer one or after the waypoints were cleared.
+  quint64 plan_request_;
   swri_route_util::RoutePtr route_preview_;
   // Kept for the lifetime of the plugin: a client destroyed while a request
   // is pending never receives the response.

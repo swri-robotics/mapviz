@@ -52,7 +52,6 @@
 #include <chrono>
 #include <cstdio>
 #include <functional>
-#include <future>
 #include <limits>
 #include <memory>
 #include <string>
@@ -95,6 +94,7 @@ PlanRoutePlugin::PlanRoutePlugin()
   , config_widget_(new QWidget())
   , map_canvas_(nullptr)
   , failed_service_(false)
+  , plan_request_(0)
   , selected_point_(-1)
   , is_mouse_down_(false)
   , mouse_down_time_(0)
@@ -107,6 +107,9 @@ PlanRoutePlugin::PlanRoutePlugin()
   mapviz::SetStatusLevel(ui_.status, mapviz::StatusLevel::Error);
   QObject::connect(
     ui_.service, SIGNAL(editingFinished()), this,
+    SLOT(PlanRoute()));
+  QObject::connect(
+    ui_.start_from_vehicle, SIGNAL(toggled(bool)), this,
     SLOT(PlanRoute()));
   QObject::connect(
     ui_.publish, SIGNAL(clicked()), this,
@@ -183,9 +186,16 @@ void PlanRoutePlugin::PublishRoute()
 void PlanRoutePlugin::PlanRoute()
 {
   MAPVIZ_ASSERT_GUI_THREAD();
+  ++plan_request_;
   route_preview_ = sru::RoutePtr();
+  failed_service_ = false;
   bool start_from_vehicle = ui_.start_from_vehicle->isChecked();
-  if (waypoints_.size() + start_from_vehicle < 2 || !Visible()) {
+  if (waypoints_.size() + start_from_vehicle < 2) {
+    return;
+  }
+  if (!Visible()) {
+    // Retry() plans once the display is shown again.
+    failed_service_ = true;
     return;
   }
 
@@ -208,6 +218,8 @@ void PlanRoutePlugin::PlanRoute()
 
   if (!client->service_is_ready()) {
     PrintError("Service is unavailable");
+    // The planner may not have started yet.
+    failed_service_ = true;
     return;
   }
 
@@ -221,23 +233,29 @@ void PlanRoutePlugin::PlanRoute()
   PrintInfo("Sending route...");
   auto result = client->async_send_request(
     plan_route,
-    std::bind(&PlanRoutePlugin::ClientCallback, this, std::placeholders::_1));
+    [this, request = plan_request_](
+      rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future) {
+      ClientCallback(future, request);
+    });
 }
 
 void PlanRoutePlugin::ClientCallback(
-  rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future)
+  rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request)
 {
   // Runs on the ROS spin thread: hand the response to the GUI thread and
   // return immediately.
-  Q_EMIT PlanRouteCompleted(future);
+  Q_EMIT PlanRouteCompleted(future, request);
 }
 
 void PlanRoutePlugin::handlePlanRouteResponse(
-  rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future)
+  rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request)
 {
-  RCLCPP_ERROR(Logger(), "Request callback happened");
-  const auto & result = future.get();
+  if (request != plan_request_) {
+    // Replanned or cleared since this was requested.
+    return;
+  }
   if (future.valid()) {
+    const auto & result = future.get();
     if (result->success) {
       PrintInfo("OK");
       route_preview_ = std::make_shared<swri_route_util::Route>(result->route);
@@ -255,11 +273,17 @@ void PlanRoutePlugin::handlePlanRouteResponse(
 void PlanRoutePlugin::Retry()
 {
   MAPVIZ_ASSERT_GUI_THREAD();
-  PlanRoute();
+  // Planning clears the preview until the response arrives, so plan again
+  // only when there is no route to keep.
+  if (failed_service_) {
+    PlanRoute();
+  }
 }
 
 void PlanRoutePlugin::Clear()
 {
+  ++plan_request_;
+  failed_service_ = false;
   waypoints_.clear();
   route_preview_ = sru::RoutePtr();
 }
