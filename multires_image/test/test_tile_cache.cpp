@@ -60,8 +60,9 @@ public:
   : thread_([this, timeout] {
         std::unique_lock<std::mutex> lock(mutex_);
         if (!stopped_.wait_for(lock, timeout, [this] {return stop_;})) {
-          std::fprintf(stderr, "Deadlocked: still waiting after %ds\n",
-          static_cast<int>(timeout.count()));
+          std::fprintf(
+            stderr, "Deadlocked: still waiting after %ds\n",
+            static_cast<int>(timeout.count()));
           std::abort();
         }
       })
