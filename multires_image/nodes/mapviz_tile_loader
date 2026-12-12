@@ -48,7 +48,10 @@ def distance(lat1, lon1, lat2, lon2):
     y1 = math.radians(lon1)
     x2 = math.radians(lat2)
     y2 = math.radians(lon2)
-    return math.acos(math.sin(x1) * math.sin(x2) + math.cos(x1) * math.cos(x2) * math.cos(y1 - y2))
+    cos_angle = math.sin(x1) * math.sin(x2) + math.cos(x1) * math.cos(x2) * math.cos(y1 - y2)
+    # Rounding can put the cosine just outside [-1, 1], for example for the
+    # same point twice, and acos() raises a ValueError there.
+    return math.acos(max(-1.0, min(1.0, cos_angle)))
 
 
 class MapvizTileLoader(Node):
@@ -85,7 +88,9 @@ class MapvizTileLoader(Node):
 
         self._client = self.create_client(AddMapvizDisplay, 'add_mapviz_display')
         self.get_logger().info(f'waiting for service: {self._client.srv_name} ...')
-        self._client.wait_for_service()
+        # Keep saying so, since a wrong service name otherwise looks like a hang.
+        while not self._client.wait_for_service(timeout_sec=10.0):
+            self.get_logger().info(f'still waiting for service: {self._client.srv_name} ...')
 
         self._timer = self.create_timer(1.0 / rate, self.on_timer)
 
@@ -118,19 +123,29 @@ class MapvizTileLoader(Node):
         max_lat = -90.0
         min_lon = 180.0
         max_lon = -180.0
-        with open(geofile) as f:
-            geodata = yaml.safe_load(f)
+        try:
+            with open(geofile) as f:
+                geodata = yaml.safe_load(f)
+        except (OSError, yaml.YAMLError) as e:
+            self.get_logger().warn(f'  skipped: unreadable: {e}')
+            return None
+        if not isinstance(geodata, dict):
+            self.get_logger().warn('  skipped: not a georeference')
+            return None
         if 'encoding' in geodata:
             # An elevation set for tile_map (see make_elevation_set), not imagery.
             self.get_logger().info(f'  skipped: {geodata["encoding"]} elevation, not imagery')
             return None
-        if str(geodata['projection']).lower() == 'utm':
+
+        # Mapviz places the tiles in the frame named by the projection, so only
+        # the frames whose coordinates convert to latitude and longitude can be
+        # matched to a position.
+        projection = str(geodata.get('projection', '')).lower()
+        if projection == 'utm':
             self.get_logger().info('  projection: utm')
-            zone = 1
-            band = 'N'
             if 'utm_zone' in geodata:
                 zone = int(geodata['utm_zone'])
-                if zone >= 1 or zone <= 60:
+                if 1 <= zone <= 60:
                     self.get_logger().info(f'  utm zone: {zone}')
                 else:
                     self.get_logger().warn('  invalid utm zone!')
@@ -139,8 +154,9 @@ class MapvizTileLoader(Node):
                 self.get_logger().warn('  no utm zone!')
                 return None
             if 'utm_band' in geodata:
-                band = str(geodata['utm_band'])
-                if band >= 'C' or band <= 'X':
+                band = str(geodata['utm_band']).upper()
+                # Latitude bands run from C to X, without I and O.
+                if len(band) == 1 and 'C' <= band <= 'X' and band not in 'IO':
                     self.get_logger().info(f'  utm band: {band}')
                 else:
                     self.get_logger().warn('  invalid utm band!')
@@ -151,22 +167,34 @@ class MapvizTileLoader(Node):
 
             utm_proj = pyproj.Proj(proj='utm', zone=zone, ellps='WGS84', south=(band < 'N'))
 
-            if 'tiepoints' in geodata:
-                if len(geodata['tiepoints']) > 1:
-                    for point in geodata['tiepoints']:
-                        easting = point['point'][2]
-                        northing = point['point'][3]
-                        lon, lat = utm_proj(easting, northing, inverse=True)
-                        min_lon = min(lon, min_lon)
-                        max_lon = max(lon, max_lon)
-                        min_lat = min(lat, min_lat)
-                        max_lat = max(lat, max_lat)
-                else:
-                    self.get_logger().warn('  not enough tiepoints!')
-                    return None
+            def to_lat_lon(easting, northing):
+                lon, lat = utm_proj(easting, northing, inverse=True)
+                return lat, lon
+        elif projection == 'wgs84':
+            self.get_logger().info('  projection: wgs84')
+
+            # In the wgs84 frame, x is longitude and y is latitude.
+            def to_lat_lon(lon, lat):
+                return lat, lon
+        else:
+            self.get_logger().warn(
+                f'  skipped: no latitude and longitude in projection "{projection}"')
+            return None
+
+        if 'tiepoints' in geodata:
+            if len(geodata['tiepoints']) > 1:
+                for point in geodata['tiepoints']:
+                    lat, lon = to_lat_lon(point['point'][2], point['point'][3])
+                    min_lon = min(lon, min_lon)
+                    max_lon = max(lon, max_lon)
+                    min_lat = min(lat, min_lat)
+                    max_lat = max(lat, max_lat)
             else:
-                self.get_logger().warn('  no tiepoints!')
+                self.get_logger().warn('  not enough tiepoints!')
                 return None
+        else:
+            self.get_logger().warn('  no tiepoints!')
+            return None
 
         area = (max_lat - min_lat) * (max_lon - min_lon)
 

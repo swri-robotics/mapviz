@@ -281,6 +281,9 @@ if(BUILD_TESTING)
   if(TARGET test_queued_signals)
     target_link_libraries(test_queued_signals ${PROJECT_NAME} multires_widget)
   endif()
+
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_mapviz_tile_loader test/test_mapviz_tile_loader.py)
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

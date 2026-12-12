@@ -1,7 +1,9 @@
 <launch>
 
+  <arg name="image_path" description="Path to the .geo file of the tile set to view"/>
+
   <node pkg="multires_image" exec="multires_view_node" name="multires_view">
-    <param name="image_path" value="$(find-pkg-share test_data)/track.geo"/>
+    <param name="image_path" value="$(var image_path)"/>
   </node>
 
 </launch>
