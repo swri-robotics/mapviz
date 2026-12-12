@@ -32,7 +32,6 @@
 #include <QListWidgetItem>
 #include <QString>
 #include <QStringList>
-#include <QtGlobal>
 
 #include <chrono>
 #include <functional>
