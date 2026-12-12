@@ -62,10 +62,24 @@ class TestBingSource : public BingSource
 {
 public:
   TestBingSource()
-  : BingSource("test") {}
+  : BingSource("test")
+  {
+    QObject::connect(
+      this, &TileSource::ErrorMessage,
+      [this](const std::string & error) {errors_.push_back(error);});
+  }
 
   using BingSource::GenerateQuadKey;
   using BingSource::HandleMetadata;
+
+  /// Where SetApiKey() fetches the imagery metadata from.
+  void SetMetadataUrl(const QString & url) {base_url_ = url;}
+
+  /// The error messages emitted so far.
+  const std::vector<std::string> & Errors() const {return errors_;}
+
+private:
+  std::vector<std::string> errors_;
 };
 
 /// HandleServiceInfo() is protected.
@@ -333,6 +347,44 @@ TEST(BingSource, DownloadsTheBrandLogo)
   }
   ASSERT_FALSE(source.GetAttributionLogo().isNull());
   EXPECT_EQ(QSize(40, 10), source.GetAttributionLogo().size());
+}
+
+TEST(BingSource, ReportsWhenBingCantBeReached)
+{
+  // Offline, or when the name doesn't resolve, there's no reply to read a
+  // status from; this used to be reported as "Bing authorization error: 0"
+  // (#1023).
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TestBingSource source;
+  source.SetMetadataUrl(QUrl::fromLocalFile(dir.filePath("missing.json")).toString());
+  source.SetApiKey("key");
+
+  QDeadlineTimer deadline(5000);
+  while (source.Errors().empty() && !deadline.hasExpired()) {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+  }
+  ASSERT_EQ(1u, source.Errors().size());
+  EXPECT_EQ(0u, source.Errors()[0].find("Unable to reach Bing")) << source.Errors()[0];
+  EXPECT_FALSE(source.IsReady());
+}
+
+TEST(BingSource, ReportsMetadataItCantRead)
+{
+  TestBingSource source;
+  source.HandleMetadata("<html>Service unavailable</html>");
+  source.HandleMetadata("{}");
+  const std::string unreadable = "Bing's imagery metadata couldn't be read.";
+  EXPECT_EQ((std::vector<std::string>{unreadable, unreadable}), source.Errors());
+  EXPECT_FALSE(source.IsReady());
+}
+
+TEST(BingSource, ReportsARejectedKey)
+{
+  TestBingSource source;
+  source.HandleMetadata(R"({"statusCode": 401, "statusDescription": "Unauthorized"})");
+  EXPECT_EQ((std::vector<std::string>{"Bing authorization error: 401"}), source.Errors());
+  EXPECT_FALSE(source.IsReady());
 }
 
 TEST(WmtsSource, FindsTheArcGisServiceDescription)

@@ -191,6 +191,18 @@ void BingSource::ReplyFinished(QNetworkReply * reply)
     return;
   }
 
+  // Without an HTTP status, Bing was never reached: the machine is offline,
+  // the name didn't resolve, or the connection failed.  Bing's own errors,
+  // such as a rejected key, come back as HTTP replies with a status code in
+  // the JSON.
+  if (reply->error() != QNetworkReply::NoError &&
+    !reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid())
+  {
+    Q_EMIT ErrorMessage(
+      "Unable to reach Bing for the imagery metadata: " + reply->errorString().toStdString());
+    return;
+  }
+
   HandleMetadata(reply->readAll());
 }
 
@@ -198,7 +210,13 @@ void BingSource::HandleMetadata(const QByteArray & reply)
 {
   Json::Reader reader;
   Json::Value root;
-  reader.parse(reply.toStdString(), root);
+  if (!reader.parse(reply.toStdString(), root) || !root.isObject() ||
+    !root.isMember(BING_STATUS_CODE_KEY))
+  {
+    // Otherwise the missing status code reads as 0.
+    Q_EMIT ErrorMessage("Bing's imagery metadata couldn't be read.");
+    return;
+  }
 
   int status = root[BING_STATUS_CODE_KEY].asInt();
   if (status != 200) {
