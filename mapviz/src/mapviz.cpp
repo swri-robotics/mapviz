@@ -916,11 +916,6 @@ void Mapviz::Open(const std::string & filename)
       ui_.actionShow_Status_Bar->setChecked(show_status_bar);
     }
 
-    if (doc["show_capture_tools"]) {
-      bool show_capture_tools = doc["show_capture_tools"].as<bool>();
-      ui_.actionShow_Capture_Tools->setChecked(show_capture_tools);
-    }
-
     if (doc["panel_width"]) {
       int panel_width = doc["panel_width"].as<int>();
       if (panel_width >= CONFIG_PANEL_PINNED_WIDTH) {

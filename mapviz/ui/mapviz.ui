@@ -793,7 +793,7 @@
   </connection>
   <connection>
    <sender>actionShow_Capture_Tools</sender>
-   <signal>triggered(bool)</signal>
+   <signal>toggled(bool)</signal>
    <receiver>mapviz</receiver>
    <slot>ToggleCaptureTools(bool)</slot>
    <hints>
