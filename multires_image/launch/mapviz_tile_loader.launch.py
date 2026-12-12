@@ -78,9 +78,8 @@ def generate_launch_description():
             # /local_xy_origin) rather than a GPSFix.
             'use_local_xy': True,
         }],
-        remappings=[
-            ('add_mapviz_display', 'mapviz/add_mapviz_display'),
-        ],
+        # No remapping: mapviz advertises add_mapviz_display in the root
+        # namespace, the same as this node's client.
     )
 
     return LaunchDescription([initialize_origin, mapviz, tile_loader])
