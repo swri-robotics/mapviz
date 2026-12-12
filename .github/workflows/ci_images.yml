@@ -1,0 +1,92 @@
+name: CI images
+
+# Builds an image per ROS distro and repository with mapviz's dependencies
+# installed, which the CI workflows start from instead of installing them on
+# every run.  industrial_ci never upgrades packages that are already installed,
+# so the images are checked every 4 hours and rebuilt when anything in them has
+# a newer version.
+on:
+  schedule:
+    - cron: '23 */4 * * *'
+  push:
+    branches: [ros2-devel]
+    paths:
+      - '**/package.xml'
+      - '.github/workflows/ci_images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    # Forks use the images published here.
+    if: github.repository == 'swri-robotics/mapviz'
+    strategy:
+      fail-fast: false
+      matrix:
+        env:
+          - {ROS_DISTRO: humble, ROS_REPO: main, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: humble, ROS_REPO: testing, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: jazzy, ROS_REPO: main, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: jazzy, ROS_REPO: testing, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: lyrical, ROS_REPO: main, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: lyrical, ROS_REPO: testing, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+          - {ROS_DISTRO: rolling, ROS_REPO: testing, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      IMAGE: ghcr.io/swri-robotics/mapviz-ci:${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}
+      # industrial_ci commits its container here when it's done.
+      DOCKER_COMMIT: mapviz-ci-build
+      # Installs ccache in the image, for the CI workflows' compiler cache.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      # Only the dependencies end up in the image.
+      NOT_TEST_BUILD: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Log in to the GitHub container registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Check whether the image is out of date
+        id: check
+        run: |
+          # Only the scheduled check can skip a rebuild.
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! docker pull -q "$IMAGE"; then
+            echo "There is no $IMAGE yet"
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          upgradable=$(docker run --rm --entrypoint bash "$IMAGE" -c \
+            'apt-get update -qq > /dev/null && apt list --upgradable 2> /dev/null | grep -c "upgradable from"' || true)
+          echo "${upgradable:-0} packages in $IMAGE have newer versions"
+          if [ "${upgradable:-0}" -gt 0 ]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the dependencies
+        if: steps.check.outputs.rebuild == 'true'
+        uses: 'ros-industrial/industrial_ci@master'
+        env: ${{ matrix.env }}
+
+      - name: Publish the image
+        if: steps.check.outputs.rebuild == 'true'
+        run: |
+          # industrial_ci passes its settings into the container as environment
+          # variables, which docker commit keeps.  Copying only the file system
+          # leaves them behind, so a setting such as NOT_TEST_BUILD above can't
+          # carry over into the CI workflows.
+          container=$(docker create "$DOCKER_COMMIT")
+          docker export "$container" | docker import - "$IMAGE"
+          docker rm "$container"
+          docker push "$IMAGE"
