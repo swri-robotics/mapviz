@@ -68,7 +68,9 @@ ImagePlugin::ImagePlugin()
   ui_(),
   config_widget_(new QWidget()),
   topic_(""),
-  qos_(rmw_qos_profile_default),
+  // Cameras usually publish best effort, which a reliable subscription can't
+  // receive; a best effort one receives from either.
+  qos_(rmw_qos_profile_sensor_data),
   anchor_(TOP_LEFT),
   units_(PIXELS),
   offset_x_(0),

@@ -627,6 +627,18 @@ INSTANTIATE_TEST_SUITE_P(
   ::testing::ValuesIn(TopicPlugins()),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
+TEST(ImageQos, DefaultsToBestEffort)
+{
+  // Cameras usually publish best effort, which a reliable subscription
+  // doesn't receive.
+  const std::string topic = "/test_image_qos/camera";
+  mapviz_plugins::ImagePlugin plugin;
+  plugin.SetNode(*g_node);
+
+  plugin.LoadConfigPlugin(YAML::Load("topic: " + topic + "\n"), "");
+  EXPECT_TRUE(SubscribedWith(topic, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
+}
+
 TEST(MultiTypeTopics, SubscribesOnlyWithThePublishedType)
 {
   const std::string topic = "/test_multi_type_topics/stamped_float";
