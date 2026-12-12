@@ -404,6 +404,14 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  ament_add_gtest(test_point_drawing_plugin test/test_point_drawing_plugin.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_point_drawing_plugin)
+    target_link_libraries(test_point_drawing_plugin ${PROJECT_NAME})
+    target_include_directories(test_point_drawing_plugin
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_plugin_round_trip test/test_plugin_round_trip.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_plugin_round_trip)
