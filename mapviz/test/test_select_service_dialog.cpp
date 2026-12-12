@@ -27,19 +27,24 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QList>
 #include <QListWidget>
+#include <QListWidgetItem>
 #include <QString>
 #include <QStringList>
+#include <QtGlobal>
 
 #include <chrono>
 #include <functional>
 #include <future>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <mapviz/select_service_dialog.hpp>
 #include <mapviz/topic_source.hpp>
-#include <rclcpp/logging.hpp>
+#include <rclcpp/rclcpp.hpp>
 
 namespace
 {
