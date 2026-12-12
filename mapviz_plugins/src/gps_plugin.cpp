@@ -180,14 +180,18 @@ void GpsPlugin::handleGpsFix(const gps_msgs::msg::GPSFix::ConstSharedPtr gps)
   double y;
   tf_manager_->LocalXyUtil()->ToLocalXy(gps->latitude, gps->longitude, x, y);
 
-  stamped_point.point = tf2::Vector3(x, y, gps->altitude);
+  stamped_point.point = tf2::Vector3(x, y, DrawnAltitude(*gps));
 
   // The GPS "track" is in degrees, but createQuaternionFromYaw expects
   // radians.
   // Furthermore, the track rotates in the opposite direction and is also
   // offset by 90 degrees, so all of that has to be compensated for.
-  auto temp_quat = tf2::Quaternion();
-  temp_quat.setRPY(0, 0, (-gps->track * (M_PI / 180.0)) + M_PI_2);
+  // A fix without a track has no heading, so it gets none rather than a NaN
+  // orientation.
+  auto temp_quat = tf2::Quaternion::getIdentity();
+  if (std::isfinite(gps->track)) {
+    temp_quat.setRPY(0, 0, (-gps->track * (M_PI / 180.0)) + M_PI_2);
+  }
   stamped_point.orientation = temp_quat;
 
   pushPoint(std::move(stamped_point) );

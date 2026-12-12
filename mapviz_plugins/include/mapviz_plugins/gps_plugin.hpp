@@ -51,6 +51,10 @@ class GpsPlugin : public mapviz_plugins::PointDrawingPlugin
 {
   Q_OBJECT
 
+  /// Fixes arrive through a subscription, so the unit tests use a friend
+  /// that can hand them over directly.
+  friend class FixFeeder;
+
 public:
   GpsPlugin();
   ~GpsPlugin() override = default;

@@ -40,6 +40,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -49,15 +50,21 @@
 #include <thread>
 #include <vector>
 
+#include <gps_msgs/msg/gps_fix.hpp>
+#include <gps_msgs/msg/gps_status.hpp>
 #include <marti_common_msgs/msg/float32_stamped.hpp>
 #include <marti_common_msgs/msg/string_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include "swri_transform_util/local_xy_util.h"
+#include "swri_transform_util/transform_manager.h"
+#include <tf2_ros/buffer.hpp>
 #include <mapviz_plugins/attitude_indicator_plugin.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
 #include <mapviz_plugins/draw_marker_plugin.hpp>
@@ -82,6 +89,7 @@
 #include <mapviz_plugins/textured_marker_plugin.hpp>
 #include "ui_measuring_config.h"  // NOLINT(build/include_subdir)
 #include <mapviz/mapviz_plugin.hpp>
+#include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 // IWYU pragma: no_include <compare>
 
@@ -881,6 +889,93 @@ TEST(MarkerType, CorrectsASavedMarkerArrayTypeToMarker)
   ExpectMarkerTypeCorrected<visualization_msgs::msg::Marker>(
     "/test_marker_type/saved_marker_array",
     "visualization_msgs/msg/MarkerArray", "visualization_msgs/msg/Marker");
+}
+
+namespace mapviz_plugins
+{
+/// Hands fixes to the GPS and NavSat plugins as their subscriptions do.
+class FixFeeder
+{
+public:
+  static void Receive(GpsPlugin & plugin, const gps_msgs::msg::GPSFix & fix)
+  {
+    plugin.handleGpsFix(std::make_shared<gps_msgs::msg::GPSFix>(fix));
+  }
+
+  static void Receive(NavSatPlugin & plugin, const sensor_msgs::msg::NavSatFix & fix)
+  {
+    plugin.handleNavSatFix(std::make_shared<sensor_msgs::msg::NavSatFix>(fix));
+  }
+};
+}  // namespace mapviz_plugins
+
+/// A GPS or NavSat plugin with the local XY origin already known, so it draws
+/// the fixes it is given.
+template<typename PluginT, typename FixT>
+class FixFedPlugin : public PluginT
+{
+public:
+  using Fix = FixT;
+
+  FixFedPlugin()
+  {
+    this->SetNode(*g_node);
+    this->tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    *this->tf_manager_->LocalXyUtil() = swri_transform_util::LocalXyWgs84Util(29.45, -98.61);
+  }
+
+  void Receive(const FixT & fix) {mapviz_plugins::FixFeeder::Receive(*this, fix);}
+
+  size_t TrackPoints() const {return this->points().size();}
+  tf2::Quaternion LastOrientation() const {return this->points().back().orientation;}
+};
+
+using FixFedGpsPlugin = FixFedPlugin<mapviz_plugins::GpsPlugin, gps_msgs::msg::GPSFix>;
+using FixFedNavSatPlugin =
+  FixFedPlugin<mapviz_plugins::NavSatPlugin, sensor_msgs::msg::NavSatFix>;
+
+template<typename PluginT>
+class FixTrack : public ::testing::Test {};
+
+using FixPlugins = ::testing::Types<FixFedGpsPlugin, FixFedNavSatPlugin>;
+TYPED_TEST_SUITE(FixTrack, FixPlugins);
+
+TYPED_TEST(FixTrack, KeepsGrowingAfterAFixWithoutAnAltitude)
+{
+  TypeParam plugin;
+  typename TypeParam::Fix fix;
+  fix.status.status = decltype(fix.status)::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+
+  // A 2D fix, then 3D ones.
+  fix.altitude = std::nan("");
+  plugin.Receive(fix);
+  fix.altitude = 250.0;
+  for (int i = 0; i < 2; i++) {
+    fix.latitude += 0.001;
+    plugin.Receive(fix);
+  }
+
+  EXPECT_EQ(3u, plugin.TrackPoints());
+}
+
+TEST(GpsTrack, GivesAFixWithoutATrackNoHeading)
+{
+  FixFedGpsPlugin plugin;
+  gps_msgs::msg::GPSFix fix;
+  fix.status.status = gps_msgs::msg::GPSStatus::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  fix.track = std::nan("");
+
+  plugin.Receive(fix);
+
+  ASSERT_EQ(1u, plugin.TrackPoints());
+  const tf2::Quaternion orientation = plugin.LastOrientation();
+  EXPECT_DOUBLE_EQ(1.0, orientation.w());
+  EXPECT_DOUBLE_EQ(0.0, orientation.z());
 }
 
 int main(int argc, char ** argv)
