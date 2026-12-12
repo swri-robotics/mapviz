@@ -141,7 +141,7 @@ TEST(PointDrawingLaps, LapColorsStayValid)
     mapviz_plugins::PointDrawingPlugin::LapColor(QColor::fromHsv(350, 200, 220), 1);
   EXPECT_EQ(21, wrapped.hue());
   // Gray has no hue (Qt reports -1); its laps stay gray.
-  const QColor gray = mapviz_plugins::PointDrawingPlugin::LapColor(QColor(Qt::gray), 3);
+  const QColor gray = mapviz_plugins::PointDrawingPlugin::LapColor(QColor(128, 128, 128), 3);
   EXPECT_TRUE(gray.isValid());
   EXPECT_EQ(0, gray.saturation());
 }
