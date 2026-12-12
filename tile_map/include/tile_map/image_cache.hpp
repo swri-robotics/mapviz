@@ -42,6 +42,7 @@
 #include <QString>
 #include <QThread>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -106,6 +107,9 @@ class ImageCache : public QObject
 {
   Q_OBJECT
 
+  /// The unit test fixture checks the bookkeeping maps directly.
+  friend class ImageCacheTest;
+
 public:
   explicit ImageCache(
     const QString & cache_dir,
@@ -142,9 +146,11 @@ private:
   QSet<size_t> failed_;
   QMap<QString, size_t> uri_to_hash_map_;
 
+  // Guards cache_ and failed_.
   QMutex cache_mutex_;
+  // Guards unprocessed_ and uri_to_hash_map_.
   QMutex unprocessed_mutex_;
-  bool exit_;
+  std::atomic<bool> exit_;
 
   uint64_t frame_;
   uint64_t tick_;

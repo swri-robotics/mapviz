@@ -1,0 +1,214 @@
+// *****************************************************************************
+//
+// Copyright (c) 2026, Southwest Research Institute® (SwRI®)
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above copyright
+//       notice, this list of conditions and the following disclaimer in the
+//       documentation and/or other materials provided with the distribution.
+//     * Neither the name of the Southwest Research Institute® (SwRI®) nor the
+//       names of its contributors may be used to endorse or promote products
+//       derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+#include <gtest/gtest.h>
+#include <QBuffer>
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QHostAddress>
+#include <QImage>
+#include <QIODevice>
+#include <QMap>
+#include <QMutexLocker>
+#include <QObject>
+#include <QString>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <Qt>
+
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include <tile_map/image_cache.hpp>
+
+namespace
+{
+/// A 4 by 4 PNG.
+QByteArray Png()
+{
+  QImage image(4, 4, QImage::Format_RGB32);
+  image.fill(Qt::green);
+  QByteArray png;
+  QBuffer buffer(&png);
+  buffer.open(QIODevice::WriteOnly);
+  image.save(&buffer, "PNG");
+  return png;
+}
+
+/// Serves a tile at /tile.png, and redirects /old.png there.
+class TileServer : public QObject
+{
+public:
+  TileServer()
+  {
+    EXPECT_TRUE(server_.listen(QHostAddress::LocalHost));
+    QObject::connect(&server_, &QTcpServer::newConnection, this, &TileServer::Accept);
+  }
+
+  QString Url(const QString & path) const
+  {
+    return QString("http://127.0.0.1:%1%2").arg(server_.serverPort()).arg(path);
+  }
+
+private:
+  void Accept()
+  {
+    while (QTcpSocket * socket = server_.nextPendingConnection()) {
+      QObject::connect(
+        socket, &QTcpSocket::readyRead, this, [this, socket]() {
+          const QByteArray request = socket->readAll();
+          QByteArray response;
+          if (request.startsWith("GET /old.png ")) {
+            response = "HTTP/1.1 302 Found\r\nLocation: " + Url("/tile.png").toUtf8() +
+            "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+          } else if (request.startsWith("GET /tile.png ")) {
+            const QByteArray png = Png();
+            response = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+            QByteArray::number(png.size()) + "\r\nConnection: close\r\n\r\n" + png;
+          } else {
+            response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+          }
+          socket->write(response);
+          socket->disconnectFromHost();
+        });
+      QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    }
+  }
+
+  QTcpServer server_;
+};
+
+/// Runs the event loop, which delivers network replies, until @p done or
+/// five seconds pass.
+bool WaitFor(const std::function<bool()> & done)
+{
+  for (int tries = 0; tries < 1000; tries++) {
+    if (done()) {
+      return true;
+    }
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return done();
+}
+}  // namespace
+
+namespace tile_map
+{
+class ImageCacheTest : public ::testing::Test
+{
+protected:
+  ImageCacheTest()
+  : cache_(cache_dir_.path()) {}
+
+  /// Requests the tile until it has loaded, as the map does every frame.
+  ::testing::AssertionResult Loads(const QString & uri)
+  {
+    const size_t hash = std::hash<std::string>{}(uri.toStdString());
+    ImagePtr image;
+    const bool loaded = WaitFor(
+      [&]() {
+        image = cache_.GetImage(hash, uri);
+        return image && image->GetImage() && !image->GetImage()->isNull();
+      });
+    if (!loaded) {
+      return ::testing::AssertionFailure() << uri.toStdString() << " didn't load";
+    }
+    return ::testing::AssertionSuccess();
+  }
+
+  /// Whether the cache is still tracking a request.
+  bool Tracking()
+  {
+    QMutexLocker lock(&cache_.unprocessed_mutex_);
+    return !cache_.unprocessed_.isEmpty() || !cache_.uri_to_hash_map_.isEmpty();
+  }
+
+  QTemporaryDir cache_dir_;
+  ImageCache cache_;
+};
+}  // namespace tile_map
+
+using tile_map::ImageCacheTest;
+
+TEST_F(ImageCacheTest, ForgetsALocalTileOnceItLoads)
+{
+  QTemporaryDir dir;
+  const QString path = dir.path() + "/tile.png";
+  ASSERT_TRUE(QImage::fromData(Png()).save(path));
+
+  ASSERT_TRUE(Loads("file://" + path));
+  // The request used to stay in uri_to_hash_map_, which was searched for the
+  // file path the URI had been rewritten to (#1022).
+  EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, ResetRetriesTilesThatFailed)
+{
+  QTemporaryDir dir;
+  const QString path = dir.path() + "/tile.png";
+  const QString uri = "file://" + path;
+  const size_t hash = std::hash<std::string>{}(uri.toStdString());
+
+  // The file doesn't exist yet, so the tile fails until the cache gives up on
+  // it and stops returning it.
+  ASSERT_TRUE(WaitFor([&]() {return !cache_.GetImage(hash, uri);}));
+
+  // Resetting the cache used to keep the failure, so the tile was never
+  // requested again (#1022).
+  ASSERT_TRUE(QImage::fromData(Png()).save(path));
+  cache_.Clear();
+  EXPECT_TRUE(Loads(uri));
+}
+
+TEST_F(ImageCacheTest, LoadsARedirectedTile)
+{
+  // A redirected reply's url() is where it was redirected to, so the tile it
+  // was for wasn't found and stayed loading forever (#1022).
+  TileServer server;
+  EXPECT_TRUE(Loads(server.Url("/old.png")));
+  EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, LoadsATile)
+{
+  TileServer server;
+  EXPECT_TRUE(Loads(server.Url("/tile.png")));
+  EXPECT_FALSE(Tracking());
+}
+
+int main(int argc, char ** argv)
+{
+  QCoreApplication app(argc, argv);
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

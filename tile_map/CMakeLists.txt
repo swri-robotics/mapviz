@@ -221,6 +221,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_${PROJECT_NAME}_view ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_${PROJECT_NAME}_image_cache test/test_image_cache.cpp)
+  if(TARGET test_${PROJECT_NAME}_image_cache)
+    target_link_libraries(test_${PROJECT_NAME}_image_cache ${PROJECT_NAME})
+  endif()
+
   ament_add_gtest(test_${PROJECT_NAME}_sources test/test_tile_sources.cpp)
   if(TARGET test_${PROJECT_NAME}_sources)
     target_link_libraries(test_${PROJECT_NAME}_sources ${PROJECT_NAME})
