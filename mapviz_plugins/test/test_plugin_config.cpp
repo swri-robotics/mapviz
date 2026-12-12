@@ -548,6 +548,70 @@ INSTANTIATE_TEST_SUITE_P(
       marti_visualization_msgs::msg::TexturedMarker>("textured_marker")),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
+/// Waits for exactly one subscription on @p topic, with @p reliability.
+::testing::AssertionResult SubscribedWith(
+  const std::string & topic, rmw_qos_reliability_policy_t reliability)
+{
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (true) {
+    const auto subscriptions = g_node->get_subscriptions_info_by_topic(topic);
+    if (subscriptions.size() == 1 &&
+      subscriptions[0].qos_profile().get_rmw_qos_profile().reliability == reliability)
+    {
+      return ::testing::AssertionSuccess();
+    }
+    if (std::chrono::steady_clock::now() > deadline) {
+      auto failure = ::testing::AssertionFailure() <<
+        subscriptions.size() << " subscription(s) on " << topic;
+      for (const auto & subscription : subscriptions) {
+        failure << ", reliability " <<
+          static_cast<int>(subscription.qos_profile().get_rmw_qos_profile().reliability);
+      }
+      return failure;
+    }
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+
+class QosEditing : public ::testing::TestWithParam<TopicCase> {};
+
+TEST_P(QosEditing, FollowsTheConfiguredQos)
+{
+  const TopicCase & topic_case = GetParam();
+  const std::string topic = "/test_qos_editing/" + topic_case.name;
+
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = topic_case.create();
+  plugin->SetNode(*g_node);
+
+  // The saved QoS has to be used for the first subscription.  Disparity used
+  // to subscribe before loading it, and Pose always subscribed with the
+  // default QoS (#1018).
+  plugin->LoadConfigPlugin(
+    YAML::Load(
+      "topic: " + topic + "\n"
+      "qos_reliability: " + std::to_string(RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT) + "\n"),
+    "");
+  EXPECT_TRUE(SubscribedWith(topic, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
+
+  // Changing only the QoS has to resubscribe.  Disparity and Odometry used to
+  // keep the old subscription (#1018).
+  plugin->LoadConfigPlugin(
+    YAML::Load(
+      "topic: " + topic + "\n"
+      "qos_reliability: " + std::to_string(RMW_QOS_POLICY_RELIABILITY_RELIABLE) + "\n"),
+    "");
+  EXPECT_TRUE(SubscribedWith(topic, RMW_QOS_POLICY_RELIABILITY_RELIABLE));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, QosEditing,
+  ::testing::Values(
+    Case<mapviz_plugins::DisparityPlugin>("disparity"),
+    Case<mapviz_plugins::OdometryPlugin>("odometry"),
+    Case<mapviz_plugins::PosePlugin>("pose")),
+  [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
+
 TEST(MultiTypeTopics, SubscribesOnlyWithThePublishedType)
 {
   const std::string topic = "/test_multi_type_topics/stamped_float";

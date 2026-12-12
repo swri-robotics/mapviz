@@ -143,14 +143,12 @@ void PosePlugin::connectCallback(const std::string & topic, const rmw_qos_profil
     pose_sub_.reset();
 
     topic_ = topic;
+    qos_ = qos;
     if (!topic.empty()) {
-      // Preserve the previous fixed depth-1 QoS while routing delivery
-      // through Subscribe(), which hands each message to handlePose() on the
-      // GUI thread where plugin state may be touched without locking.
-      rmw_qos_profile_t pose_qos = rmw_qos_profile_default;
-      pose_qos.depth = 1;
+      // Subscribe() hands each message to handlePose() on the GUI thread,
+      // where plugin state may be touched without locking.
       Subscribe<geometry_msgs::msg::PoseStamped>(
-        topic_, pose_qos, pose_sub_,
+        topic_, qos_, pose_sub_,
         [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) {
           handlePose(msg);
         });
@@ -227,7 +225,9 @@ void PosePlugin::Draw(double /*x*/, double /*y*/, double scale)
 
 void PosePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
 
   if (node["topic"]) {
     std::string topic = node["topic"].as<std::string>();
@@ -286,7 +286,7 @@ void PosePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*
     SetArrowSize(arrow_size);
   }
 
-  TopicEdited();
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
 
 void PosePlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)
