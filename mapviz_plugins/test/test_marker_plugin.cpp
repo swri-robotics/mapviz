@@ -163,6 +163,9 @@ protected:
   QOpenGLWidget canvas_;
   MarkerPlugin plugin_;
 };
+}  // namespace mapviz_plugins
+
+using mapviz_plugins::MarkerPluginTest;
 
 TEST_F(MarkerPluginTest, CubeListKeepsASquarePerCube)
 {
@@ -253,7 +256,6 @@ TEST_F(MarkerPluginTest, TextIsHiddenWithItsNamespace)
   SetNamespaceVisible("labels", true);
   EXPECT_GT(PaintedPixels(), 0);
 }
-}  // namespace mapviz_plugins
 
 int main(int argc, char ** argv)
 {
