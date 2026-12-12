@@ -333,6 +333,12 @@ if(BUILD_TESTING)
       ${std_msgs_TARGETS})
   endif()
 
+  ament_add_gtest(test_config_item test/test_config_item.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_config_item)
+    target_link_libraries(test_config_item ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_display_loader test/test_display_loader.cpp)
   if(TARGET test_display_loader)
     target_link_libraries(test_display_loader ${PROJECT_NAME}_core)

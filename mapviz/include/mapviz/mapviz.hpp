@@ -114,6 +114,7 @@ public Q_SLOTS:
   void DuplicateDisplay(QListWidgetItem * item);
   void RenameDisplay();
   void RenameDisplay(QListWidgetItem * item);
+  void RenamePlugin(QListWidgetItem * item, const QString & name);
   void ReorderDisplays();
   void FixedFrameSelected(const QString & text);
   void TargetFrameSelected(const QString & text);

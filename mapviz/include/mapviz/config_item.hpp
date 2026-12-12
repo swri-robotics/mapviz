@@ -89,6 +89,8 @@ Q_SIGNALS:
   void ToggledDraw(QListWidgetItem * plugin, bool visible);
   void DuplicateRequest(QListWidgetItem * plugin);
   void RemoveRequest(QListWidgetItem * plugin);
+  /// The display's name changed, by SetName() or the user renaming it.
+  void NameChanged(QListWidgetItem * plugin, const QString & name);
 
 public Q_SLOTS:
   void Hide();

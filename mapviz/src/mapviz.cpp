@@ -1460,6 +1460,7 @@ MapvizPluginPtr Mapviz::CreateNewDisplay(
     SIGNAL(DuplicateRequest(QListWidgetItem*)),
     this,
     SLOT(DuplicateDisplay(QListWidgetItem*)));
+  connect(config_item, &ConfigItem::NameChanged, this, &Mapviz::RenamePlugin);
   connect(plugin.get(), SIGNAL(VisibleChanged(bool)), config_item, SLOT(ToggleDraw(bool)));
   connect(plugin.get(), SIGNAL(SizeChanged()), this, SLOT(UpdateSizeHints()));
 
@@ -1907,6 +1908,15 @@ void Mapviz::RenameDisplay(QListWidgetItem * item)
   if (item) {
     ConfigItem * config_item = static_cast<ConfigItem *>(ui_.configs->itemWidget(item));
     config_item->EditName();
+  }
+}
+
+void Mapviz::RenamePlugin(QListWidgetItem * item, const QString & name)
+{
+  // The add_mapviz_display service finds displays by their plugin's name.
+  auto plugin = plugins_.find(item);
+  if (plugin != plugins_.end()) {
+    plugin->second->SetName(name.toStdString());
   }
 }
 
