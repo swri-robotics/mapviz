@@ -109,6 +109,8 @@ private:
   tf2::Vector3 m_scene_center;
 
   void Recenter();
+  /// The view scale in meters per device pixel.
+  double DeviceScale() const;
   void MousePan(int x, int y);
 };
 }  // namespace multires_image

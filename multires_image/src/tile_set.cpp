@@ -35,6 +35,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -58,6 +59,16 @@ std::string TileSet::ProjectionFrame(const std::string & projection)
     return swri_transform_util::_utm_frame;
   }
   return projection;
+}
+
+int TileSet::LayerForScale(double min_scale, double scale, int layer_count)
+{
+  // Each layer halves the resolution of the one below it.
+  int layer = 0;
+  while (layer + 1 < layer_count && min_scale * std::pow(2.0, layer + 1) < scale) {
+    layer++;
+  }
+  return layer;
 }
 
 TileSet::TileSet(const std::string & geofile)

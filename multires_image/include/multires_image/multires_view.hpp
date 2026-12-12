@@ -46,6 +46,7 @@ public:
 
   const multires_image::TileCache * Cache() {return &m_cache;}
 
+  /// Centers the view on (@p x, @p y) at @p scale meters per device pixel.
   void SetView(double x, double y, double radius, double scale);
 
   void Draw();

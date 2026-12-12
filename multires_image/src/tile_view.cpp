@@ -67,12 +67,8 @@ TileView::TileView(TileSet * tiles, QOpenGLWidget * widget)
 
 void TileView::SetView(double x, double y, double /*radius*/, double scale)
 {
-  int layer = 0;
-  while (min_scale_ * std::pow(2.0, layer + 1) < scale) {layer++;}
-
-  if (layer >= m_tiles->LayerCount()) {
-    layer = m_tiles->LayerCount() - 1;
-  }
+  const int layer = TileSet::LayerForScale(
+    min_scale_, scale, m_tiles->LayerCount());
 
   if (layer != m_currentLayer) {
     m_currentLayer = layer;
