@@ -201,8 +201,7 @@ void DisparityPlugin::connectCallback(const std::string & topic, const rmw_qos_p
     disparity_sub_.reset();
     return;
   }
-  if ((topic != topic_) || qosEqual(qos, qos_)) {
-    PrintWarning("Topic is Hidden");
+  if ((topic != topic_) || !qosEqual(qos, qos_)) {
     initialized_ = false;
     has_message_ = false;
     topic_ = topic;
@@ -419,11 +418,15 @@ void DisparityPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void DisparityPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
+
   if (node["topic"]) {
     std::string topic = node["topic"].as<std::string>();
     ui_.topic->setText(topic.c_str());
-    TopicEdited();
   }
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
   if (node["anchor"]) {
     std::string anchor = node["anchor"].as<std::string>();
@@ -456,8 +459,6 @@ void DisparityPlugin::LoadConfig(const YAML::Node & node, const std::string & /*
     height_ = node["height"].as<double>();
     ui_.height->setValue(static_cast<int>(height_));
   }
-
-  LoadQosConfig(node, qos_);
 }
 
 void DisparityPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)

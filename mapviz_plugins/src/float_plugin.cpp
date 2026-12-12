@@ -207,11 +207,13 @@ void FloatPlugin::PaintText(QPainter * painter)
 
 void FloatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
   if (node[TOPIC_KEY]) {
     ui_.topic->setText(QString(node[TOPIC_KEY].as<std::string>().c_str()));
-    TopicEdited();
   }
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
   if (node[FONT_KEY]) {
     mapviz::FontFromString(QString(node[FONT_KEY].as<std::string>().c_str()), font_);

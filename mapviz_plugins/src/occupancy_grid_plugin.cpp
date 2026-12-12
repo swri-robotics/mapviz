@@ -296,10 +296,9 @@ void OccupancyGridPlugin::upgradeCheckBoxToggled([[maybe_unused]] bool checked)
   // pointer here is always true, so unchecking it used to re-subscribe
   // immediately.  Subscribe() also rejects an empty topic name.
   if (ui_.checkbox_update->isChecked() && !topic.empty()) {
-    rmw_qos_profile_t update_qos = rmw_qos_profile_default;
-    update_qos.depth = 10;
+    // The same QoS as the grid, as connectCallback() subscribes with.
     Subscribe<map_msgs::msg::OccupancyGridUpdate>(
-      topic + "_updates", update_qos, update_sub_,
+      topic + "_updates", qos_, update_sub_,
       [this](map_msgs::msg::OccupancyGridUpdate::ConstSharedPtr msg) {
         handleGridUpdate(msg);
       });
@@ -575,7 +574,9 @@ void OccupancyGridPlugin::Transform()
 
 void OccupancyGridPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
   if (node["topic"]) {
     std::string topic = node["topic"].as<std::string>();
     ui_.topic_grid->setText(QString::fromStdString(topic));
@@ -600,7 +601,7 @@ void OccupancyGridPlugin::LoadConfig(const YAML::Node & node, const std::string 
     colorSchemeUpdated(QString::fromStdString(scheme));
   }
 
-  TopicGridEdited();
+  connectCallback(ui_.topic_grid->text().trimmed().toStdString(), qos);
 }
 
 void OccupancyGridPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)

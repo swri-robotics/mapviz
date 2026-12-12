@@ -365,7 +365,7 @@ INSTANTIATE_TEST_SUITE_P(
       }),
     Case<mapviz_plugins::RobotModelPlugin>(
       "robot_model", [] {
-        return std::string("source_type: 0\ntopic: /robot_description\nalpha: 0.25\n");
+        return "source_type: 0\ntopic: /robot_description\nalpha: 0.25\n" + Qos();
       }),
     Case<mapviz_plugins::RoutePlugin>(
       "route", [] {

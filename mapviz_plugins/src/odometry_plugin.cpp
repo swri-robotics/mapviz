@@ -150,7 +150,7 @@ void OdometryPlugin::TopicEdited()
 void OdometryPlugin::connectCallback(const std::string & topic, const rmw_qos_profile_t & qos)
 {
   ui_.topic->setText(QString::fromStdString(topic));
-  if (topic != topic_) {
+  if ((topic != topic_) || !qosEqual(qos, qos_)) {
     initialized_ = false;
     ClearPoints();
     has_message_ = false;
@@ -358,7 +358,9 @@ void OdometryPlugin::LoadConfig(
     ui_.buffersize->setValue(buffer_size);
     BufferSizeChanged(buffer_size);
   }
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
 
   if (node["show_covariance"]) {
     bool show_covariance = node["show_covariance"].as<bool>();
@@ -394,7 +396,7 @@ void OdometryPlugin::LoadConfig(
     ui_.show_timestamps->setValue(node["show_timestamps"].as<double>());
   }
 
-  TopicEdited();
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
 
 void OdometryPlugin::SaveConfig(

@@ -130,6 +130,11 @@ private:
     bool ready{false};
   };
 
+  /// robot_description is latched, so by default subscribe reliably with
+  /// transient_local durability to get the last description immediately.
+  static rmw_qos_profile_t DescriptionQos();
+  void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
+
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDescription(const std_msgs::msg::String::ConstSharedPtr description);
   void parseUrdf(const std::string & xml);
@@ -141,6 +146,7 @@ private:
   QWidget * config_widget_;
 
   std::string topic_;
+  rmw_qos_profile_t qos_;
   std::string file_path_;
   std::string root_link_;
 

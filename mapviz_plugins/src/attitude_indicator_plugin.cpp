@@ -431,7 +431,9 @@ void AttitudeIndicatorPlugin::drawPanel()
 
 void AttitudeIndicatorPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
 
   if (node["topic"]) {
     std::string topic = node["topic"].as<std::string>();
@@ -463,7 +465,7 @@ void AttitudeIndicatorPlugin::LoadConfig(const YAML::Node & node, const std::str
   QRect position(x, y, width, height);
   placer_.setRect(position);
 
-  TopicEdited();
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
 
 void AttitudeIndicatorPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)
