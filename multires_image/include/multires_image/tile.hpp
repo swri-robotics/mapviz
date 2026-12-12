@@ -36,6 +36,7 @@
 #include <QOpenGLTexture>
 
 // C++ standard libraries
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -59,7 +60,7 @@ public:
   bool Exists();
   bool Failed() const {return m_failed;}
   bool TextureLoaded() const {return m_textureLoaded;}
-  const QImage & Image() const {return m_image;}
+  QImage Image() const;
   int64_t TileID() const {return m_tileId;}
   int Layer() const {return m_level;}
   int MemorySize() const {return m_memorySize;}
@@ -95,13 +96,14 @@ private:
   tf2::Vector3 m_transformed_bottom_right;
   tf2::Vector3 m_transformed_bottom_left;
 
-  bool m_failed;
-  bool m_textureLoaded;
+  // The cache threads read these while the GUI thread loads the texture.
+  std::atomic<bool> m_failed;
+  std::atomic<bool> m_textureLoaded;
   int m_dimension;
   int64_t m_tileId;
-  int m_memorySize;
+  std::atomic<int> m_memorySize;
   QImage m_image;
-  QMutex m_mutex;
+  mutable QMutex m_mutex;
   std::unique_ptr<QOpenGLTexture> m_texture;
 };
 }  // namespace multires_image

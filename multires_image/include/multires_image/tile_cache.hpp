@@ -66,6 +66,11 @@ public:
 
   void SetCurrentLayer(int layer) {m_currentLayer = layer;}
 
+  /// Whether @p tile is within @p radius rows and @p radius columns of the
+  /// tile under the current position in its layer, or of the nearest tile
+  /// when the position is off the image.
+  bool IsNear(const Tile & tile, int radius) const;
+
   void Exit();
 
 public Q_SLOTS:
@@ -80,13 +85,16 @@ Q_SIGNALS:
 private:
   TileSet * m_tileSet;
   QOpenGLWidget * m_widget;
-  int32_t m_currentLayer;
+  std::atomic<int32_t> m_currentLayer;
+  mutable std::mutex m_currentPositionLock;
   tf2::Vector3 m_currentPosition;
   std::atomic<bool> m_exit;
-  // Wakes the free thread from its wait between passes when the cache exits.
-  std::mutex m_exitMutex;
-  std::condition_variable m_exitCondition;
-  int64_t m_memorySize;
+  // Wakes the cache thread when there is work for it, and both threads when
+  // the cache exits.
+  std::mutex m_wakeMutex;
+  std::condition_variable m_wakeCondition;
+  bool m_workQueued;
+  std::atomic<int64_t> m_memorySize;
 
   std::vector<std::queue<Tile *>> m_precacheRequests;
   std::stack<Tile *> m_renderRequests;
@@ -94,7 +102,9 @@ private:
   std::map<int64_t, Tile *> m_renderRequestSet;
   std::map<int64_t, Tile *> m_precacheRequestSet;
 
+  tf2::Vector3 CurrentPosition() const;
   void PrecacheLayer(int layer, const tf2::Vector3 & position, int size);
+  void WakeCacheThread();
   void LoadTexture(Tile * tile);
   void UnloadTexture(Tile * tile);
 

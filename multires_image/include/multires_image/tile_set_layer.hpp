@@ -30,6 +30,7 @@
 #define MULTIRES_IMAGE__TILE_SET_LAYER_HPP_
 
 // C++ standard libraries
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,7 +53,7 @@ public:
   bool Load();
   bool Load(const std::string extension);
 
-  Tile * GetTile(int column, int row) {return m_tiles[column][row];}
+  Tile * GetTile(int column, int row) {return m_tiles[column][row].get();}
 
   void GetTileIndex(const tf2::Vector3 & position, int & row, int & column) const;
   void GetTileIndex(double x, double y, int & row, int & column) const;
@@ -77,7 +78,7 @@ private:
   int m_columns;
   int m_rows;
 
-  std::vector<std::vector<Tile *>> m_tiles;
+  std::vector<std::vector<std::unique_ptr<Tile>>> m_tiles;
 };
 }  // namespace multires_image
 
