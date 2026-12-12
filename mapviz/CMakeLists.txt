@@ -356,6 +356,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_theme ${PROJECT_NAME}_core)
   endif()
 
+  ament_add_gtest(test_ui_connections test/test_ui_connections.cpp)
+  if(TARGET test_ui_connections)
+    target_link_libraries(test_ui_connections ${PROJECT_NAME}_core)
+    target_compile_definitions(test_ui_connections PRIVATE
+      MAPVIZ_UI_FILE="${CMAKE_CURRENT_SOURCE_DIR}/ui/mapviz.ui")
+  endif()
+
   ament_add_gtest(test_video_writer test/test_video_writer.cpp)
   if(TARGET test_video_writer)
     target_link_libraries(test_video_writer ${PROJECT_NAME}_core opencv_core opencv_videoio)
