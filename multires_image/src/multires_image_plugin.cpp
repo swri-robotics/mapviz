@@ -142,8 +142,11 @@ void MultiresImagePlugin::AcceptConfiguration()
     // Nothing to do.
   } else {
     loaded_ = false;
-    delete tile_set_;
+    // The view's cache threads use the tile set until the view stops them.
     delete tile_view_;
+    tile_view_ = nullptr;
+    delete tile_set_;
+    tile_set_ = nullptr;
     tile_set_ = new multires_image::TileSet(ui_.path->text().toStdString());
 
     if (tile_set_->Load()) {

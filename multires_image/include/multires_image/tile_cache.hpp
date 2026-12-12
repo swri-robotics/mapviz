@@ -37,11 +37,14 @@
 #include <QtGlobal>
 
 // C++ standard libraries
-#include <vector>
-#include <stack>
-#include <queue>
-#include <map>
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <map>
+#include <mutex>
+#include <queue>
+#include <stack>
+#include <vector>
 
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile.hpp>
@@ -79,7 +82,10 @@ private:
   QOpenGLWidget * m_widget;
   int32_t m_currentLayer;
   tf2::Vector3 m_currentPosition;
-  bool m_exit;
+  std::atomic<bool> m_exit;
+  // Wakes the free thread from its wait between passes when the cache exits.
+  std::mutex m_exitMutex;
+  std::condition_variable m_exitCondition;
   int64_t m_memorySize;
 
   std::vector<std::queue<Tile *>> m_precacheRequests;

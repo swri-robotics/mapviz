@@ -33,8 +33,8 @@
 #include <QString>
 
 // C++ standard libraries
-#include <cmath>
 #include <algorithm>
+#include <cstdint>
 
 #include <multires_image/tile_set_layer.hpp>
 #include "swri_transform_util/georeference.h"
@@ -87,8 +87,17 @@ bool TileSet::Load()
   m_tileSize = m_geo.TileSize();
   m_extension = m_geo.Extension();
 
-  float max_dim = std::max(m_width, m_height);
-  m_layerCount = std::ceil(std::log(max_dim / m_tileSize) / std::log(2.0f)) + 1;
+  if (m_tileSize <= 0) {
+    return false;
+  }
+
+  // Each layer halves the resolution of the one below it, up to the first
+  // layer that fits in a single tile.  An image no bigger than a tile has only
+  // the full-resolution layer.
+  m_layerCount = 1;
+  for (int64_t dim = std::max(m_width, m_height); dim > m_tileSize; dim = (dim + 1) / 2) {
+    m_layerCount++;
+  }
   m_layers.reserve(m_layerCount);
 
   // Check if the cache directory for this image exists.

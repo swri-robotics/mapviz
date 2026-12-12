@@ -27,89 +27,21 @@
 // *****************************************************************************
 
 #include <gtest/gtest.h>
-#include <QChar>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QIODevice>
-#include <QImage>
-#include <QString>
-#include <QTemporaryDir>
-#include <Qt>
 
-#include <algorithm>
-#include <cmath>
 #include <memory>
 #include <string>
 
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_set_layer.hpp>
 
+#include "tile_set_on_disk.hpp"
+
 namespace
 {
-constexpr int kTileSize = 256;
-
-/// A tile set on disk, laid out the way multires_image expects: a .geo file
-/// next to a directory holding layer0 (full resolution), layer1 (half), and so
-/// on, each holding tileRRRRRxCCCCC.png files.
-class TileSetOnDisk
-{
-public:
-  TileSetOnDisk(int width, int height)
-  {
-    const int layers =
-      static_cast<int>(std::ceil(std::log2(std::max(width, height) / double{kTileSize}))) + 1;
-    QImage tile(kTileSize, kTileSize, QImage::Format_RGB32);
-    tile.fill(Qt::gray);
-
-    for (int layer = 0; layer < layers; layer++) {
-      const QString layer_dir = Tiles() + "/layer" + QString::number(layer);
-      QDir().mkpath(layer_dir);
-      const int columns = TileCount(width, layer);
-      const int rows = TileCount(height, layer);
-      for (int row = 0; row < rows; row++) {
-        for (int column = 0; column < columns; column++) {
-          tile.save(
-            layer_dir + QString("/tile%1x%2.png")
-            .arg(row, 5, 10, QChar('0'))
-            .arg(column, 5, 10, QChar('0')));
-        }
-      }
-    }
-
-    QFile geo(QString::fromStdString(GeoFile()));
-    EXPECT_TRUE(geo.open(QIODevice::WriteOnly | QIODevice::Text));
-    geo.write(
-      QString(
-        "image_path: tiles\n"
-        "image_width: %1\n"
-        "image_height: %2\n"
-        "tile_size: %3\n"
-        "extension: png\n"
-        "datum: WGS84\n"
-        "projection: utm\n"
-        "tiepoints:\n"
-        "  - point: [0, 0, 1000.0, 2000.0]\n"
-        "  - point: [%1, 0, %4, 2000.0]\n"
-        "  - point: [0, %2, 1000.0, %5]\n")
-      .arg(width).arg(height).arg(kTileSize)
-      .arg(1000.0 + width).arg(2000.0 - height)
-      .toUtf8());
-  }
-
-  /// Tiles along one edge of a layer, which halves the resolution per layer.
-  static int TileCount(int pixels, int layer)
-  {
-    const double layer_pixels = std::ceil(pixels / std::pow(2.0, layer));
-    return static_cast<int>(std::ceil(layer_pixels / kTileSize));
-  }
-
-  std::string GeoFile() const {return (dir_.path() + "/image.geo").toStdString();}
-  QString Tiles() const {return dir_.path() + "/tiles";}
-
-private:
-  QTemporaryDir dir_;
-};
+using multires_image::test::TileSetOnDisk;
 
 std::unique_ptr<multires_image::TileSet> Load(const TileSetOnDisk & on_disk, bool & loaded)
 {
@@ -169,6 +101,53 @@ TEST(TileSet, RoundsPartialTilesUp)
     EXPECT_EQ(TileSetOnDisk::TileCount(1000, layer), tile_set->GetLayer(layer)->ColumnCount());
     EXPECT_EQ(TileSetOnDisk::TileCount(600, layer), tile_set->GetLayer(layer)->RowCount());
   }
+}
+
+TEST(TileSet, ImageOfOneTileHasOneLayer)
+{
+  const TileSetOnDisk on_disk(256, 256);
+  bool loaded = false;
+  auto tile_set = Load(on_disk, loaded);
+  ASSERT_TRUE(loaded);
+
+  ASSERT_EQ(1, tile_set->LayerCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->ColumnCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->RowCount());
+}
+
+TEST(TileSet, ImageSmallerThanHalfATileHasOneLayer)
+{
+  // log2(100 / 256) rounds up to -1, which used to give 0 layers (#1009).
+  const TileSetOnDisk on_disk(100, 80);
+  bool loaded = false;
+  auto tile_set = Load(on_disk, loaded);
+  ASSERT_TRUE(loaded);
+
+  ASSERT_EQ(1, tile_set->LayerCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->ColumnCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->RowCount());
+}
+
+TEST(TileSet, ImageSmallerThanAQuarterTileHasOneLayer)
+{
+  // log2(40 / 256) rounds up to -2, which used to give -1 layers and make
+  // reserve() throw (#1009).
+  const TileSetOnDisk on_disk(40, 30);
+  bool loaded = false;
+  auto tile_set = Load(on_disk, loaded);
+  ASSERT_TRUE(loaded);
+
+  ASSERT_EQ(1, tile_set->LayerCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->ColumnCount());
+  EXPECT_EQ(1, tile_set->GetLayer(0)->RowCount());
+}
+
+TEST(TileSet, FailsWhenTheTileSizeIsZero)
+{
+  const TileSetOnDisk on_disk(1024, 1024, 0);
+  bool loaded = true;
+  auto tile_set = Load(on_disk, loaded);
+  EXPECT_FALSE(loaded);
 }
 
 TEST(TileSet, FailsWhenATileIsMissing)

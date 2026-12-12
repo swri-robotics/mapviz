@@ -1,0 +1,149 @@
+// *****************************************************************************
+//
+// Copyright (c) 2026, Southwest Research Institute® (SwRI®)
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above copyright
+//       notice, this list of conditions and the following disclaimer in the
+//       documentation and/or other materials provided with the distribution.
+//     * Neither the name of the Southwest Research Institute® (SwRI®) nor the
+//       names of its contributors may be used to endorse or promote products
+//       derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+#include <gtest/gtest.h>
+#include <QApplication>
+#include <QOpenGLWidget>
+#include <QtGlobal>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#include <multires_image/tile.hpp>
+#include <multires_image/tile_cache.hpp>
+#include <multires_image/tile_set.hpp>
+#include <multires_image/tile_set_layer.hpp>
+
+#include "tile_set_on_disk.hpp"
+
+namespace
+{
+using multires_image::test::TileSetOnDisk;
+using std::chrono_literals::operator""ms;
+using std::chrono_literals::operator""s;
+
+/// Aborts the test binary if it outlives @p timeout, so a deadlock fails the
+/// test instead of hanging it.
+class Watchdog
+{
+public:
+  explicit Watchdog(std::chrono::seconds timeout)
+  : thread_([this, timeout] {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!stopped_.wait_for(lock, timeout, [this] {return stop_;})) {
+          std::fprintf(stderr, "Deadlocked: still waiting after %ds\n",
+          static_cast<int>(timeout.count()));
+          std::abort();
+        }
+      })
+  {
+  }
+
+  ~Watchdog()
+  {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+    }
+    stopped_.notify_all();
+    thread_.join();
+  }
+
+private:
+  std::mutex mutex_;
+  std::condition_variable stopped_;
+  bool stop_ = false;
+  std::thread thread_;
+};
+
+class TileCacheTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    tile_set_ = std::make_unique<multires_image::TileSet>(on_disk_.GeoFile());
+    ASSERT_TRUE(tile_set_->Load());
+    ASSERT_EQ(1, tile_set_->LayerCount());
+  }
+
+  // A single tile, which the .geo file places at (1000, 2000) to (1256, 1744).
+  const TileSetOnDisk on_disk_{256, 256};
+  std::unique_ptr<multires_image::TileSet> tile_set_;
+  QOpenGLWidget widget_;
+};
+}  // namespace
+
+TEST_F(TileCacheTest, DestroysWithoutWaitingOutTheFreeThread)
+{
+  auto cache = std::make_unique<multires_image::TileCache>(tile_set_.get(), &widget_);
+  // Let the free thread finish its first pass and go to sleep.
+  std::this_thread::sleep_for(100ms);
+
+  const auto start = std::chrono::steady_clock::now();
+  cache.reset();
+  // The free thread sleeps 2 s between passes (#1009).
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 1s);
+}
+
+TEST_F(TileCacheTest, DestroysWhileAThreadWaitsOnATexture)
+{
+  auto cache = std::make_unique<multires_image::TileCache>(tile_set_.get(), &widget_);
+
+  // The cache thread loads the tile's image, then blocks until this thread
+  // makes the texture, which it can't do while this test isn't running an
+  // event loop.
+  cache->Precache(1128.0, 1872.0);
+  std::this_thread::sleep_for(500ms);
+
+  {
+    // ~TileCache() used to wait for the cache thread while it waited on this
+    // thread (#1009).
+    const Watchdog watchdog(10s);
+    cache.reset();
+  }
+
+  multires_image::Tile * tile = tile_set_->GetLayer(0)->GetTile(0, 0);
+  EXPECT_FALSE(tile->Failed());
+  // Nothing would draw a texture made during shutdown.
+  EXPECT_FALSE(tile->TextureLoaded());
+}
+
+int main(int argc, char ** argv)
+{
+  // QOpenGLWidget needs a QApplication, which needs a display.
+  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+  }
+  QApplication app(argc, argv);
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
