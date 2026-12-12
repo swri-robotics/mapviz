@@ -549,7 +549,7 @@ void traverseLink(
 }  // namespace
 
 RobotModelPlugin::RobotModelPlugin()
-: MapvizPlugin(), ui_(), config_widget_(new QWidget())
+: MapvizPlugin(), ui_(), config_widget_(new QWidget()), qos_(DescriptionQos())
 {
   ui_.setupUi(config_widget_);
 
@@ -625,11 +625,9 @@ void RobotModelPlugin::DrawIcon()
 void RobotModelPlugin::SelectTopic()
 {
   auto [topic, qos] = SelectTopicDialog::selectTopic(
-    TopicSource(), "std_msgs/msg/String", rmw_qos_profile_default);
-  (void)qos;
+    TopicSource(), "std_msgs/msg/String", qos_);
   if (!topic.empty()) {
-    ui_.topic->setText(QString::fromStdString(topic));
-    TopicEdited();
+    connectCallback(topic, qos);
   }
 }
 
@@ -691,16 +689,31 @@ void RobotModelPlugin::FileEdited()
   parseUrdf(xml);
 }
 
+rmw_qos_profile_t RobotModelPlugin::DescriptionQos()
+{
+  rmw_qos_profile_t qos = rmw_qos_profile_default;
+  qos.depth = 1;
+  qos.durability = RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
+  qos.reliability = RMW_QOS_POLICY_RELIABILITY_RELIABLE;
+  return qos;
+}
+
 void RobotModelPlugin::TopicEdited()
 {
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos_);
+}
+
+void RobotModelPlugin::connectCallback(const std::string & topic, const rmw_qos_profile_t & qos)
+{
+  ui_.topic->setText(QString::fromStdString(topic));
   if (ui_.source_combo->currentIndex() != 0) {
     return;
   }
-  const std::string topic = ui_.topic->text().trimmed().toStdString();
-  if (topic == topic_) {
+  if (topic == topic_ && qosEqual(qos, qos_)) {
     return;
   }
   topic_ = topic;
+  qos_ = qos;
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
@@ -717,15 +730,10 @@ void RobotModelPlugin::TopicEdited()
     return;
   }
 
-  // robot_description is latched: use transient_local so we receive the
-  // last-published value immediately on subscribe.  Subscribe() delivers each
-  // message to handleDescription() on the GUI thread.
-  rmw_qos_profile_t qos = rmw_qos_profile_default;
-  qos.depth = 1;
-  qos.durability = RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
-  qos.reliability = RMW_QOS_POLICY_RELIABILITY_RELIABLE;
+  // Subscribe() delivers each message to handleDescription() on the GUI
+  // thread.
   Subscribe<std_msgs::msg::String>(
-    topic_, qos, description_sub_,
+    topic_, qos_, description_sub_,
     [this](std_msgs::msg::String::ConstSharedPtr msg) {
       handleDescription(msg);
     });
@@ -1143,6 +1151,9 @@ void RobotModelPlugin::LoadConfig(
   if (node["alpha"]) {
     ui_.alpha->setValue(node["alpha"].as<double>());
   }
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
   const int source = node["source_type"] ? node["source_type"].as<int>() : 0;
   ui_.source_combo->setCurrentIndex(source);  // fires SourceChanged
   if (source == 0) {
@@ -1150,8 +1161,9 @@ void RobotModelPlugin::LoadConfig(
       ui_.topic->setText(
         QString::fromStdString(node["topic"].as<std::string>()));
     }
-    TopicEdited();
+    connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
   } else {
+    qos_ = qos;
     if (node["file_path"]) {
       ui_.filepath->setText(
         QString::fromStdString(node["file_path"].as<std::string>()));
@@ -1171,6 +1183,7 @@ void RobotModelPlugin::SaveConfig(
           << ui_.topic->text().toStdString();
   emitter << YAML::Key << "file_path" << YAML::Value
           << ui_.filepath->text().toStdString();
+  SaveQosConfig(emitter, qos_);
 }
 
 }  // namespace mapviz_plugins

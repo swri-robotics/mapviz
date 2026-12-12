@@ -338,7 +338,9 @@ void SpeedometerPlugin::PrintWarning(const std::string & message)
 
 void SpeedometerPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
 
   if (node["topic"]) {
     ui_.topic->setText(node["topic"].as<std::string>().c_str());
@@ -376,7 +378,7 @@ void SpeedometerPlugin::LoadConfig(const YAML::Node & node, const std::string & 
 
   placer_.setRect(QRect(x, y, width, height));
 
-  TopicEdited();
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
 
 void SpeedometerPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)

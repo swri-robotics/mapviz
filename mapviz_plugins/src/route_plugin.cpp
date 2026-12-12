@@ -381,8 +381,11 @@ void RoutePlugin::DrawRoutePoint(const sru::RoutePoint & point)
 
 void RoutePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_, "route");
-  LoadQosConfig(node, position_qos_, "position");
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos, "route");
+  rmw_qos_profile_t position_qos = position_qos_;
+  LoadQosConfig(node, position_qos, "position");
   if (node["topic"]) {
     std::string route_topic = node["topic"].as<std::string>();
     ui_.topic->setText(route_topic.c_str());
@@ -412,8 +415,8 @@ void RoutePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
     }
   }
 
-  TopicEdited();
-  PositionTopicEdited();
+  connectRouteCallback(ui_.topic->text().trimmed().toStdString(), qos);
+  connectPositionCallback(ui_.positiontopic->text().trimmed().toStdString(), position_qos);
 }
 
 void RoutePlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)

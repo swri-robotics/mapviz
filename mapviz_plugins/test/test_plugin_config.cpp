@@ -173,12 +173,16 @@ struct TopicCase
   /// Set for plugins that accept several message types and pick one from the
   /// topic's publishers, so they only subscribe once something is publishing.
   std::function<rclcpp::PublisherBase::SharedPtr(const std::string &)> advertise;
+  /// What the plugin puts in front of the QoS keys it saves for this topic.
+  std::string qos_prefix;
 };
 
 template<typename PluginT>
-TopicCase Case(const std::string & name, const std::string & key = "topic")
+TopicCase Case(
+  const std::string & name, const std::string & key = "topic",
+  const std::string & qos_prefix = "")
 {
-  return {name, key, [] {return std::make_unique<PluginT>();}, nullptr};
+  return {name, key, [] {return std::make_unique<PluginT>();}, nullptr, qos_prefix};
 }
 
 template<typename PluginT, typename MsgT>
@@ -187,7 +191,8 @@ TopicCase AdvertisedCase(const std::string & name)
   return {
     name, "topic",
     [] {return std::make_unique<PluginT>();},
-    [](const std::string & topic) {return g_node->create_publisher<MsgT>(topic, 1);}};
+    [](const std::string & topic) {return g_node->create_publisher<MsgT>(topic, 1);},
+    ""};
 }
 
 void PrintTo(const TopicCase & topic_case, std::ostream * os)
@@ -521,9 +526,11 @@ TEST_P(TopicEditing, FollowsTheConfiguredTopic)
   EXPECT_TRUE(HasSubscribers(second));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-  Plugins, TopicEditing,
-  ::testing::Values(
+/// Every plugin that subscribes to a topic named in its config, one case per
+/// topic.
+std::vector<TopicCase> TopicPlugins()
+{
+  return {
     AdvertisedCase<mapviz_plugins::AttitudeIndicatorPlugin, sensor_msgs::msg::Imu>(
       "attitude_indicator"),
     Case<mapviz_plugins::DisparityPlugin>("disparity"),
@@ -539,13 +546,18 @@ INSTANTIATE_TEST_SUITE_P(
     Case<CanvasPointCloud2Plugin>("pointcloud2"),
     Case<mapviz_plugins::PosePlugin>("pose"),
     Case<mapviz_plugins::RobotModelPlugin>("robot_model"),
-    Case<mapviz_plugins::RoutePlugin>("route"),
-    Case<mapviz_plugins::RoutePlugin>("route_position", "postopic"),
+    Case<mapviz_plugins::RoutePlugin>("route", "topic", "route"),
+    Case<mapviz_plugins::RoutePlugin>("route_position", "postopic", "position"),
     Case<mapviz_plugins::SpeedometerPlugin>("speedometer"),
     AdvertisedCase<mapviz_plugins::StringPlugin, std_msgs::msg::String>("string"),
     AdvertisedCase<
       mapviz_plugins::TexturedMarkerPlugin,
-      marti_visualization_msgs::msg::TexturedMarker>("textured_marker")),
+      marti_visualization_msgs::msg::TexturedMarker>("textured_marker")};
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, TopicEditing,
+  ::testing::ValuesIn(TopicPlugins()),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
 /// Waits for exactly one subscription on @p topic, with @p reliability.
@@ -581,35 +593,38 @@ TEST_P(QosEditing, FollowsTheConfiguredQos)
   const TopicCase & topic_case = GetParam();
   const std::string topic = "/test_qos_editing/" + topic_case.name;
 
+  rclcpp::PublisherBase::SharedPtr pub;
+  if (topic_case.advertise) {
+    pub = topic_case.advertise(topic);
+  }
+
   std::unique_ptr<mapviz::MapvizPlugin> plugin = topic_case.create();
   plugin->SetNode(*g_node);
+
+  auto load = [&](rmw_qos_reliability_policy_t reliability) {
+      YAML::Node node;
+      node[topic_case.key] = topic;
+      node[topic_case.qos_prefix + "qos_reliability"] = static_cast<int>(reliability);
+      plugin->LoadConfigPlugin(node, "");
+    };
 
   // The saved QoS has to be used for the first subscription.  Disparity used
   // to subscribe before loading it, and Pose always subscribed with the
   // default QoS (#1018).
-  plugin->LoadConfigPlugin(
-    YAML::Load(
-      "topic: " + topic + "\n"
-      "qos_reliability: " + std::to_string(RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT) + "\n"),
-    "");
+  load(RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT);
   EXPECT_TRUE(SubscribedWith(topic, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
 
-  // Changing only the QoS has to resubscribe.  Disparity and Odometry used to
-  // keep the old subscription (#1018).
-  plugin->LoadConfigPlugin(
-    YAML::Load(
-      "topic: " + topic + "\n"
-      "qos_reliability: " + std::to_string(RMW_QOS_POLICY_RELIABILITY_RELIABLE) + "\n"),
-    "");
+  // Loading a config that changes only the QoS, as the add_mapviz_display
+  // service does for a display that already exists, has to resubscribe.
+  // Plugins that loaded the QoS straight into the one they compare against
+  // kept the old subscription (#1018).
+  load(RMW_QOS_POLICY_RELIABILITY_RELIABLE);
   EXPECT_TRUE(SubscribedWith(topic, RMW_QOS_POLICY_RELIABILITY_RELIABLE));
 }
 
 INSTANTIATE_TEST_SUITE_P(
   Plugins, QosEditing,
-  ::testing::Values(
-    Case<mapviz_plugins::DisparityPlugin>("disparity"),
-    Case<mapviz_plugins::OdometryPlugin>("odometry"),
-    Case<mapviz_plugins::PosePlugin>("pose")),
+  ::testing::ValuesIn(TopicPlugins()),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
 TEST(MultiTypeTopics, SubscribesOnlyWithThePublishedType)
@@ -804,6 +819,27 @@ TEST(OccupancyGridTopics, SubscribesToUpdatesOnlyWhenChecked)
 
   plugin.LoadConfigPlugin(YAML::Load("update: true\n"), "");
   EXPECT_TRUE(HasSubscribers(updates));
+}
+
+TEST(OccupancyGridTopics, UpdatesUseTheDisplaysQos)
+{
+  const std::string grid = "/test_occupancy_grid_topics/qos_map";
+  const std::string updates = grid + "_updates";
+
+  mapviz_plugins::OccupancyGridPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  plugin.LoadConfigPlugin(
+    YAML::Load(
+      "topic: " + grid + "\nupdate: false\n"
+      "qos_reliability: " + std::to_string(RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT) + "\n"),
+    "");
+  EXPECT_TRUE(SubscribedWith(grid, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
+
+  // Checking the box used to subscribe to updates with the default QoS
+  // (#1018).
+  plugin.LoadConfigPlugin(YAML::Load("update: true\n"), "");
+  EXPECT_TRUE(SubscribedWith(updates, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
 }
 
 TEST(OccupancyGridTopics, DoesNotSubscribeToUpdatesWithoutAGridTopic)

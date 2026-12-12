@@ -544,7 +544,9 @@ void ImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
   // Note that image_transport should be loaded before the
   // topic to make sure the transport is set appropriately before we
   // subscribe.
@@ -564,8 +566,8 @@ void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
     std::string topic;
     topic = node["topic"].as<std::string>();
     ui_.topic->setText(topic.c_str());
-    TopicEdited();
   }
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
   if (node["anchor"]) {
     std::string anchor;

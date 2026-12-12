@@ -216,7 +216,9 @@ void NavSatPlugin::Draw(double /*x*/, double /*y*/, double scale)
 
 void NavSatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  LoadQosConfig(node, qos_);
+  // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
+  rmw_qos_profile_t qos = qos_;
+  LoadQosConfig(node, qos);
   if (node["topic"]) {
     std::string topic = node["topic"].as<std::string>();
     ui_.topic->setText(topic.c_str());
@@ -253,7 +255,7 @@ void NavSatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
     BufferSizeChanged(buffer_size);
   }
 
-  TopicEdited();
+  connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
 
 void NavSatPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)
