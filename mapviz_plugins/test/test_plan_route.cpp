@@ -36,6 +36,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -143,9 +144,18 @@ protected:
   void SetUp() override
   {
     // Mapviz spins its node on a background thread; do the same so the mock
-    // planner and the plugin's service client both get serviced.
+    // planner and the plugin's service client both get serviced.  Spin in
+    // short slices until told to stop rather than calling spin(): on Jazzy,
+    // a cancel() that lands before spin() has started is lost, and spin()
+    // then never returns.
     executor_.add_node(g_node);
-    spin_thread_ = std::thread([this]() {executor_.spin();});
+    spinning_ = true;
+    spin_thread_ = std::thread(
+      [this]() {
+        while (spinning_) {
+          executor_.spin_once(std::chrono::milliseconds(10));
+        }
+      });
     plugin_.SetNode(*g_node);
     // Connected after the plugin's own handler, so it counts each response
     // once the plugin has dealt with it.
@@ -156,7 +166,7 @@ protected:
 
   void TearDown() override
   {
-    executor_.cancel();
+    spinning_ = false;
     spin_thread_.join();
     executor_.remove_node(g_node);
   }
@@ -206,6 +216,7 @@ protected:
   }
 
   rclcpp::executors::SingleThreadedExecutor executor_;
+  std::atomic<bool> spinning_{false};
   std::thread spin_thread_;
   PlanRoutePlugin plugin_;
   int responses_ = 0;
