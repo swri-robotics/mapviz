@@ -47,6 +47,15 @@ bool HasPosition(const FixT & fix)
   return fix.status.status != StatusT::STATUS_NO_FIX &&
          std::isfinite(fix.latitude) && std::isfinite(fix.longitude);
 }
+
+/// The altitude to draw a fix at.  A 2D fix has a NaN altitude, and in a
+/// track every distance to a NaN point is NaN, so no later fix would ever be
+/// far enough from it to be added.  The map is flat, so 0 serves instead.
+template<typename FixT>
+double DrawnAltitude(const FixT & fix)
+{
+  return std::isfinite(fix.altitude) ? fix.altitude : 0.0;
+}
 }  // namespace mapviz_plugins
 
 #endif  // MAPVIZ_PLUGINS__HAS_POSITION_HPP_

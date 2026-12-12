@@ -168,7 +168,7 @@ void NavSatPlugin::handleNavSatFix(const sensor_msgs::msg::NavSatFix::ConstShare
   double y;
   tf_manager_->LocalXyUtil()->ToLocalXy(navsat->latitude, navsat->longitude, x, y);
 
-  stamped_point.point = tf2::Vector3(x, y, navsat->altitude);
+  stamped_point.point = tf2::Vector3(x, y, DrawnAltitude(*navsat));
   stamped_point.orientation.setRPY(0, 0, 0);
   stamped_point.source_frame = tf_manager_->LocalXyUtil()->Frame();
 

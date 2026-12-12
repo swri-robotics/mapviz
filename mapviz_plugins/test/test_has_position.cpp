@@ -68,6 +68,20 @@ TYPED_TEST(HasPositionTest, AcceptsAFixWithoutAnAltitude)
   EXPECT_TRUE(mapviz_plugins::HasPosition(fix));
 }
 
+TYPED_TEST(HasPositionTest, DrawsAFixAtItsAltitude)
+{
+  EXPECT_DOUBLE_EQ(250.0, mapviz_plugins::DrawnAltitude(Fix<TypeParam>(29.45, -98.61)));
+}
+
+TYPED_TEST(HasPositionTest, DrawsAFixWithoutAnAltitudeAtZero)
+{
+  TypeParam fix = Fix<TypeParam>(29.45, -98.61);
+  fix.altitude = std::nan("");
+  EXPECT_DOUBLE_EQ(0.0, mapviz_plugins::DrawnAltitude(fix));
+  fix.altitude = std::numeric_limits<double>::infinity();
+  EXPECT_DOUBLE_EQ(0.0, mapviz_plugins::DrawnAltitude(fix));
+}
+
 TYPED_TEST(HasPositionTest, RejectsNoFix)
 {
   TypeParam fix = Fix<TypeParam>(29.45, -98.61);
