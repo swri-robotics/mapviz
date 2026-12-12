@@ -223,7 +223,10 @@ void MultiresImagePlugin::Draw(double x, double y, double scale)
 {
   if (transformed_ && tile_set_ != NULL && tile_view_ != NULL) {
     GetCenterPoint(x, y);
-    tile_view_->SetView(center_x_, center_y_, 1, scale);
+    // scale is per logical pixel; the layer has to match the device pixels a
+    // scaled (HiDPI) display draws with.
+    const double device_pixel_ratio = canvas_ != nullptr ? canvas_->devicePixelRatioF() : 1.0;
+    tile_view_->SetView(center_x_, center_y_, 1, scale / device_pixel_ratio);
 
     tile_view_->Draw();
 

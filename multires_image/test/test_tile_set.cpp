@@ -178,6 +178,39 @@ TEST(TileSet, FrameComesFromTheGeoFile)
   EXPECT_EQ("utm", tile_set->Frame());
 }
 
+TEST(TileSet, PicksTheCoarsestLayerWithAPixelPerDevicePixel)
+{
+  using multires_image::TileSet;
+  // Full-resolution pixels of 0.1 m; layer n has pixels of 0.1 * 2^n m.
+  EXPECT_EQ(0, TileSet::LayerForScale(0.1, 0.05, 5));
+  EXPECT_EQ(0, TileSet::LayerForScale(0.1, 0.2, 5));
+  EXPECT_EQ(1, TileSet::LayerForScale(0.1, 0.25, 5));
+  EXPECT_EQ(1, TileSet::LayerForScale(0.1, 0.4, 5));
+  EXPECT_EQ(2, TileSet::LayerForScale(0.1, 0.5, 5));
+  EXPECT_EQ(3, TileSet::LayerForScale(0.1, 1.0, 5));
+}
+
+TEST(TileSet, ScaledDisplayPicksAFinerLayer)
+{
+  // At a device pixel ratio of 2, the same view has half the meters per
+  // device pixel, which needs a layer one step finer.  Choosing by logical
+  // pixels drew it at half the display's resolution (#1051).
+  using multires_image::TileSet;
+  const double meters_per_logical_pixel = 0.5;
+  EXPECT_EQ(2, TileSet::LayerForScale(0.1, meters_per_logical_pixel, 5));
+  EXPECT_EQ(1, TileSet::LayerForScale(0.1, meters_per_logical_pixel / 2.0, 5));
+}
+
+TEST(TileSet, LayerStaysInsideTheTileSet)
+{
+  using multires_image::TileSet;
+  EXPECT_EQ(4, TileSet::LayerForScale(0.1, 1000.0, 5));
+  EXPECT_EQ(0, TileSet::LayerForScale(0.1, 1000.0, 1));
+  EXPECT_EQ(0, TileSet::LayerForScale(0.1, 0.0, 5));
+  // A tile set with no extent used to loop forever looking for a layer.
+  EXPECT_EQ(4, TileSet::LayerForScale(0.0, 1.0, 5));
+}
+
 TEST(TileSet, FailsWhenATileIsMissing)
 {
   const TileSetOnDisk on_disk(1024, 1024);

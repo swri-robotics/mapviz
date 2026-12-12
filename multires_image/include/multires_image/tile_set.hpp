@@ -66,6 +66,11 @@ public:
   /// a tf frame, is returned unchanged.
   static std::string ProjectionFrame(const std::string & projection);
 
+  /// The layer to draw at @p scale meters per device pixel, for a tile set
+  /// whose full-resolution layer has @p min_scale meters per pixel: the
+  /// coarsest layer that still has at least one pixel per device pixel.
+  static int LayerForScale(double min_scale, double scale, int layer_count);
+
   TileSetLayer * GetLayer(int layer) {return m_layers[layer];}
 
 private:

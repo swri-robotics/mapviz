@@ -78,7 +78,7 @@ void QGLMap::UpdateView()
     Recenter();
 
     if (m_tileView != nullptr) {
-      m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, m_scale);
+      m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
     }
 
     // The viewport is in device pixels, which differ from the widget's size
@@ -129,7 +129,14 @@ void QGLMap::SetTiles(TileSet * tiles)
   // Create connections for the texture loading functions which must
   // be executed on this object's thread.
 
-  m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, m_scale);
+  m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
+}
+
+double QGLMap::DeviceScale() const
+{
+  // m_scale is per logical pixel, but the tile layer has to match the device
+  // pixels a scaled (HiDPI) display draws with.
+  return m_scale / devicePixelRatioF();
 }
 
 void QGLMap::wheelEvent(QWheelEvent * e)
