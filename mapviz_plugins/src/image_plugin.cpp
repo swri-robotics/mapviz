@@ -301,44 +301,36 @@ void ImagePlugin::connectCallback(const std::string & topic, const rmw_qos_profi
 
     if (!topic_.empty()) {
       try {
-        if (transport_ == "default") {
-          RCLCPP_DEBUG(Logger(), "Using default transport.");
-          // image_common < 6.4.0 (e.g. ROS Humble) exposes
-          // ImageTransport(rclcpp::Node::SharedPtr); 6.4.0+ replaced it with
-          // ImageTransport(rclcpp::Node&).
-#ifdef MAPVIZ_IMAGE_TRANSPORT_TAKES_NODE_REF
-          image_transport::ImageTransport it(*NodeUnsafe());
-#else
-          image_transport::ImageTransport it(NodeUnsafe());
-#endif
-          image_sub_ = it.subscribe(
-            topic_,
-            qos_.depth,
-            std::bind(&ImagePlugin::imageCallback, this, std::placeholders::_1));
-        } else {
-          RCLCPP_DEBUG(
-            Logger(), "Setting transport to %s on %s.",
-            transport_.c_str(), NodeUnsafe()->get_fully_qualified_name());
-
-          // Similarly, create_subscription() took rclcpp::Node* and a
-          // rmw_qos_profile_t before image_common 6.4.0, and rclcpp::Node&
-          // with an rclcpp::QoS from 6.4.0 onward.
-#ifdef MAPVIZ_IMAGE_TRANSPORT_TAKES_NODE_REF
-          image_sub_ = image_transport::create_subscription(
-            *NodeUnsafe(),
-            topic_,
-            std::bind(&ImagePlugin::imageCallback, this, std::placeholders::_1),
-            transport_,
-            rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(qos), qos));
-#else
-          image_sub_ = image_transport::create_subscription(
-            NodeUnsafe().get(),
-            topic_,
-            std::bind(&ImagePlugin::imageCallback, this, std::placeholders::_1),
-            transport_,
-            qos);
-#endif
+        // "default" is the transport ImageTransport::subscribe() would pick:
+        // the node's image_transport parameter, which Mapviz sets from its
+        // Default Image Transport menu.  Name it explicitly, since subscribe()
+        // only takes a queue depth and applies its own QoS.
+        std::string transport = transport_;
+        if (transport == "default") {
+          NodeUnsafe()->get_parameter_or<std::string>("image_transport", transport, "raw");
         }
+        RCLCPP_DEBUG(
+          Logger(), "Setting transport to %s on %s.",
+          transport.c_str(), NodeUnsafe()->get_fully_qualified_name());
+
+        // create_subscription() took rclcpp::Node* and a rmw_qos_profile_t
+        // before image_common 6.4.0, and rclcpp::Node& with an rclcpp::QoS
+        // from 6.4.0 onward.
+#ifdef MAPVIZ_IMAGE_TRANSPORT_TAKES_NODE_REF
+        image_sub_ = image_transport::create_subscription(
+          *NodeUnsafe(),
+          topic_,
+          std::bind(&ImagePlugin::imageCallback, this, std::placeholders::_1),
+          transport,
+          rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(qos_), qos_));
+#else
+        image_sub_ = image_transport::create_subscription(
+          NodeUnsafe().get(),
+          topic_,
+          std::bind(&ImagePlugin::imageCallback, this, std::placeholders::_1),
+          transport,
+          qos_);
+#endif
 
         RCLCPP_INFO(Logger(), "Subscribing to %s", topic_.c_str());
       } catch (const rclcpp::exceptions::NameValidationError & e) {
