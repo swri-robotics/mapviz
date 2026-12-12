@@ -58,6 +58,10 @@ class LaserScanPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_
 {
   Q_OBJECT
 
+  /// Scans arrive through a subscription, so the unit test fixture is a
+  /// friend that can hand them over directly and read back the points kept.
+  friend class LaserScanPluginTest;
+
 public:
   enum
   {

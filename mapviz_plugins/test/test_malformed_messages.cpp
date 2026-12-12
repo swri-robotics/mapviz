@@ -48,6 +48,7 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -55,6 +56,7 @@
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
+#include <mapviz_plugins/laserscan_plugin.hpp>
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
@@ -62,6 +64,7 @@
 
 using map_msgs::msg::OccupancyGridUpdate;
 using nav_msgs::msg::OccupancyGrid;
+using sensor_msgs::msg::LaserScan;
 using sensor_msgs::msg::PointCloud2;
 using sensor_msgs::msg::PointField;
 using stereo_msgs::msg::DisparityImage;
@@ -299,9 +302,38 @@ protected:
 
   DisparityPlugin plugin_;
 };
+
+class LaserScanPluginTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    plugin_.SetNode(*g_node);
+    // Receiving a scan looks up its transform, which Mapviz normally makes
+    // possible through Initialize().  That also needs an OpenGL context, so
+    // hand over a transform manager directly.
+    plugin_.tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+  }
+
+  void Receive(const LaserScan::ConstSharedPtr & scan) {plugin_.handleLaserScan(scan);}
+
+  /// The ranges of the points kept from the last scan.
+  std::vector<float> KeptRanges() const
+  {
+    std::vector<float> ranges;
+    for (const auto & point : plugin_.scans_.back().points) {
+      ranges.push_back(point.range);
+    }
+    return ranges;
+  }
+
+  LaserScanPlugin plugin_;
+};
 }  // namespace mapviz_plugins
 
 using mapviz_plugins::DisparityPluginTest;
+using mapviz_plugins::LaserScanPluginTest;
 using mapviz_plugins::OccupancyGridPluginTest;
 using mapviz_plugins::PointCloud2PluginTest;
 
@@ -604,6 +636,24 @@ TEST_F(DisparityPluginTest, ColorsInvalidPixelsAtTheEndsOfTheRange)
   // Values outside the range take the color of its nearest end.
   EXPECT_EQ(low, Color(6));
   EXPECT_EQ(high, Color(7));
+}
+
+TEST_F(LaserScanPluginTest, DropsRangesOutsideTheLimitsAndNaN)
+{
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "map";
+  scan->angle_min = 0.0f;
+  scan->angle_increment = 0.1f;
+  scan->range_min = 0.1f;
+  scan->range_max = 50.0f;
+  const float inf = std::numeric_limits<float>::infinity();
+  scan->ranges = {1.0f, std::nanf(""), 2.0f, inf, -inf, 0.05f, 60.0f, 0.1f, 50.0f};
+  Receive(scan);
+
+  // NaN ranges used to be kept as points at NaN coordinates (#1020).
+  // Infinite ranges are how REP 117 reports no return, and are dropped as
+  // out of range.
+  EXPECT_EQ((std::vector<float>{1.0f, 2.0f, 0.1f, 50.0f}), KeptRanges());
 }
 
 int main(int argc, char ** argv)
