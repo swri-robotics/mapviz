@@ -30,9 +30,7 @@
 
 #include <QCheckBox>
 #include <QClipboard>
-#include <QEvent>
 #include <QLineEdit>
-#include <QMouseEvent>
 #include <QOpenGLWidget>
 #include <QPlainTextEdit>
 #include <QPointF>
@@ -43,7 +41,6 @@
 #include <QtGlobal>
 
 #include <mapviz/mapviz_plugin.hpp>
-#include <mapviz/qt_mouse_event_compat.hpp>
 
 #if QT_VERSION >= 0x050000
 #include <QGuiApplication>
@@ -92,6 +89,9 @@ CoordinatePickerPlugin::CoordinatePickerPlugin()
     ui_.copyCheckBox, SIGNAL(stateChanged(int)),
     this, SLOT(ToggleCopyOnClick(int)));
   QObject::connect(
+    &click_filter_, &CanvasClickFilter::pointClicked,
+    this, &CoordinatePickerPlugin::PointClicked);
+  QObject::connect(
     ui_.clearListButton, SIGNAL(clicked()),
     this, SLOT(ClearCoordList()));
 
@@ -101,7 +101,7 @@ CoordinatePickerPlugin::CoordinatePickerPlugin()
 CoordinatePickerPlugin::~CoordinatePickerPlugin()
 {
   if (map_canvas_) {
-    map_canvas_->removeEventFilter(this);
+    map_canvas_->removeEventFilter(&click_filter_);
   }
 }
 
@@ -115,7 +115,7 @@ QWidget * CoordinatePickerPlugin::GetConfigWidget(QWidget * parent)
 bool CoordinatePickerPlugin::Initialize(QOpenGLWidget * canvas)
 {
   map_canvas_ = dynamic_cast<mapviz::MapCanvas *>(canvas);
-  map_canvas_->installEventFilter(this);
+  map_canvas_->installEventFilter(&click_filter_);
 
   initialized_ = true;
   PrintInfo("OK");
@@ -123,28 +123,14 @@ bool CoordinatePickerPlugin::Initialize(QOpenGLWidget * canvas)
   return true;
 }
 
-bool CoordinatePickerPlugin::eventFilter(QObject * /*object*/, QEvent * event)
+void CoordinatePickerPlugin::PointClicked(const QPointF & clicked)
 {
   if (!this->Visible()) {
-    RCLCPP_DEBUG(Logger(), "Ignoring mouse event, since coordinate picker plugin is hidden");
-    return false;
+    RCLCPP_DEBUG(Logger(), "Ignoring click, since coordinate picker plugin is hidden");
+    return;
   }
 
-  switch (event->type()) {
-    case QEvent::MouseButtonPress:
-      return handleMousePress(dynamic_cast<QMouseEvent *>(event));
-    case QEvent::MouseButtonRelease:
-      return handleMouseRelease(dynamic_cast<QMouseEvent *>(event));
-    case QEvent::MouseMove:
-      return handleMouseMove(dynamic_cast<QMouseEvent *>(event));
-    default:
-      return false;
-  }
-}
-
-bool CoordinatePickerPlugin::handleMousePress(QMouseEvent * event)
-{
-  QPointF point = mapviz::MouseEventPosition(event);
+  QPointF point = clicked;
   RCLCPP_DEBUG(Logger(), "Map point: %f %f", point.x(), point.y());
 
   swri_transform_util::Transform transform;
@@ -184,7 +170,7 @@ bool CoordinatePickerPlugin::handleMousePress(QMouseEvent * event)
                           << QString::fromStdString(frame)
                           << "'";
     PrintWarning(warning.toStdString());
-    return false;
+    return;
   }
 
   RCLCPP_DEBUG(
@@ -210,21 +196,6 @@ bool CoordinatePickerPlugin::handleMousePress(QMouseEvent * event)
   stream << " (" << QString::fromStdString(frame) << ")\n";
 
   ui_.coordTextEdit->setPlainText(ui_.coordTextEdit->toPlainText().prepend(new_point));
-
-  // Let other plugins process this event too
-  return false;
-}
-
-bool CoordinatePickerPlugin::handleMouseRelease([[maybe_unused]] QMouseEvent * event)
-{
-  // Let other plugins process this event too
-  return false;
-}
-
-bool CoordinatePickerPlugin::handleMouseMove([[maybe_unused]] QMouseEvent * event)
-{
-  // Let other plugins process this event too
-  return false;
 }
 
 void CoordinatePickerPlugin::SelectFrame()
