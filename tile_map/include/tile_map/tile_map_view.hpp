@@ -91,6 +91,13 @@ public:
 
   void SetTileSource(const std::shared_ptr<TileSource> & tile_source);
 
+  /**
+   * True when the source's tile URLs have changed, for example because its
+   * API key was set, since the tiles were made.  The next SetView() makes
+   * them again, even for the same view.
+   */
+  bool TilesAreStale() const;
+
   std::shared_ptr<TileSource> GetTileSource() const;
 
   void SetTransform(const swri_transform_util::Transform & transform);
@@ -158,6 +165,9 @@ private:
   bool draw_precache_ = true;
 
   uint64_t texture_revision_ = 1;
+
+  /// The source's TileRevision() when tiles_ and precache_ were made.
+  uint64_t source_revision_ = 0;
 
   rclcpp::Logger logger_;
 

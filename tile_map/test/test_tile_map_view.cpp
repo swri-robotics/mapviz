@@ -28,6 +28,7 @@
 
 #include <gtest/gtest.h>
 #include <QCoreApplication>
+#include <QString>
 
 #include <cmath>
 #include <cstddef>
@@ -41,6 +42,7 @@
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/wgs84_transformer.h"
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tile_map/carto_source.hpp>
 #include <tile_map/tile_map_view.hpp>
 #include <tile_map/wmts_source.hpp>
 
@@ -88,6 +90,19 @@ protected:
   static tf2::Vector3 ApplyAppliedTransform(const TileMapView & view, const tf2::Vector3 & point)
   {
     return view.transform_ * point;
+  }
+
+  /// The URL of every tile the view has made, including the precache.
+  static std::vector<QString> TileUrls(const TileMapView & view)
+  {
+    std::vector<QString> urls;
+    for (const Tile & tile : view.tiles_) {
+      urls.push_back(tile.url);
+    }
+    for (const Tile & tile : view.precache_) {
+      urls.push_back(tile.url);
+    }
+    return urls;
   }
 
   static Tile InitializeTile(TileMapView & view, int32_t level, int64_t x, int64_t y)
@@ -254,6 +269,35 @@ TEST_F(TileMapViewTest, ReportsWhenItsTexturesMayHaveChanged)
 
   // Nothing has loaded, so nothing is drawn with a texture yet.
   EXPECT_TRUE(view.DrawnTiles().empty());
+}
+
+TEST_F(TileMapViewTest, RemakesTilesWithANewApiKey)
+{
+  // Tiles used to keep the URL with the old key until the view moved to
+  // other tiles, so the ones on screen kept failing (#1008).
+  TileMapView view;
+  auto source = std::make_shared<tile_map::CartoSource>(
+    "carto", "file:///nonexistent/{level}/{x}/{y}.png", false, 19);
+  source->SetApiKey("old-key");
+  view.SetTileSource(source);
+  view.SetView(29.45, -98.61, 0.5, 800, 600);
+  ASSERT_FALSE(TileUrls(view).empty());
+  EXPECT_FALSE(view.TilesAreStale());
+
+  source->SetApiKey("new-key");
+  EXPECT_TRUE(view.TilesAreStale());
+  const uint64_t revision = view.TextureRevision();
+
+  // The same view as before.
+  view.SetView(29.45, -98.61, 0.5, 800, 600);
+
+  EXPECT_FALSE(view.TilesAreStale());
+  EXPECT_NE(revision, view.TextureRevision());
+  const std::vector<QString> urls = TileUrls(view);
+  ASSERT_FALSE(urls.empty());
+  for (const QString & url : urls) {
+    EXPECT_TRUE(url.endsWith("?key=new-key")) << url.toStdString();
+  }
 }
 
 TEST_F(TileMapViewTest, TilesKnowWhereTheyAre)

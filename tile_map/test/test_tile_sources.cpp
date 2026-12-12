@@ -44,8 +44,11 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <tile_map/bing_source.hpp>
+#include <tile_map/carto_source.hpp>
+#include <tile_map/stadia_source.hpp>
 #include <tile_map/tile_source.hpp>
 #include <tile_map/wmts_source.hpp>
 
@@ -220,6 +223,57 @@ TEST(WmtsSource, HasNoAttributionUnlessGivenOne)
 
   source.SetAttribution("© Example");
   EXPECT_EQ("© Example", source.GetAttribution(tile_map::ViewBounds()));
+}
+
+TEST(TileSource, ApiKeyChangesTheTileRevision)
+{
+  // A view keeps the URL each tile was made with, so a new key has to tell it
+  // to make them again.
+  tile_map::CartoSource carto("carto", "https://example.com/{level}/{x}/{y}.png", false, 19);
+  tile_map::StadiaSource stadia("stadia", "https://example.com/{level}/{x}/{y}.png", false, 19);
+  for (tile_map::TileSource * source : std::vector<tile_map::TileSource *>{&carto, &stadia}) {
+    const uint64_t revision = source->TileRevision();
+    const QString url = source->GenerateTileUrl(5, 6, 7);
+    if (source == &carto) {
+      carto.SetApiKey("new-key");
+    } else {
+      stadia.SetApiKey("new-key");
+    }
+    EXPECT_NE(revision, source->TileRevision()) << source->GetName().toStdString();
+    EXPECT_NE(url, source->GenerateTileUrl(5, 6, 7)) << source->GetName().toStdString();
+  }
+
+  // Saving the same key again changes nothing.
+  const uint64_t revision = carto.TileRevision();
+  carto.SetApiKey(" new-key ");
+  EXPECT_EQ(revision, carto.TileRevision());
+}
+
+TEST(TileSource, BaseUrlChangesTheTileRevision)
+{
+  WmtsSource source = Wmts("https://example.com/{level}/{x}/{y}.png");
+  const uint64_t revision = source.TileRevision();
+  source.SetBaseUrl("https://example.org/{level}/{x}/{y}.png");
+  EXPECT_NE(revision, source.TileRevision());
+}
+
+TEST(BingSource, WaitsForMetadataAfterANewKey)
+{
+  TestBingSource source;
+  source.HandleMetadata(QByteArray::fromStdString(BingMetadata("")));
+  ASSERT_TRUE(source.IsReady());
+
+  // The tile URL comes from the metadata for the new key, so until it
+  // arrives no tiles can be made.
+  uint64_t revision = source.TileRevision();
+  source.SetApiKey("new-key");
+  EXPECT_FALSE(source.IsReady());
+  EXPECT_NE(revision, source.TileRevision());
+
+  revision = source.TileRevision();
+  source.HandleMetadata(QByteArray::fromStdString(BingMetadata("")));
+  EXPECT_TRUE(source.IsReady());
+  EXPECT_NE(revision, source.TileRevision());
 }
 
 TEST(BingSource, HasNoAttributionBeforeMetadata)

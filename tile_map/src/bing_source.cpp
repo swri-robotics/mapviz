@@ -136,7 +136,12 @@ QString BingSource::GetApiKey() const
 
 void BingSource::SetApiKey(const QString & api_key)
 {
-  api_key_ = api_key.trimmed();
+  const QString trimmed = api_key.trimmed();
+  if (trimmed != api_key_) {
+    // The key is part of every tile hash.
+    api_key_ = trimmed;
+    TileUrlsChanged();
+  }
   if (!api_key_.isEmpty()) {
     QString url(base_url_);
     url.replace(QString::fromStdString("{api_key}"), api_key_);
@@ -146,6 +151,9 @@ void BingSource::SetApiKey(const QString & api_key)
     subdomains_.clear();
     providers_.clear();
     logo_ = QImage();
+    // Until the new metadata arrives there is no tile URL to make tiles
+    // from, and tiles made without one would be kept.
+    is_ready_ = false;
     network_manager_.get(QNetworkRequest(QUrl(url)));
   }
 }
@@ -270,6 +278,7 @@ void BingSource::HandleMetadata(const QByteArray & reply)
     Q_EMIT InfoMessage("API Key Set.");
 
     is_ready_ = true;
+    TileUrlsChanged();
   }
 }
 }  // namespace tile_map
