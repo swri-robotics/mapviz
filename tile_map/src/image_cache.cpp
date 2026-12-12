@@ -35,13 +35,21 @@
 #include <QNetworkDiskCache>
 #include <QNetworkRequest>
 #include <QUrl>
+#include <QVariant>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 
 namespace tile_map
 {
+namespace
+{
+/// The request attribute holding the URI a tile was requested with.
+const QNetworkRequest::Attribute kTileUriAttribute = QNetworkRequest::User;
+}  // namespace
+
 bool ComparePriority(const ImagePtr left, const ImagePtr right)
 {
   return left->Priority() > right->Priority();
@@ -108,6 +116,9 @@ ImageCache::ImageCache(
   QNetworkDiskCache * disk_cache = new QNetworkDiskCache(this);
   disk_cache->setCacheDirectory(cache_dir_);
   network_manager_.setCache(disk_cache);
+  // Tile servers redirect, for example from http to https.  Qt 6 follows
+  // redirects like this by default and Qt 5 doesn't follow any.
+  network_manager_.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
 
   connect(
     &network_manager_, SIGNAL(finished(QNetworkReply*)), this,
@@ -161,7 +172,12 @@ void ImageCache::IncrementFrame()
 
 void ImageCache::Clear()
 {
+  // The cache thread and GetImage() use these too.  Forgetting the failures
+  // lets tiles that failed before the reset be requested again.
+  cache_mutex_.lock();
   cache_.clear();
+  failed_.clear();
+  cache_mutex_.unlock();
   network_manager_.cache()->clear();
 }
 
@@ -195,6 +211,7 @@ ImagePtr ImageCache::GetImage(size_t uri_hash, const QString & uri, int32_t prio
 
   cache_mutex_.unlock();
 
+  bool failed = false;
   unprocessed_mutex_.lock();
   if (image && !image->GetImage()) {
     if (!image->Failed()) {
@@ -217,11 +234,17 @@ ImagePtr ImageCache::GetImage(size_t uri_hash, const QString & uri, int32_t prio
         image->SetPriority(priority + tick_++);
       }
     } else {
-      failed_.insert(uri_hash);
+      failed = true;
     }
   }
 
   unprocessed_mutex_.unlock();
+
+  if (failed) {
+    cache_mutex_.lock();
+    failed_.insert(uri_hash);
+    cache_mutex_.unlock();
+  }
 
   return image;
 }
@@ -235,6 +258,9 @@ void ImageCache::ProcessRequest(QString uri)
 {
   QNetworkRequest request;
   request.setUrl(QUrl(uri));
+  // Replies are matched to tiles by this, since a redirected reply's url() is
+  // where it was redirected to, and QUrl can also rewrite the original.
+  request.setAttribute(kTileUriAttribute, uri);
   request.setRawHeader("User-Agent", "mapviz-1.0");
   request.setAttribute(
     QNetworkRequest::CacheLoadControlAttribute,
@@ -248,7 +274,10 @@ void ImageCache::ProcessRequest(QString uri)
 
 void ImageCache::ProcessReply(QNetworkReply * reply)
 {
-  QString url = reply->url().toString();
+  QString url = reply->request().attribute(kTileUriAttribute).toString();
+  if (url.isEmpty()) {
+    url = reply->url().toString();
+  }
 
   // Store raw bytes under the mutex
   // CacheThread decodes instead of the higher priority main thread.
@@ -386,18 +415,25 @@ void CacheThread::run()
         image->SetLoading(true);
         images.pop_front();
 
-        QString uri = image->Uri();
-        size_t hash = image_cache_->uri_to_hash_map_.value(uri);
+        const QString uri = image->Uri();
         if (uri.startsWith(QString("file:///"))) {
-          image->InitializeImage();
-          QString filepath = uri.replace(QString("file:///"), QString("/"));
-          if (!image->GetImage()->load(filepath)) {
-            image->ClearImage();
+          // Read and decode the file without holding up GetImage() and
+          // ProcessReply(), which wait on this mutex.
+          image_cache_->unprocessed_mutex_.unlock();
+          const QString filepath = QString(uri).replace(QString("file:///"), QString("/"));
+          auto decoded = std::make_shared<QImage>();
+          const bool loaded = decoded->load(filepath);
+          image_cache_->unprocessed_mutex_.lock();
+
+          if (loaded) {
+            image->SetDecodedImage(decoded);
+          } else {
             image->AddFailure();
           }
-
-          image_cache_->unprocessed_.remove(hash);
-          image_cache_->uri_to_hash_map_.remove(uri);
+          if (image_cache_->unprocessed_.value(image->UriHash()) == image) {
+            image_cache_->unprocessed_.remove(image->UriHash());
+            image_cache_->uri_to_hash_map_.remove(uri);
+          }
           image->SetLoading(false);
           image_cache_->network_request_semaphore_.release();
           image_cache_->cache_thread_->notify();
