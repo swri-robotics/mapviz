@@ -28,15 +28,17 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
-#include <QColor>
 #include <QCoreApplication>
 #include <QFont>
 #include <QImage>
 #include <QLabel>
+#include <QLocale>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QRect>
+#include <QRgb>
 #include <QString>
+#include <Qt>
 #include <yaml-cpp/yaml.h>
 
 #include <chrono>
@@ -398,6 +400,22 @@ TEST(SpeedometerConfig, ClampsOutOfRangeMaxSpeed)
   EXPECT_DOUBLE_EQ(
     0.1,
     SaveAfterLoading(plugin, "max_speed: -5\n")["max_speed"].as<double>());
+}
+
+TEST(LaserScanConfig, SavesValueLimitsInAnyLocale)
+{
+  // Where the decimal separator is a comma, the limits used to be saved from
+  // the spin boxes' text, which "1,50" made 0 (#1020).
+  const QLocale original;
+  QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+  {
+    mapviz_plugins::LaserScanPlugin plugin;
+    plugin.SetNode(*g_node);
+    YAML::Node saved = SaveAfterLoading(plugin, "value_min: 1.5\nvalue_max: 42.25\n");
+    EXPECT_DOUBLE_EQ(1.5, saved["value_min"].as<double>());
+    EXPECT_DOUBLE_EQ(42.25, saved["value_max"].as<double>());
+  }
+  QLocale::setDefault(original);
 }
 
 TEST(DrawMarkerConfig, RoundTripsSettings)

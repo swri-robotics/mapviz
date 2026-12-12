@@ -410,8 +410,12 @@ void LaserScanPlugin::handleLaserScan(const sensor_msgs::msg::LaserScan::ConstSh
   scan.transformed = GetScanTransform(scan, transform);
 
   for (size_t i = 0; i < msg->ranges.size(); i++) {
-    // Discard the point if it's out of range
-    if (msg->ranges[i] > msg->range_max || msg->ranges[i] < msg->range_min) {
+    // Discard the point if it's out of range.  REP 117 reports no return as
+    // infinity and an invalid measurement as NaN; neither is a point, even
+    // when the scan's limits are infinite.
+    if (!std::isfinite(msg->ranges[i]) ||
+      msg->ranges[i] < msg->range_min || msg->ranges[i] > msg->range_max)
+    {
       continue;
     }
     StampedPoint point;
@@ -680,9 +684,9 @@ void LaserScanPlugin::SaveConfig(
   emitter << YAML::Key << "max_color" <<
     YAML::Value << ui_.max_color->color().name().toStdString();
   emitter << YAML::Key << "value_min" <<
-    YAML::Value << ui_.minValue->text().toDouble();
+    YAML::Value << ui_.minValue->value();
   emitter << YAML::Key << "value_max" <<
-    YAML::Value << ui_.maxValue->text().toDouble();
+    YAML::Value << ui_.maxValue->value();
   emitter << YAML::Key << "use_rainbow" <<
     YAML::Value << ui_.use_rainbow->isChecked();
   SaveQosConfig(emitter, qos_);
