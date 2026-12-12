@@ -32,12 +32,13 @@
 #include <QCoreApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QObject>
 #include <QString>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <functional>
-#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,7 +61,8 @@ namespace
 rclcpp::Node::SharedPtr g_node;
 
 /// Stands in for a route planner: records each request and answers with a
-/// fixed two-point route, or with a failure.
+/// route of a point per waypoint, at least two, from "start" to "end", or
+/// with a failure.
 class MockPlanner
 {
 public:
@@ -83,9 +85,10 @@ public:
           return;
         }
         response->route.header.frame_id = "wgs84";
-        for (const char * id : {"start", "end"}) {
+        const size_t count = std::max<size_t>(2, request->waypoints.size());
+        for (size_t i = 0; i < count; i++) {
           marti_nav_msgs::msg::RoutePoint point;
-          point.id = id;
+          point.id = i == 0 ? "start" : i + 1 == count ? "end" : "via";
           point.pose.orientation.w = 1.0;
           response->route.route_points.push_back(point);
         }
@@ -144,6 +147,11 @@ protected:
     executor_.add_node(g_node);
     spin_thread_ = std::thread([this]() {executor_.spin();});
     plugin_.SetNode(*g_node);
+    // Connected after the plugin's own handler, so it counts each response
+    // once the plugin has dealt with it.
+    QObject::connect(
+      &plugin_, &PlanRoutePlugin::PlanRouteCompleted, &plugin_,
+      [this]() {responses_++;});
   }
 
   void TearDown() override
@@ -166,7 +174,24 @@ protected:
 
   void Publish() {plugin_.PublishRoute();}
 
+  /// What the plugin's one second timer does.
+  void Retry() {plugin_.Retry();}
+
+  /// SetVisible() would also hook the map canvas, which needs Initialize().
+  void SetVisible(bool visible) {plugin_.visible_ = visible;}
+
   bool HasPreview() const {return static_cast<bool>(plugin_.route_preview_);}
+
+  void Clear() {plugin_.Clear();}
+
+  /// Waits until the plugin has handled @p count service responses.
+  ::testing::AssertionResult WaitForResponses(int count)
+  {
+    if (!WaitFor([this, count]() {return responses_ >= count;})) {
+      return ::testing::AssertionFailure() << responses_ << " response(s)";
+    }
+    return ::testing::AssertionSuccess();
+  }
 
   std::string Status() const {return plugin_.ui_.status->text().toStdString();}
 
@@ -183,6 +208,7 @@ protected:
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread spin_thread_;
   PlanRoutePlugin plugin_;
+  int responses_ = 0;
 };
 }  // namespace mapviz_plugins
 
@@ -300,6 +326,103 @@ TEST_F(PlanRoutePluginTest, ReportsAFailedPlan)
   SetTopic("/test_plan_route/failed_route");
   EXPECT_NO_THROW(Publish());
   EXPECT_EQ(0u, g_node->count_publishers("/test_plan_route/failed_route"));
+}
+
+TEST_F(PlanRoutePluginTest, DoesNotReplanAfterARoute)
+{
+  MockPlanner planner("/test_plan_route/no_replan", true);
+  SetService("/test_plan_route/no_replan");
+  ASSERT_TRUE(PlanAndWait(Waypoints(2)));
+
+  // Planning again would drop the preview until the new route arrived.
+  Retry();
+  EXPECT_TRUE(HasPreview());
+  EXPECT_EQ(1u, planner.Requests().size());
+}
+
+TEST_F(PlanRoutePluginTest, RetriesAnUnavailableService)
+{
+  SetService("/test_plan_route/late_planner");
+  Plan(Waypoints(2));
+  ASSERT_EQ("Service is unavailable", Status());
+
+  // The service is discovered asynchronously, so keep retrying as the timer
+  // does.  Once a request is out, retrying sends no more.
+  MockPlanner planner("/test_plan_route/late_planner", true);
+  ASSERT_TRUE(WaitFor([this]() {Retry(); return HasPreview();})) << "status: " << Status();
+  EXPECT_EQ(1u, planner.Requests().size());
+}
+
+TEST_F(PlanRoutePluginTest, RetriesAFailedPlan)
+{
+  MockPlanner planner("/test_plan_route/retry_fails", false);
+  SetService("/test_plan_route/retry_fails");
+  Plan(Waypoints(2));
+  ASSERT_TRUE(WaitFor([this]() {return Status() == "No route between the waypoints";}))
+    << "status: " << Status();
+
+  Retry();
+  EXPECT_TRUE(WaitFor([&planner]() {return planner.Requests().size() == 2u;}))
+    << planner.Requests().size() << " request(s)";
+}
+
+TEST_F(PlanRoutePluginTest, PlansOnceShownAgain)
+{
+  MockPlanner planner("/test_plan_route/hidden", true);
+  SetService("/test_plan_route/hidden");
+
+  SetVisible(false);
+  Plan(Waypoints(2));
+  Retry();
+  EXPECT_FALSE(HasPreview());
+
+  SetVisible(true);
+  Retry();
+  EXPECT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+}
+
+TEST_F(PlanRoutePluginTest, IgnoresARouteRequestedBeforeClearing)
+{
+  MockPlanner planner("/test_plan_route/cleared", true);
+  SetService("/test_plan_route/cleared");
+
+  // The route can only arrive once the Qt event loop runs, after Clear().
+  Plan(Waypoints(2));
+  Clear();
+
+  ASSERT_TRUE(WaitForResponses(1));
+  EXPECT_FALSE(HasPreview());
+}
+
+TEST_F(PlanRoutePluginTest, IgnoresARouteForWaypointsSinceRemoved)
+{
+  MockPlanner planner("/test_plan_route/removed", true);
+  SetService("/test_plan_route/removed");
+
+  // As when a waypoint is removed before the route arrives, leaving too few
+  // to plan with.
+  Plan(Waypoints(2));
+  Plan(Waypoints(1));
+
+  ASSERT_TRUE(WaitForResponses(1));
+  EXPECT_FALSE(HasPreview());
+}
+
+TEST_F(PlanRoutePluginTest, PlansWhenStartFromVehicleIsToggled)
+{
+  MockPlanner planner("/test_plan_route/toggled", true);
+  SetService("/test_plan_route/toggled");
+  Plan(Waypoints(1));
+  ASSERT_FALSE(HasPreview());
+
+  // Starting from the vehicle makes one waypoint enough.
+  SetStartFromVehicle(true);
+  ASSERT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+  EXPECT_TRUE(planner.Requests().back().plan_from_vehicle);
+
+  // Without it, one waypoint is too few, so the route goes away.
+  SetStartFromVehicle(false);
+  EXPECT_FALSE(HasPreview());
 }
 
 TEST_F(PlanRoutePluginTest, ReportsARejectedServiceName)
