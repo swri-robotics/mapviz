@@ -392,14 +392,23 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
       markerData.display_type == visualization_msgs::msg::Marker::POINTS ||
       markerData.display_type == visualization_msgs::msg::Marker::TRIANGLE_LIST)
     {
-      markerData.points.reserve(marker.points.size());
       StampedPoint point;
       point.orientation = orientation;
       point.transformed_orientation = transform.GetOrientation() * orientation;
+      // A cube list is drawn as a square per point, so it keeps the four
+      // corners of each, the way a single CUBE does.
+      std::vector<tf2::Vector3> corners{tf2::Vector3(0.0, 0.0, 0.0)};
+      if (markerData.display_type == visualization_msgs::msg::Marker::CUBE_LIST) {
+        const double half_x = marker.scale.x / 2;
+        const double half_y = marker.scale.y / 2;
+        corners = {
+          tf2::Vector3(half_x, half_y, 0.0),
+          tf2::Vector3(-half_x, half_y, 0.0),
+          tf2::Vector3(-half_x, -half_y, 0.0),
+          tf2::Vector3(half_x, -half_y, 0.0)};
+      }
+      markerData.points.reserve(marker.points.size() * corners.size());
       for (unsigned int i = 0; i < marker.points.size(); i++) {
-        point.point = tf2::Vector3(marker.points[i].x, marker.points[i].y, marker.points[i].z);
-        point.transformed_point = transform * (markerData.local_transform * point.point);
-
         if (i < marker.colors.size()) {
           point.color = {
             marker.colors[i].r,
@@ -410,7 +419,12 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
           point.color = markerData.color;
         }
 
-        markerData.points.push_back(point);
+        const tf2::Vector3 center(marker.points[i].x, marker.points[i].y, marker.points[i].z);
+        for (const tf2::Vector3 & corner : corners) {
+          point.point = center + corner;
+          point.transformed_point = transform * (markerData.local_transform * point.point);
+          markerData.points.push_back(point);
+        }
       }
     } else {
       RCLCPP_WARN_ONCE(
@@ -651,42 +665,30 @@ void MarkerPlugin::Draw(double /*x*/, double /*y*/, double scale)
       marker.display_type == visualization_msgs::msg::Marker::SPHERE ||
       marker.display_type == visualization_msgs::msg::Marker::SPHERE_LIST)
     {
+      // Spheres may be specified w/ only one scale value
+      if (marker.scale_y < 1e-6f) {
+        marker.scale_y = marker.scale_x;
+      }
+
       for (const auto & point : marker.points) {
         glColor4f(point.color.r, point.color.g, point.color.b, point.color.a);
 
         glBegin(GL_TRIANGLE_FAN);
-
-        double marker_x = point.transformed_point.getX();
-        double marker_y = point.transformed_point.getY();
-
-        glVertex2d(marker_x, marker_y);
-
-        // Spheres may be specified w/ only one scale value
-        if (marker.scale_y < 1e-6f) {
-          marker.scale_y = marker.scale_x;
+        glVertex2d(point.transformed_point.getX(), point.transformed_point.getY());
+        for (const tf2::Vector3 & vertex : EllipseOutline(
+            point.transformed_point, tf2::getYaw(point.transformed_orientation),
+            marker.scale_x, marker.scale_y))
+        {
+          glVertex2d(vertex.getX(), vertex.getY());
         }
-
-        double yaw = tf2::getYaw(point.transformed_orientation);
-        double cos_yaw = std::cos(yaw);
-        double sin_yaw = std::sin(yaw);
-
-        for (int32_t i = 0; i <= 360; i += 10) {
-          double radians =
-            static_cast<double>(i) * static_cast<double>(swri_math_util::_deg_2_rad);
-          double ellipse_x = std::sin(radians) * marker.scale_x;
-          double ellipse_y = std::cos(radians) * marker.scale_y;
-          glVertex2d(
-            marker_x + ellipse_x * cos_yaw - ellipse_y * sin_yaw,
-            marker_y + ellipse_x * sin_yaw + ellipse_y * cos_yaw);
-        }
-
         glEnd();
       }
     } else if (  // NOLINT(readability/braces)
       marker.display_type == visualization_msgs::msg::Marker::CUBE ||
       marker.display_type == visualization_msgs::msg::Marker::CUBE_LIST)
     {
-      glBegin(GL_TRIANGLE_FAN);
+      // Four corners per cube.
+      glBegin(GL_QUADS);
       for (const auto & point : marker.points) {
         glColor4f(point.color.r, point.color.g, point.color.b, point.color.a);
 
@@ -722,7 +724,8 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
 
     if (marker.display_type != visualization_msgs::msg::Marker::TEXT_VIEW_FACING ||
       marker.expire_time <= now ||
-      !marker.transformed)
+      !marker.transformed ||
+      !NamespaceVisible(markerIter.first.first))
     {
       continue;
     }
@@ -749,6 +752,34 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
   }
 
   painter->restore();
+}
+
+bool MarkerPlugin::NamespaceVisible(const std::string & ns) const
+{
+  auto visible = marker_visible_.find(ns);
+  return visible != marker_visible_.end() && visible->second;
+}
+
+std::vector<tf2::Vector3> MarkerPlugin::EllipseOutline(
+  const tf2::Vector3 & center, double yaw, double diameter_x, double diameter_y)
+{
+  // Marker scales are diameters, as in RViz.
+  const double radius_x = diameter_x / 2.0;
+  const double radius_y = diameter_y / 2.0;
+  const double cos_yaw = std::cos(yaw);
+  const double sin_yaw = std::sin(yaw);
+
+  std::vector<tf2::Vector3> outline;
+  for (int32_t i = 0; i <= 360; i += 10) {
+    double radians = static_cast<double>(i) * static_cast<double>(swri_math_util::_deg_2_rad);
+    double ellipse_x = std::sin(radians) * radius_x;
+    double ellipse_y = std::cos(radians) * radius_y;
+    outline.emplace_back(
+      center.getX() + ellipse_x * cos_yaw - ellipse_y * sin_yaw,
+      center.getY() + ellipse_x * sin_yaw + ellipse_y * cos_yaw,
+      center.getZ());
+  }
+  return outline;
 }
 
 void MarkerPlugin::Transform()
