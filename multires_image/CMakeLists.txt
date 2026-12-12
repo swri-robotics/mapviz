@@ -277,6 +277,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_tile_set ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_tile_cache test/test_tile_cache.cpp)
+  if(TARGET test_tile_cache)
+    target_link_libraries(test_tile_cache ${PROJECT_NAME})
+  endif()
+
   ament_add_gtest(test_queued_signals test/test_queued_signals.cpp)
   if(TARGET test_queued_signals)
     target_link_libraries(test_queued_signals ${PROJECT_NAME} multires_widget)

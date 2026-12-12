@@ -30,17 +30,21 @@
 
 // QT libraries
 #include <QApplication>
+#include <QCoreApplication>
 #include <QEvent>
+#include <QThread>
 #include <Qt>
 
 // C++ standard libraries
 #include <cstdlib>
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <exception>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <utility>
 
 #include <multires_image/tile.hpp>
@@ -81,13 +85,29 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
 
 TileCache::~TileCache()
 {
-  m_exit = true;
-  m_cacheThread.wait();
-  m_freeThread.wait();
+  Exit();
+
+  // The threads hand textures to this object's thread through blocking queued
+  // signals.  Keep delivering those while waiting here, or a thread blocked in
+  // an emit and this thread blocked in wait() would wait on each other forever.
+  const bool owns_signals = thread() == QThread::currentThread();
+  auto join = [this, owns_signals](QThread & worker) {
+      while (!worker.wait(10)) {
+        if (owns_signals) {
+          QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        }
+      }
+    };
+  join(m_cacheThread);
+  join(m_freeThread);
 }
 
 void TileCache::LoadTextureSlot(Tile * tile)
 {
+  // Nothing will draw a texture loaded while the cache shuts down.
+  if (m_exit) {
+    return;
+  }
   tile->LoadTexture();
 }
 
@@ -178,7 +198,11 @@ void TileCache::PrecacheLayer(int layerNum, const tf2::Vector3 & position, int s
 
 void TileCache::Exit()
 {
-  m_exit = true;
+  {
+    std::lock_guard<std::mutex> lock(m_exitMutex);
+    m_exit = true;
+  }
+  m_exitCondition.notify_all();
 }
 
 void TileCache::LoadTexture(Tile * tile)
@@ -341,7 +365,8 @@ void TileCache::FreeThread::run()
 
     delete tiles;
 
-    sleep(2);
+    std::unique_lock<std::mutex> lock(p->m_exitMutex);
+    p->m_exitCondition.wait_for(lock, std::chrono::seconds(2), [this] {return p->m_exit.load();});
   }
 }
 }  // namespace multires_image
