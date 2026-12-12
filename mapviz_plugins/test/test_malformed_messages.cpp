@@ -34,8 +34,10 @@
 #include <Qt>
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <deque>
 #include <map>
 #include <memory>
@@ -47,8 +49,11 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
+#include <sensor_msgs/image_encodings.hpp>
+#include <stereo_msgs/msg/disparity_image.hpp>
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
+#include <mapviz_plugins/disparity_plugin.hpp>
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
@@ -58,6 +63,7 @@ using map_msgs::msg::OccupancyGridUpdate;
 using nav_msgs::msg::OccupancyGrid;
 using sensor_msgs::msg::PointCloud2;
 using sensor_msgs::msg::PointField;
+using stereo_msgs::msg::DisparityImage;
 
 namespace
 {
@@ -259,8 +265,42 @@ protected:
   QOpenGLWidget canvas_;
   PointCloud2Plugin plugin_;
 };
+
+class DisparityPluginTest : public ::testing::Test
+{
+protected:
+  /// A one row disparity image with @p values, for disparities from @p min
+  /// to @p max.
+  static DisparityImage::ConstSharedPtr Disparity(
+    float min, float max, const std::vector<float> & values)
+  {
+    auto disparity = std::make_shared<DisparityImage>();
+    disparity->min_disparity = min;
+    disparity->max_disparity = max;
+    disparity->image.encoding = sensor_msgs::image_encodings::TYPE_32FC1;
+    disparity->image.height = 1;
+    disparity->image.width = static_cast<uint32_t>(values.size());
+    disparity->image.step = static_cast<uint32_t>(values.size() * sizeof(float));
+    disparity->image.data.resize(disparity->image.step);
+    std::memcpy(disparity->image.data.data(), values.data(), disparity->image.step);
+    return disparity;
+  }
+
+  void Receive(const DisparityImage::ConstSharedPtr & disparity)
+  {
+    plugin_.handleDisparity(disparity);
+  }
+
+  bool HasImage() const {return plugin_.has_image_;}
+
+  /// The color pixel @p col of the image is drawn with.
+  cv::Vec3b Color(int col) const {return plugin_.disparity_color_(0, col);}
+
+  DisparityPlugin plugin_;
+};
 }  // namespace mapviz_plugins
 
+using mapviz_plugins::DisparityPluginTest;
 using mapviz_plugins::OccupancyGridPluginTest;
 using mapviz_plugins::PointCloud2PluginTest;
 
@@ -520,6 +560,49 @@ TEST_F(PointCloud2PluginTest, DropsACloudWithAFieldThatRunsOffThePoint)
   cloud->fields[3].offset = 14;
 
   EXPECT_TRUE(Dropped(Decode(cloud)));
+}
+
+TEST_F(DisparityPluginTest, RejectsAnEmptyRange)
+{
+  // Equal limits used to divide by zero when spreading the colors (#1019).
+  Receive(Disparity(5.0f, 5.0f, {5.0f, 5.0f}));
+  EXPECT_FALSE(HasImage());
+}
+
+TEST_F(DisparityPluginTest, RejectsAnInvertedRange)
+{
+  Receive(Disparity(10.0f, 5.0f, {5.0f, 10.0f}));
+  EXPECT_FALSE(HasImage());
+}
+
+TEST_F(DisparityPluginTest, RejectsANonFiniteRange)
+{
+  Receive(Disparity(0.0f, std::numeric_limits<float>::infinity(), {1.0f}));
+  EXPECT_FALSE(HasImage());
+}
+
+TEST_F(DisparityPluginTest, ColorsInvalidPixelsAtTheEndsOfTheRange)
+{
+  // Stereo matchers mark invalid pixels with NaN or infinity, which used to be
+  // converted straight to an int.
+  const float inf = std::numeric_limits<float>::infinity();
+  Receive(
+    Disparity(
+      0.0f, 10.0f,
+      {0.0f, 10.0f, std::nanf(""), inf, -inf, 5.0f, -3.0f, 13.0f}));
+  ASSERT_TRUE(HasImage());
+
+  const cv::Vec3b low = Color(0);
+  const cv::Vec3b high = Color(1);
+  EXPECT_NE(low, high);
+  EXPECT_EQ(low, Color(2));
+  EXPECT_EQ(high, Color(3));
+  EXPECT_EQ(low, Color(4));
+  EXPECT_NE(low, Color(5));
+  EXPECT_NE(high, Color(5));
+  // Values outside the range take the color of its nearest end.
+  EXPECT_EQ(low, Color(6));
+  EXPECT_EQ(high, Color(7));
 }
 
 int main(int argc, char ** argv)

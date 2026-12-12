@@ -54,7 +54,7 @@
 #endif
 
 // C++ standard libraries
-#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -236,6 +236,15 @@ void DisparityPlugin::handleDisparity(
     return;
   }
 
+  // The colors spread over the range, which has to be finite and not empty.
+  if (!std::isfinite(disparity->min_disparity) || !std::isfinite(disparity->max_disparity) ||
+    !(disparity->max_disparity > disparity->min_disparity))
+  {
+    PrintError("Invalid disparity range");
+    has_image_ = false;
+    return;
+  }
+
   if (disparity->image.encoding != sensor_msgs::image_encodings::TYPE_32FC1) {
     PrintError("Invalid encoding");
     has_image_ = false;
@@ -257,8 +266,11 @@ void DisparityPlugin::handleDisparity(
   for (int row = 0; row < disparity_color_.rows; row++) {
     const float * d = cv_disparity->image.ptr<float>(row);
     for (int col = 0; col < disparity_color_.cols; col++) {
-      int index = static_cast<int>((d[col] - min_disparity) * multiplier + 0.5);
-      index = std::min(255, std::max(0, index));
+      // Clamp before converting: stereo matchers mark invalid pixels with NaN
+      // or infinity, which can't be converted to an int.  NaN gets the
+      // lowest color.
+      const float scaled = (d[col] - min_disparity) * multiplier + 0.5f;
+      const int index = scaled >= 255.0f ? 255 : (scaled >= 0.0f ? static_cast<int>(scaled) : 0);
       // Fill as BGR
       disparity_color_(row, col)[2] = COLOR_MAP[3 * index + 0];
       disparity_color_(row, col)[1] = COLOR_MAP[3 * index + 1];
@@ -345,7 +357,11 @@ void DisparityPlugin::DrawIplImage(cv::Mat * image)
   }
 
   glPixelZoom(1.0, -1.0f);
+  // The rows are packed; OpenGL otherwise expects each to start on a 4 byte
+  // boundary, which a BGR row only does when its width is a multiple of 4.
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   glDrawPixels(image->cols, image->rows, format, GL_UNSIGNED_BYTE, image->ptr());
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
   PrintInfo("OK");
 }

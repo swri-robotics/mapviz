@@ -59,6 +59,10 @@ class DisparityPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_
 {
   Q_OBJECT
 
+  /// Images arrive through a subscription, so the unit test fixture is a
+  /// friend that can hand them over directly and read back the colors.
+  friend class DisparityPluginTest;
+
 public:
   enum Anchor
   {
