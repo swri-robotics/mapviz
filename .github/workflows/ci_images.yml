@@ -48,6 +48,10 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       # Only the dependencies end up in the image.
       NOT_TEST_BUILD: true
+      # When committing, industrial_ci copies ~/.docker, ~/.ssh and other
+      # credentials into the container.  ~/.docker holds the ghcr.io login, and
+      # the image needs none of them.
+      DOCKER_CREDENTIALS: ''
     steps:
       - uses: actions/checkout@v5
 
