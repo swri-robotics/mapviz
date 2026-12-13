@@ -58,11 +58,6 @@ PlaceableWindowProxy::~PlaceableWindowProxy()
   if (target_) {
     target_->removeEventFilter(this);
   }
-  // A display removed mid-drag, or with the mouse over its window, would
-  // otherwise leave the cursor changed for the rest of the session.
-  if (has_cursor_) {
-    QApplication::restoreOverrideCursor();
-  }
 }
 
 void PlaceableWindowProxy::setContainer(QWidget * target)
@@ -97,8 +92,7 @@ void PlaceableWindowProxy::setVisible(bool visible)
 
   visible_ = visible;
 
-  if (!visible_) {
-    // The cursor is also set while merely hovering over the window.
+  if (!visible_ && state_ != INACTIVE) {
     if (has_cursor_) {
       QApplication::restoreOverrideCursor();
       has_cursor_ = false;

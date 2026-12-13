@@ -27,19 +27,20 @@
 // *****************************************************************************
 #include <gtest/gtest.h>
 #include <QApplication>
-#include <QCursor>
 #include <QEvent>
 #include <QMouseEvent>
 #include <QPointF>
-#include <QPushButton>
 #include <QRect>
 #include <QWidget>
 #include <Qt>
 
 #include <memory>
+#include <string>
 
 #include <mapviz_plugins/placeable_window_proxy.hpp>
 #ifdef MAPVIZ_PLUGINS_HAVE_MOVE_BASE
+#include <QPushButton>
+
 #include <mapviz_plugins/move_base_plugin.hpp>
 #endif
 
@@ -52,7 +53,7 @@ void SendMouse(QWidget & widget, QEvent::Type type, const QPointF & position)
   const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
   const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ?
     Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
-  QMouseEvent event(type, position, button, buttons, Qt::NoModifier);
+  QMouseEvent event(type, position, position, button, buttons, Qt::NoModifier);
   QApplication::sendEvent(&widget, &event);
 }
 
