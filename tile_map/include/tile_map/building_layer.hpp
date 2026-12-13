@@ -46,6 +46,7 @@
 #include <vector>
 
 #include <tile_map/buildings.hpp>
+#include <tile_map/cache_directory.hpp>
 #include <tile_map/scene_25d.hpp>
 #include <tile_map/trees.hpp>
 #include "swri_transform_util/transform.h"
@@ -86,7 +87,7 @@ public:
 
   explicit BuildingLayer(
     rclcpp::Logger logger = rclcpp::get_logger("tile_map::BuildingLayer"),
-    const QString & cache_dir = "/tmp/tile_map_buildings");
+    const QString & cache_dir = CacheDirectory("buildings"));
 
   void SetLogger(rclcpp::Logger logger) {logger_ = logger;}
 

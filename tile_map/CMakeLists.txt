@@ -91,6 +91,7 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 set(TILE_SRC_FILES
+  src/cache_directory.cpp
   src/image_cache.cpp
   src/texture_cache.cpp
   src/bing_source.cpp
@@ -219,6 +220,11 @@ if(BUILD_TESTING)
   if(TARGET test_${PROJECT_NAME}_view)
     # ament_add_gtest() already used the plain signature on this target.
     target_link_libraries(test_${PROJECT_NAME}_view ${PROJECT_NAME})
+  endif()
+
+  ament_add_gtest(test_${PROJECT_NAME}_cache_directory test/test_cache_directory.cpp)
+  if(TARGET test_${PROJECT_NAME}_cache_directory)
+    target_link_libraries(test_${PROJECT_NAME}_cache_directory ${PROJECT_NAME})
   endif()
 
   ament_add_gtest(test_${PROJECT_NAME}_image_cache test/test_image_cache.cpp)
