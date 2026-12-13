@@ -448,6 +448,9 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
 
 Mapviz::~Mapviz()
 {
+  // In case nothing shut the displays down: rqt doesn't always call
+  // shutdownPlugin() before destroying the widget.
+  Shutdown();
   StopSpinThread();
   video_thread_.quit();
   video_thread_.wait();
@@ -465,7 +468,23 @@ void Mapviz::showEvent([[maybe_unused]] QShowEvent * event)
 
 void Mapviz::closeEvent([[maybe_unused]] QCloseEvent * event)
 {
-  AutoSave();
+  Shutdown();
+}
+
+void Mapviz::Shutdown()
+{
+  if (shut_down_) {
+    return;
+  }
+  shut_down_ = true;
+
+  // A save after the displays are gone would leave an empty configuration.
+  save_timer_.stop();
+  // Before Initialize() no configuration has been loaded, so a save would
+  // overwrite the user's with an empty one.
+  if (initialized_) {
+    AutoSave();
+  }
 
   // Stop servicing message callbacks before tearing the plugins down.
   StopSpinThread();

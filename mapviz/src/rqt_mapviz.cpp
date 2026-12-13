@@ -64,6 +64,11 @@ void RqtMapviz::initPlugin(qt_gui_cpp::PluginContext & context)
 
 void RqtMapviz::shutdownPlugin()
 {
+  // Standalone mapviz shuts its displays down when its window closes, which
+  // rqt doesn't do when it unloads the plugin.
+  if (widget_ != nullptr) {
+    widget_->Shutdown();
+  }
 }
 
 void RqtMapviz::saveSettings(

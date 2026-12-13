@@ -409,6 +409,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_canvas_click_filter ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_robot_model_plugin test/test_robot_model_plugin.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_robot_model_plugin)
+    target_link_libraries(test_robot_model_plugin ${PROJECT_NAME})
+    target_include_directories(test_robot_model_plugin
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_point_drawing_plugin test/test_point_drawing_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_point_drawing_plugin)
