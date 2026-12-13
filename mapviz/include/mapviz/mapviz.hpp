@@ -98,6 +98,13 @@ public:
     Qt::WindowFlags flags = Qt::WindowFlags());
   ~Mapviz();
 
+  /**
+   * Saves the configuration, stops handling ROS messages, and shuts every
+   * display down.  Standalone mapviz does this when its window closes, and
+   * rqt when it unloads the plugin.  Only the first call does anything.
+   */
+  void Shutdown();
+
   rclcpp::Node::SharedPtr GetNode();
 
   void Initialize();
@@ -223,6 +230,7 @@ protected:
 
   bool is_standalone_;
   bool initialized_;
+  bool shut_down_ = false;
   bool force_720p_;
   bool force_480p_;
   bool resizable_;

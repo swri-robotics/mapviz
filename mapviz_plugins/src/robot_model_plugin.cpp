@@ -576,6 +576,13 @@ bool RobotModelPlugin::Initialize(QOpenGLWidget * canvas)
   return true;
 }
 
+RobotModelPlugin::~RobotModelPlugin()
+{
+  // Shutdown() joins it too, but a display can be destroyed without being
+  // shut down, and destroying a joinable std::thread calls std::terminate().
+  if (bake_thread_.joinable()) {bake_thread_.join();}
+}
+
 void RobotModelPlugin::Shutdown()
 {
   if (bake_thread_.joinable()) {bake_thread_.join();}

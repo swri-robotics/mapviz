@@ -59,6 +59,9 @@ class RobotModelPlugin : public mapviz::MapvizPlugin
 {
   Q_OBJECT
 
+  /// The unit test fixture hands the plugin a bake thread directly.
+  friend class RobotModelPluginTest;
+
 public:
   // Holds a diffuse texture image plus its lazy-uploaded GL texture ID.
   // Shared via shared_ptr so the GL ID persists across Transform() rebuilds.
@@ -91,7 +94,7 @@ public:
   };
 
   RobotModelPlugin();
-  ~RobotModelPlugin() override = default;
+  ~RobotModelPlugin() override;
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
