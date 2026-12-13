@@ -51,7 +51,6 @@
 #include <functional>
 #include <iomanip>
 #include <iterator>
-#include <stdexcept>
 
 #if CV_MAJOR_VERSION > 2
 #include <opencv2/videoio/videoio.hpp>  // IWYU pragma: keep
@@ -1294,11 +1293,17 @@ void Mapviz::AddDisplay(
     config[property_pair.first] = property_pair.second;
   }
 
-  if (!config) {
-    RCLCPP_ERROR(node_->get_logger(), "Failed to parse properties into YAML.");
-    resp->success = false;
-    throw std::runtime_error("Failed to parse properties into YAML.");
-  }
+  // A property of the wrong type, such as a word where a number belongs,
+  // makes the display's config throw while it loads.  This runs on the GUI
+  // thread, where that would end the event loop, so report it instead.  As
+  // with a config file, the display keeps whatever it loaded.
+  auto respond = [this, &req, &resp](const std::optional<std::string> & failure) {
+      resp->success = !failure;
+      if (failure) {
+        resp->message = "Display \"" + req->name + "\" " + *failure;
+        RCLCPP_ERROR(node_->get_logger(), "%s", resp->message.c_str());
+      }
+    };
 
   for (auto & display : plugins_) {
     MapvizPluginPtr plugin = display.second;
@@ -1308,7 +1313,8 @@ void Mapviz::AddDisplay(
     }
 
     if (plugin->Name() == req->name && plugin->Type() == req->type) {
-      plugin->LoadConfigPlugin(config, "");
+      const std::optional<std::string> failure =
+        TryLoadDisplay([&]() {plugin->LoadConfigPlugin(config, "");});
       plugin->SetVisible(req->visible);
 
       if (req->draw_order > 0) {
@@ -1324,23 +1330,21 @@ void Mapviz::AddDisplay(
         ReorderDisplays();
       }
 
-      resp->success = true;
-
+      respond(failure);
       return;
     }
   }
 
-  try {
-    MapvizPluginPtr plugin =
-      CreateNewDisplay(req->name, req->type, req->visible, false, req->draw_order);
-    plugin->LoadConfigPlugin(config, "");
+  MapvizPluginPtr plugin;
+  std::optional<std::string> failure = TryLoadDisplay(
+    [&]() {
+      plugin = CreateNewDisplay(req->name, req->type, req->visible, false, req->draw_order);
+    });
+  if (plugin) {
+    failure = TryLoadDisplay([&]() {plugin->LoadConfigPlugin(config, "");});
     plugin->DrawIcon();
-    resp->success = true;
-  } catch (const pluginlib::LibraryLoadException & e) {
-    RCLCPP_ERROR(node_->get_logger(), "%s", e.what());
-    resp->success = false;
-    resp->message = "Failed to load display plug-in.";
   }
+  respond(failure);
 }
 
 void Mapviz::Hover(double x, double y, double scale)
