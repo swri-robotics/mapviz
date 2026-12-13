@@ -38,14 +38,5 @@ jobs:
         run: |
           mkdir -p "$CCACHE_DIR"
           echo "max_size = 500M" > "$CCACHE_DIR/ccache.conf"
-      - name: Use the prebuilt dependency image
-        # From ci_images.yml.  Without it, industrial_ci installs the dependencies.
-        run: |
-          image="ghcr.io/swri-robotics/mapviz-ci:${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}"
-          if docker manifest inspect "$image" > /dev/null 2>&1; then
-            echo "DOCKER_IMAGE=$image" >> "$GITHUB_ENV"
-          else
-            echo "There is no $image; installing the dependencies"
-          fi
       - uses: 'ros-industrial/industrial_ci@master'
         env: ${{matrix.env}}
