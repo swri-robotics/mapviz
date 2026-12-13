@@ -418,7 +418,7 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
   const size_t height = grid_->info.height;
   initialized_ = true;
   source_frame_ = grid_->header.frame_id;
-  transformed_ = GetTransform(source_frame_, grid_->header.stamp, transform_);
+  transformed_ = GetTransform(source_frame_, MessageTime(grid_->header.stamp), transform_);
   if (!transformed_) {
     PrintError("No transform between " + source_frame_ + " and " + target_frame_);
   }

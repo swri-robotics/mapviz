@@ -203,14 +203,14 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
 
   if (marker.action == marti_visualization_msgs::msg::TexturedMarker::ADD) {
     MarkerData & markerData = markers_[marker.ns][marker.id];
-    markerData.stamp = marker.header.stamp;
+    markerData.stamp = MessageTime(marker.header.stamp);
 
     markerData.transformed = true;
     markerData.alpha_ = marker.alpha;
     markerData.source_frame_ = marker.header.frame_id;
 
     swri_transform_util::Transform transform;
-    if (!GetTransform(markerData.source_frame_, marker.header.stamp, transform)) {
+    if (!GetTransform(markerData.source_frame_, markerData.stamp, transform)) {
       markerData.transformed = false;
       PrintError("No transform between " + markerData.source_frame_ + " and " + target_frame_);
     }

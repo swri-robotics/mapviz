@@ -646,9 +646,16 @@ void Mapviz::Initialize()
     ros_spin_thread_ = std::thread(
       [this]() {
         while (spinning_ && rclcpp::ok()) {
-          {
+          try {
             std::lock_guard<std::mutex> lock(plugin_teardown_mutex_);
             ros_executor_->spin_some();
+          } catch (const std::exception & e) {
+            // Nothing above this thread catches, so a throw from one
+            // message callback would end mapviz; drop that message instead,
+            // as MapvizApplication::notify() does on the GUI thread.
+            RCLCPP_ERROR_THROTTLE(
+              node_->get_logger(), *node_->get_clock(), 1000,
+              "Unhandled std::exception in a ROS callback: %s", e.what());
           }
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }

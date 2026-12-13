@@ -132,7 +132,7 @@ void TfFramePlugin::TimerCallback()
     stamped_point.point = transform.GetOrigin();
     stamped_point.orientation = transform.GetOrientation();
     stamped_point.source_frame = target_frame_;
-    stamped_point.stamp = tf2_ros::toMsg(transform.GetStamp());
+    stamped_point.stamp = MessageTime(tf2_ros::toMsg(transform.GetStamp()));
     stamped_point.transformed = false;
 
     pushPoint(stamped_point);

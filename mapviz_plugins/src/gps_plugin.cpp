@@ -174,7 +174,7 @@ void GpsPlugin::handleGpsFix(const gps_msgs::msg::GPSFix::ConstSharedPtr gps)
   }
 
   StampedPoint stamped_point;
-  stamped_point.stamp = gps->header.stamp;
+  stamped_point.stamp = MessageTime(gps->header.stamp);
   stamped_point.source_frame = tf_manager_->LocalXyUtil()->Frame();
   double x;
   double y;

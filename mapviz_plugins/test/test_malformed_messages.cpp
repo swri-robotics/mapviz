@@ -354,6 +354,15 @@ TEST_F(OccupancyGridPluginTest, DrawsAGrid)
   EXPECT_EQ(0, Cell(2, 1));
 }
 
+TEST_F(OccupancyGridPluginTest, DrawsAGridWithANegativeStamp)
+{
+  auto grid = std::make_shared<OccupancyGrid>(*Grid(4, 3));
+  grid->header.stamp.sec = -1;
+  EXPECT_NO_THROW(Receive(grid));
+
+  EXPECT_TRUE(HasGrid());
+}
+
 TEST_F(OccupancyGridPluginTest, RejectsAGridWithTooLittleData)
 {
   // Reading the missing cells runs off the end of the message's data.
@@ -589,6 +598,19 @@ TEST_F(PointCloud2PluginTest, DecodesACloud)
   EXPECT_EQ(4u, scan.new_features.size());
 }
 
+TEST_F(PointCloud2PluginTest, DecodesACloudWithANegativeStamp)
+{
+  // Decoding runs on the ROS spin thread, where the exception from converting
+  // a stamp before the epoch ended mapviz.
+  auto cloud = Cloud(3);
+  cloud->header.stamp.sec = -2147483647;
+  EXPECT_NO_THROW(Decode(cloud));
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  EXPECT_EQ(0, scan.stamp.nanoseconds());
+  EXPECT_FALSE(Dropped(scan));
+}
+
 TEST_F(PointCloud2PluginTest, IgnoresATrailingPartialPoint)
 {
   auto cloud = Cloud(2);
@@ -725,6 +747,20 @@ TEST_F(LaserScanPluginTest, DropsRangesOutsideTheLimitsAndNaN)
   // Infinite ranges are how REP 117 reports no return, and are dropped as
   // out of range.
   EXPECT_EQ((std::vector<float>{1.0f, 2.0f, 0.1f, 50.0f}), KeptRanges());
+}
+
+TEST_F(LaserScanPluginTest, KeepsAScanWithANegativeStamp)
+{
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "map";
+  scan->header.stamp.sec = -1;
+  scan->angle_increment = 0.1f;
+  scan->range_min = 0.1f;
+  scan->range_max = 50.0f;
+  scan->ranges = {1.0f, 2.0f};
+  EXPECT_NO_THROW(Receive(scan));
+
+  EXPECT_EQ((std::vector<float>{1.0f, 2.0f}), KeptRanges());
 }
 
 TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)

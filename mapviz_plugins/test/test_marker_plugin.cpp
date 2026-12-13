@@ -31,13 +31,18 @@
 #include <QImage>
 #include <QOpenGLWidget>
 #include <QPainter>
+#include <QRgb>
 #include <QTransform>
 #include <Qt>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <geometry_msgs/msg/point.hpp>
@@ -193,6 +198,18 @@ TEST_F(MarkerPluginTest, CubeListKeepsASquarePerCube)
   EXPECT_EQ(QColor(Qt::red), PointColor(marker, 3));
   EXPECT_EQ(QColor(Qt::blue), PointColor(marker, 4));
   EXPECT_EQ(QColor(Qt::blue), PointColor(marker, 7));
+}
+
+TEST_F(MarkerPluginTest, KeepsAMarkerWithANegativeStamp)
+{
+  // Converting the stamp threw after the arrow's points were cleared, which
+  // left an arrow with no points to be drawn.
+  Marker marker = MapMarker(Marker::ARROW);
+  Receive(marker);
+  marker.header.stamp.sec = -1;
+  EXPECT_NO_THROW(Receive(marker));
+
+  EXPECT_EQ(1u, Points(marker).size());
 }
 
 TEST_F(MarkerPluginTest, CubeListTurnsWithTheMarker)

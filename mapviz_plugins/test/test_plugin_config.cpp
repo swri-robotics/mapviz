@@ -52,12 +52,15 @@
 #include <thread>
 #include <vector>
 
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <gps_msgs/msg/gps_fix.hpp>
 #include <gps_msgs/msg/gps_status.hpp>
 #include <marti_common_msgs/msg/float32_stamped.hpp>
 #include <marti_common_msgs/msg/string_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
 #include <marti_visualization_msgs/msg/textured_marker_array.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
@@ -726,6 +729,115 @@ INSTANTIATE_TEST_SUITE_P(
       marti_visualization_msgs::msg::TexturedMarkerArray>("textured_marker_array")),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
+namespace
+{
+struct StampCase
+{
+  std::string name;
+  std::function<std::unique_ptr<mapviz::MapvizPlugin>()> create;
+  /// Advertises the topic, and returns a function that publishes a message
+  /// on it with a stamp before the epoch.
+  std::function<std::function<void()>(const std::string &)> advertise;
+};
+
+/// Gives a message something for its plugin to draw, where it needs more
+/// than a header.
+template<typename MsgT>
+void AddContent(MsgT &) {}
+
+template<>
+void AddContent(nav_msgs::msg::Path & path)
+{
+  // The path plugin reads the stamp for each pose.
+  path.poses.resize(2);
+  path.poses[1].pose.position.x = 1.0;
+}
+
+template<typename MsgT>
+void PublishNegativeStamp(const typename rclcpp::Publisher<MsgT>::SharedPtr & pub)
+{
+  MsgT msg;
+  msg.header.frame_id = "map";
+  msg.header.stamp.sec = -1;
+  AddContent(msg);
+  pub->publish(msg);
+}
+
+/// A plugin with what Mapviz::Initialize() would give it, short of an
+/// OpenGL context, so it handles the messages it receives.
+template<typename PluginT>
+class ReceivingPlugin : public PluginT
+{
+public:
+  ReceivingPlugin()
+  {
+    this->tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    this->canvas_ = &widget_;
+    this->SetTargetFrame("map");
+  }
+
+private:
+  QOpenGLWidget widget_;
+};
+
+template<typename PluginT, typename MsgT>
+StampCase NegativeStampCase(const std::string & name)
+{
+  return {
+    name,
+    [] {return std::make_unique<ReceivingPlugin<PluginT>>();},
+    [](const std::string & topic) -> std::function<void()> {
+      typename rclcpp::Publisher<MsgT>::SharedPtr pub = g_node->create_publisher<MsgT>(topic, 10);
+      return [pub]() {PublishNegativeStamp<MsgT>(pub);};
+    }};
+}
+
+void PrintTo(const StampCase & stamp_case, std::ostream * os)
+{
+  *os << stamp_case.name;
+}
+}  // namespace
+
+class NegativeStamp : public ::testing::TestWithParam<StampCase> {};
+
+TEST_P(NegativeStamp, IsHandledWithoutAnException)
+{
+  const StampCase & stamp_case = GetParam();
+  const std::string topic = "/test_negative_stamp/" + stamp_case.name;
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = stamp_case.create();
+  plugin->SetNode(*g_node);
+  // Advertise first: the marker plugins wait for a publisher to learn the type.
+  const std::function<void()> publish = stamp_case.advertise(topic);
+  LoadTopic(*plugin, "topic", topic);
+  ASSERT_TRUE(HasSubscribers(topic));
+
+  // Converting the stamp to rclcpp::Time threw.  In mapviz that dropped the
+  // message partway through being handled, or ended mapviz.
+  publish();
+  EXPECT_NO_THROW(
+  {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < deadline) {
+      rclcpp::spin_some(g_node->get_node_base_interface());
+      QCoreApplication::processEvents();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  });
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, NegativeStamp,
+  ::testing::Values(
+    NegativeStampCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::Marker>("marker"),
+    NegativeStampCase<mapviz_plugins::OdometryPlugin, nav_msgs::msg::Odometry>("odometry"),
+    NegativeStampCase<mapviz_plugins::PathPlugin, nav_msgs::msg::Path>("path"),
+    NegativeStampCase<mapviz_plugins::PosePlugin, geometry_msgs::msg::PoseStamped>("pose"),
+    NegativeStampCase<
+      mapviz_plugins::TexturedMarkerPlugin,
+      marti_visualization_msgs::msg::TexturedMarker>("textured_marker")),
+  [](const ::testing::TestParamInfo<StampCase> & info) {return info.param.name;});
+
 /// Records what a plugin reports through PrintError(), and exposes the
 /// protected publishing slots of the plugins that have them.
 template<typename PluginT>
@@ -1114,6 +1226,20 @@ TYPED_TEST(FixTrack, KeepsGrowingAfterAFixWithoutAnAltitude)
   }
 
   EXPECT_EQ(3u, plugin.TrackPoints());
+}
+
+TYPED_TEST(FixTrack, KeepsAFixWithANegativeStamp)
+{
+  TypeParam plugin;
+  typename TypeParam::Fix fix;
+  fix.header.stamp.sec = -1;
+  fix.status.status = decltype(fix.status)::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  fix.altitude = 250.0;
+
+  EXPECT_NO_THROW(plugin.Receive(fix));
+  EXPECT_EQ(1u, plugin.TrackPoints());
 }
 
 TEST(GpsTrack, GivesAFixWithoutATrackNoHeading)

@@ -32,10 +32,14 @@
 #include <QPainter>
 #include <yaml-cpp/yaml.h>
 
+#include <cstdint>
 #include <functional>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 
+#include <builtin_interfaces/msg/time.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -262,6 +266,38 @@ TEST(DrawAndPaint, PaintingAloneStillTransforms)
   plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
   plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
   EXPECT_EQ(2, plugin.transforms);
+}
+
+/// Exposes the protected MessageTime() helper.
+class StampedPlugin : public mapviz::MapvizPlugin
+{
+public:
+  using mapviz::MapvizPlugin::MessageTime;
+};
+
+TEST(MessageTime, KeepsAnOrdinaryStamp)
+{
+  builtin_interfaces::msg::Time stamp;
+  stamp.sec = 1700000000;
+  stamp.nanosec = 5;
+  const rclcpp::Time time = StampedPlugin::MessageTime(stamp);
+  EXPECT_EQ(1700000000000000005, time.nanoseconds());
+  EXPECT_EQ(RCL_ROS_TIME, time.get_clock_type());
+}
+
+TEST(MessageTime, GivesTimeZeroForANegativeStamp)
+{
+  // rclcpp::Time throws for a time before the epoch, and plugins converting a
+  // message's stamp let that end mapviz.
+  for (const int32_t sec : {-1, std::numeric_limits<int32_t>::min()}) {
+    builtin_interfaces::msg::Time stamp;
+    stamp.sec = sec;
+    stamp.nanosec = 999999999;
+    rclcpp::Time time;
+    ASSERT_NO_THROW(time = StampedPlugin::MessageTime(stamp)) << sec;
+    EXPECT_EQ(0, time.nanoseconds()) << sec;
+    EXPECT_EQ(RCL_ROS_TIME, time.get_clock_type()) << sec;
+  }
 }
 
 int main(int argc, char ** argv)

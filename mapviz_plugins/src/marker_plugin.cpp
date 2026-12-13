@@ -256,7 +256,7 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
     MarkerData & markerData = markers_[std::make_pair(marker.ns, marker.id)];
     markerData.points.clear();    // clear marker points
     markerData.text.clear();    // clear marker text
-    markerData.stamp = marker.header.stamp;
+    markerData.stamp = MessageTime(marker.header.stamp);
     markerData.display_type = marker.type;
     markerData.color = {marker.color.r, marker.color.g, marker.color.b, marker.color.a};
     markerData.scale_x = static_cast<float>(marker.scale.x);
@@ -301,7 +301,7 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
     markerData.text = std::string();
 
     swri_transform_util::Transform transform;
-    if (!GetTransform(markerData.source_frame, marker.header.stamp, transform)) {
+    if (!GetTransform(markerData.source_frame, markerData.stamp, transform)) {
       markerData.transformed = false;
       PrintError("No transform between " + markerData.source_frame + " and " + target_frame_);
     }

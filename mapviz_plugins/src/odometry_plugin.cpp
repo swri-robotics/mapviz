@@ -187,7 +187,7 @@ void OdometryPlugin::handleOdometry(
   // messages with different source frames, so we need to store and transform
   // them individually.
   StampedPoint stamped_point;
-  stamped_point.stamp = odometry->header.stamp;
+  stamped_point.stamp = MessageTime(odometry->header.stamp);
   stamped_point.source_frame = odometry->header.frame_id;
 
   stamped_point.point = tf2::Vector3(

@@ -166,7 +166,7 @@ void PosePlugin::handlePose(const geometry_msgs::msg::PoseStamped::ConstSharedPt
   }
 
   StampedPoint stamped_point;
-  stamped_point.stamp = pose->header.stamp;
+  stamped_point.stamp = MessageTime(pose->header.stamp);
   stamped_point.source_frame = pose->header.frame_id;
 
   stamped_point.point = tf2::Vector3(

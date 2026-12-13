@@ -135,7 +135,7 @@ void PathPlugin::handlePath(const nav_msgs::msg::Path::ConstSharedPtr path)
 
   for (unsigned int i = 0; i < path->poses.size(); i++) {
     StampedPoint stamped_point;
-    stamped_point.stamp = path->header.stamp;
+    stamped_point.stamp = MessageTime(path->header.stamp);
     stamped_point.source_frame = path->header.frame_id;
     stamped_point.point = tf2::Vector3(
       path->poses[i].pose.position.x,

@@ -523,7 +523,7 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
   // source_frame_ member variable.  This one can potentially store many
   // messages with different source frames, so we need to store and transform
   // them individually.
-  scan.stamp = msg->header.stamp;
+  scan.stamp = MessageTime(msg->header.stamp);
   scan.color = QColor::fromRgbF(1.0f, 0.0f, 0.0f, 1.0f);
   scan.source_frame = msg->header.frame_id;
   scan.transformed = false;
