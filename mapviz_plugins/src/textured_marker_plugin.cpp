@@ -41,7 +41,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,10 +49,10 @@
 #include <vector>
 
 #include <mapviz_plugins/topic_select.hpp>
+#include <mapviz_plugins/topic_type_watcher.hpp>
 
 // ROS libraries
 #include <mapviz/status_label.hpp>
-#include <mapviz/topic_source.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include "swri_transform_util/transform.h"
@@ -77,6 +76,7 @@ TexturedMarkerPlugin::TexturedMarkerPlugin()
   config_widget_(new QWidget()),
   topic_(""),
   qos_(rmw_qos_profile_default),
+  type_watcher_(SupportedTypes()),
   has_message_(false)
 {
   ui_.setupUi(config_widget_);
@@ -121,8 +121,7 @@ void TexturedMarkerPlugin::SelectTopic()
 {
   auto [topic, qos] = SelectTopicDialog::selectTopic(
     TopicSource(),
-    "marti_visualization_msgs/msg/TexturedMarker",
-    "marti_visualization_msgs/msg/TexturedMarkerArray",
+    SupportedTypes(),
     qos_);
 
   if (!topic.empty()) {
@@ -151,43 +150,43 @@ void TexturedMarkerPlugin::connectCallback(const std::string & topic, const rmw_
 
     topic_ = topic;
     qos_ = qos;
-    if (!topic.empty()) {
-      auto known_topics = TopicSource().topics();
-      if (known_topics.count(topic_) > 0) {
-        rclcpp::QoS topic_qos(rclcpp::QoSInitialization::from_rmw(qos_));
-        std::string topic_type = known_topics[topic_][0];
-        if (topic_type == "marti_visualization_msgs/msg/TexturedMarkerArray") {
-          // Subscribe() delivers each message to ProcessMarker() on the GUI
-          // thread, which is required because ProcessMarker() generates GL
-          // textures that may only be created on the GUI thread.
-          Subscribe<marti_visualization_msgs::msg::TexturedMarkerArray>(
-            topic_, qos, marker_arr_sub_,
-            [this](marti_visualization_msgs::msg::TexturedMarkerArray::ConstSharedPtr markers) {
-              for (const auto & marker : markers->markers) {
-                ProcessMarker(marker);
-              }
-            });
-          RCLCPP_INFO(Logger(), "Subscribing to %s", topic_.c_str());
-        } else if (topic_type == "marti_visualization_msgs/msg/TexturedMarker") {
-          Subscribe<marti_visualization_msgs::msg::TexturedMarker>(
-            topic_, qos, marker_sub_,
-            [this](marti_visualization_msgs::msg::TexturedMarker::ConstSharedPtr marker) {
-              ProcessMarker(*marker);
-            });
-          RCLCPP_INFO(Logger(), "Subscribing to %s", topic_.c_str());
-        } else {
-          RCLCPP_ERROR(
-            Logger(),
-            "Unable to subscribe to topic %s (unsupported type %s).",
-            topic_.c_str(), topic_type.c_str());
-        }
-      } else {
-        RCLCPP_ERROR(
-          Logger(),
-          "Unable to subscribe to topic %s, (does not exist).", topic_.c_str());
-      }
-    }
+    // Subscribing to one topic under both types fails on some middleware, so
+    // subscribe with the one type the topic is published with.  Mapviz is
+    // often started before the publisher, so wait for one to appear.
+    type_watcher_.Watch(
+      topic_, TopicSource(),
+      [this](const std::string & type) {SubscribeWithType(type);});
   }
+}
+
+std::vector<std::string> TexturedMarkerPlugin::SupportedTypes()
+{
+  return {
+    "marti_visualization_msgs/msg/TexturedMarker",
+    "marti_visualization_msgs/msg/TexturedMarkerArray"};
+}
+
+void TexturedMarkerPlugin::SubscribeWithType(const std::string & type)
+{
+  // Subscribe() delivers each message to ProcessMarker() on the GUI thread,
+  // which is required because ProcessMarker() generates GL textures that may
+  // only be created on the GUI thread.
+  if (type == "marti_visualization_msgs/msg/TexturedMarkerArray") {
+    Subscribe<marti_visualization_msgs::msg::TexturedMarkerArray>(
+      topic_, qos_, marker_arr_sub_,
+      [this](marti_visualization_msgs::msg::TexturedMarkerArray::ConstSharedPtr markers) {
+        for (const auto & marker : markers->markers) {
+          ProcessMarker(marker);
+        }
+      });
+  } else if (type == "marti_visualization_msgs/msg/TexturedMarker") {
+    Subscribe<marti_visualization_msgs::msg::TexturedMarker>(
+      topic_, qos_, marker_sub_,
+      [this](marti_visualization_msgs::msg::TexturedMarker::ConstSharedPtr marker) {
+        ProcessMarker(*marker);
+      });
+  }
+  RCLCPP_INFO(Logger(), "Subscribing to %s (%s)", topic_.c_str(), type.c_str());
 }
 
 void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::TexturedMarker marker)

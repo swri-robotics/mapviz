@@ -30,6 +30,7 @@
 #define MAPVIZ_PLUGINS__TEXTURED_MARKER_PLUGIN_HPP_
 
 // QT libraries
+#include <QOpenGLFunctions>
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
 #include <QWidget>
@@ -41,6 +42,7 @@
 #include <vector>
 
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz_plugins/topic_type_watcher.hpp>
 
 // ROS libraries
 #include <rclcpp/rclcpp.hpp>
@@ -92,6 +94,9 @@ protected Q_SLOTS:
 
 private:
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
+  static std::vector<std::string> SupportedTypes();
+  /// Subscribes to topic_ with @p type, one of SupportedTypes().
+  void SubscribeWithType(const std::string & type);
   float alphaVal_;
 
   struct MarkerData
@@ -142,6 +147,9 @@ private:
   rclcpp::Subscription<marti_visualization_msgs::msg::TexturedMarker>::SharedPtr marker_sub_;
   rclcpp::Subscription<marti_visualization_msgs::msg::TexturedMarkerArray>::SharedPtr
     marker_arr_sub_;
+
+  /// Finds the topic's type, waiting for a publisher if there is none yet.
+  TopicTypeWatcher type_watcher_;
 
   bool has_message_;
 

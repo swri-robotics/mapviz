@@ -57,6 +57,7 @@
 #include <marti_common_msgs/msg/float32_stamped.hpp>
 #include <marti_common_msgs/msg/string_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
+#include <marti_visualization_msgs/msg/textured_marker_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
@@ -686,20 +687,44 @@ TEST(MultiTypeTopics, SubscribesToStampedStrings)
   EXPECT_EQ(1u, g_node->count_subscribers(topic));
 }
 
-TEST(MultiTypeTopics, SubscribesOnceAPublisherAppears)
+class LatePublisher : public ::testing::TestWithParam<TopicCase> {};
+
+TEST_P(LatePublisher, SubscribesOnceAPublisherAppears)
 {
-  const std::string topic = "/test_multi_type_topics/late_publisher";
+  const TopicCase & topic_case = GetParam();
+  const std::string topic = "/test_late_publisher/" + topic_case.name;
 
-  mapviz_plugins::FloatPlugin plugin;
-  plugin.SetNode(*g_node);
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = topic_case.create();
+  plugin->SetNode(*g_node);
 
-  // Mapviz is often started before the rest of the system.
-  LoadTopic(plugin, "topic", topic);
+  // Mapviz is often started before the rest of the system.  The textured
+  // marker display used to give up on a topic nothing published yet.
+  LoadTopic(*plugin, topic_case.key, topic);
   EXPECT_TRUE(HasNoSubscribers(topic));
 
-  auto pub = g_node->create_publisher<std_msgs::msg::Float64>(topic, 1);
+  auto pub = topic_case.advertise(topic);
   EXPECT_TRUE(HasSubscribers(topic));
 }
+
+/// Every plugin that picks its message type from the topic's publishers, once
+/// for each type it accepts.
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, LatePublisher,
+  ::testing::Values(
+    AdvertisedCase<mapviz_plugins::AttitudeIndicatorPlugin, sensor_msgs::msg::Imu>(
+      "attitude_indicator"),
+    AdvertisedCase<mapviz_plugins::FloatPlugin, std_msgs::msg::Float64>("float"),
+    AdvertisedCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::Marker>("marker"),
+    AdvertisedCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::MarkerArray>(
+      "marker_array"),
+    AdvertisedCase<mapviz_plugins::StringPlugin, std_msgs::msg::String>("string"),
+    AdvertisedCase<
+      mapviz_plugins::TexturedMarkerPlugin,
+      marti_visualization_msgs::msg::TexturedMarker>("textured_marker"),
+    AdvertisedCase<
+      mapviz_plugins::TexturedMarkerPlugin,
+      marti_visualization_msgs::msg::TexturedMarkerArray>("textured_marker_array")),
+  [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
 
 /// Records what a plugin reports through PrintError(), and exposes the
 /// protected publishing slots of the plugins that have them.
