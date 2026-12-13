@@ -143,11 +143,11 @@ server's documentation will work unchanged.
 Set the max zoom to the max zoom specified in previous steps.
 Save the WMTS source to your mapviz current config.
 
-Nothing is loaded until you click **Save** and the status line will read
-`Unsaved changes.  Click Save to apply them.` until you do.  Once a source is
-saved, the **Test** button requests a single tile and reports the result, which
-is the quickest way to tell a wrong URL from a server that is not answering.
-Failed tile requests are reported on the status line as they happen.
+Changes are not applied until you click **Save** (until then, the status line
+reads `Unsaved changes.  Click Save to apply them.`). Once a source is saved,
+the **Test** button requests a single tile and reports the result, which is the
+quickest way to distinguish a bad URL from an unreachable server. Failed tile
+requests are reported on the status line as they occur.
 
 ![Add plugin]({{ site.baseurl | append: '/assets/images/' }}configure-wmts-source.png)
 
