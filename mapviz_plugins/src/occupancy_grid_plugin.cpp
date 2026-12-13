@@ -45,7 +45,6 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -351,6 +350,11 @@ bool OccupancyGridPlugin::Initialize(QOpenGLWidget * canvas)
   canvas_ = canvas;
   canvas->makeCurrent();
   initializeOpenGLFunctions();
+  GLint max_texture_size = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
+  if (max_texture_size > 0) {
+    max_texture_size_ = static_cast<size_t>(max_texture_size);
+  }
   canvas->doneCurrent();
   DrawIcon();
   return true;
@@ -393,6 +397,22 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
     return;
   }
 
+  // The grid is drawn as one square texture with a power of two side.  One
+  // larger than the GPU takes can't be shown, and its buffers would need
+  // gigabytes.
+  const size_t max_dimension = std::max<size_t>(msg->info.width, msg->info.height);
+  size_t texture_size = 2;
+  while (texture_size < max_dimension) {
+    texture_size <<= 1;
+  }
+  if (texture_size > max_texture_size_) {
+    PrintError(
+      "Grid is " + std::to_string(msg->info.width) + "x" + std::to_string(msg->info.height) +
+      " cells, more than the " + std::to_string(max_texture_size_) +
+      " cells across that the GPU can show");
+    return;
+  }
+
   grid_ = msg;
   const size_t width = grid_->info.width;
   const size_t height = grid_->info.height;
@@ -403,12 +423,7 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
     PrintError("No transform between " + source_frame_ + " and " + target_frame_);
   }
 
-  size_t max_dimension = std::max(height, width);
-
-  texture_size_ = 2;
-  while (texture_size_ < max_dimension) {
-    texture_size_ = texture_size_ << 1;
-  }
+  texture_size_ = texture_size;
 
   const Palette & palette =
     (ui_.color_scheme->currentText() == "map") ? map_palette_ : costmap_palette_;
