@@ -43,6 +43,7 @@
 #include "swri_transform_util/transform.h"
 #include <rclcpp/rclcpp.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tile_map/cache_directory.hpp>
 #include <tile_map/image_cache.hpp>
 
 namespace tile_map
@@ -81,7 +82,7 @@ public:
   ///   different kinds of tiles should use different directories.
   explicit TileMapView(
     rclcpp::Logger logger = rclcpp::get_logger("tile_map::TileMapView"),
-    const QString & cache_dir = "/tmp/tile_map");
+    const QString & cache_dir = CacheDirectory("tiles"));
 
   bool IsReady();
 

@@ -43,7 +43,10 @@
 
 #include "swri_transform_util/transform.h"
 #include <tile_map/building_layer.hpp>
+#include <tile_map/cache_directory.hpp>
+#include <tile_map/elevation_set.hpp>
 #include <tile_map/image_cache.hpp>
+#include <tile_map/local_terrain_view.hpp>
 #include <tile_map/scene_25d.hpp>
 #include <tile_map/terrain.hpp>
 #include <tile_map/tile_map_view.hpp>
@@ -57,7 +60,7 @@ Map25d::Map25d(rclcpp::Logger logger)
 : terrain_source_(
     std::make_shared<WmtsSource>(
       "Terrain Tiles", terrarium::URL_TEMPLATE, false, terrarium::MAX_ZOOM)),
-  terrain_view_(logger, "/tmp/tile_map_terrain"),
+  terrain_view_(logger, CacheDirectory("terrain")),
   buildings_(std::make_unique<BuildingLayer>(logger))
 {
   terrain_view_.SetTileSource(terrain_source_);
