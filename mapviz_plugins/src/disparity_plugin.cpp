@@ -258,8 +258,16 @@ void DisparityPlugin::handleDisparity(
   float max_disparity = disparity->max_disparity;
   float multiplier = 255.0f / (max_disparity - min_disparity);
 
-  cv_bridge::CvImageConstPtr cv_disparity =
-    cv_bridge::toCvShare(disparity->image, disparity);
+  // cv_bridge rejects an image whose data doesn't match its size and step.
+  // Uncaught, that exception would end the GUI thread's event loop.
+  cv_bridge::CvImageConstPtr cv_disparity;
+  try {
+    cv_disparity = cv_bridge::toCvShare(disparity->image, disparity);
+  } catch (const cv_bridge::Exception & e) {
+    PrintError(e.what());
+    has_image_ = false;
+    return;
+  }
 
   disparity_color_.create(disparity->image.height, disparity->image.width);
 

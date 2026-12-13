@@ -665,6 +665,36 @@ TEST_F(DisparityPluginTest, ColorsInvalidPixelsAtTheEndsOfTheRange)
   EXPECT_EQ(high, Color(7));
 }
 
+TEST_F(DisparityPluginTest, RejectsAnImageWithTooLittleData)
+{
+  // cv_bridge throws on an image whose data is shorter than its rows, and the
+  // exception used to escape onto the GUI thread.
+  auto disparity = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  disparity->image.height = 4000;
+
+  EXPECT_NO_THROW(Receive(disparity));
+  EXPECT_FALSE(HasImage());
+}
+
+TEST_F(DisparityPluginTest, RejectsAnImageWithTooShortAStep)
+{
+  auto disparity = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  disparity->image.step = 1;
+
+  EXPECT_NO_THROW(Receive(disparity));
+  EXPECT_FALSE(HasImage());
+}
+
+TEST_F(DisparityPluginTest, ShowsAGoodImageAfterABadOne)
+{
+  auto bad = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  bad->image.height = 4000;
+  Receive(bad);
+
+  Receive(Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  EXPECT_TRUE(HasImage());
+}
+
 TEST_F(LaserScanPluginTest, DropsRangesOutsideTheLimitsAndNaN)
 {
   auto scan = std::make_shared<LaserScan>();
