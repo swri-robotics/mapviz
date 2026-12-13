@@ -371,6 +371,21 @@ def write_png(path, rgba):
     gdal.GetDriverByName('PNG').CreateCopy(path, memory, options=['ZLEVEL=9'])
 
 
+def yaml_string(text):
+    """Return `text` as a double-quoted YAML scalar, escaping what YAML can't take as is."""
+    escaped = []
+    for character in text:
+        if character in '"\\':
+            escaped.append('\\' + character)
+        elif character.isprintable():
+            escaped.append(character)
+        elif ord(character) <= 0xFFFF:
+            escaped.append(f'\\u{ord(character):04x}')
+        else:
+            escaped.append(f'\\U{ord(character):08x}')
+    return '"' + ''.join(escaped) + '"'
+
+
 def write_set(heights, transform, keys, output, name, tile_size=256, attribution=''):
     """
     Write heights as an elevation set: output/name.geo and the output/name folder.
@@ -424,7 +439,7 @@ def write_set(heights, transform, keys, output, name, tile_size=256, attribution
     ]
     lines += [f'{key}: {value}' for key, value in keys.items()]
     if attribution:
-        lines.append('attribution: "{}"'.format(attribution.replace('"', '\\"')))
+        lines.append(f'attribution: {yaml_string(attribution)}')
     lines.append('tiepoints:')
     for x, y in ((0, 0), (columns, 0), (0, rows), (columns, rows)):
         cx, cy = corner(x, y)
@@ -583,7 +598,26 @@ def parse_args(argv):
     dem.add_argument('--units', choices=('auto', 'm', 'ft', 'us-ft'), default='auto',
                      help='height unit of the files (default: what they say, else meters)')
     common(dem)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.bounds is not None:
+        problem = bounds_problem(args.bounds)
+        if problem:
+            parser.error(f'--bounds {problem}')
+    return args
+
+
+def bounds_problem(bounds):
+    """Return what is wrong with (south, west, north, east), or None if nothing."""
+    south, west, north, east = bounds
+    if not all(-90.0 <= latitude <= 90.0 for latitude in (south, north)):
+        return 'latitudes must be from -90 to 90'
+    if not all(-180.0 <= longitude <= 180.0 for longitude in (west, east)):
+        return 'longitudes must be from -180 to 180'
+    if not south < north:
+        return 'SOUTH must be less than NORTH'
+    if not west < east:
+        return 'WEST must be less than EAST (areas across 180 degrees are not supported)'
+    return None
 
 
 def main(argv=None):
