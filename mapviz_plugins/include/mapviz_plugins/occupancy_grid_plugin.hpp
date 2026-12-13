@@ -33,7 +33,6 @@
 #include <QOpenGLFunctions_1_1>
 #include <QOpenGLTexture>
 #include <QObject>
-#include <QWidget>
 #include <QPointF>
 #include <QString>
 #include <QtGlobal>
@@ -45,6 +44,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -109,7 +109,7 @@ private:
 
 private:
   Ui::occupancy_grid_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   nav_msgs::msg::OccupancyGrid::ConstSharedPtr grid_;
 

@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRect>
 #include <QString>
+#include <QWidget>
 
 // C++ standard libraries
 #include <cmath>

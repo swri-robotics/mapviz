@@ -47,6 +47,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTransform>
+#include <QWidget>
 #include <Qt>
 
 // C++ Libraries

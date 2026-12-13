@@ -34,7 +34,6 @@
 #include <QOpenGLFunctions_1_5>
 #include <QColor>
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <memory>
@@ -45,6 +44,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -168,7 +168,7 @@ private:
   bool UpdateAutoRange();
 
   Ui::PointCloud2_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

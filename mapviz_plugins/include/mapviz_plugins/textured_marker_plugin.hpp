@@ -33,7 +33,6 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <cstdint>
@@ -41,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz_plugins/topic_type_watcher.hpp>
 
@@ -139,7 +139,7 @@ private:
   std::vector<GLuint> textures_to_delete_;
 
   Ui::textured_marker_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

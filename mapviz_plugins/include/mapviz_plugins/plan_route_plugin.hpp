@@ -33,7 +33,6 @@
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
 #include <QTimer>
-#include <QWidget>
 #include <QByteArray>
 #include <QMetaType>
 #include <QMouseEvent>
@@ -44,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -132,7 +132,7 @@ private:
     rclcpp::Client<marti_nav_msgs::srv::PlanRoute>::SharedFuture future, quint64 request);
 
   Ui::plan_route_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;
 
   std::string route_topic_;

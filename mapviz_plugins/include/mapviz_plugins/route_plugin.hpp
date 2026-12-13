@@ -32,12 +32,12 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 #include <QString>
 
 // C++ standard libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -103,7 +103,7 @@ private:
 
 private:
   Ui::route_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   DrawStyle draw_style_;
 

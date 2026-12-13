@@ -39,6 +39,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QString>
+#include <QWidget>
 
 // C++ standard libraries
 #include <cmath>

@@ -32,12 +32,12 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 #include <filesystem>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/multires_view.hpp>
@@ -91,7 +91,7 @@ private:
   MultiresView * tile_view_;
 
   Ui::multires_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   swri_transform_util::Transform transform_;
   swri_transform_util::Transform inverse_transform_;

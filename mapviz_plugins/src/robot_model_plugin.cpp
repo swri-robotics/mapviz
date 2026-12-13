@@ -48,6 +48,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QString>
+#include <QWidget>
 #include <QtGlobal>
 
 #include "assimp/color4.h"

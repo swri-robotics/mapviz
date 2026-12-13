@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QString>
 #include <QTextStream>
+#include <QWidget>
 #include <Qt>
 #include <QtGlobal>
 
@@ -57,6 +58,7 @@
 
 // Mapviz Libraries
 #include <mapviz/select_frame_dialog.hpp>
+#include <mapviz_plugins/canvas_click_filter.hpp>
 //
 #include "swri_transform_util/frames.h"
 #include "swri_transform_util/transform.h"

@@ -46,6 +46,7 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

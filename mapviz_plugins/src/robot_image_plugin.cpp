@@ -41,6 +41,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QString>
+#include <QWidget>
 #include <Qt>
 #include <QtGlobal>
 

@@ -32,7 +32,6 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 #include <QMouseEvent>
 #include <QPointF>
 #include <QtGlobal>
@@ -42,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
@@ -118,7 +118,7 @@ private:
   bool SelectedShapeIsLine() const;
 
   Ui::draw_marker_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;
 
   std::string marker_topic_;

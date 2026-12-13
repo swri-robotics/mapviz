@@ -39,6 +39,7 @@
 #include <QSizeF>
 #include <QSpinBox>
 #include <QTransform>
+#include <QWidget>
 #include <Qt>
 
 #include <functional>

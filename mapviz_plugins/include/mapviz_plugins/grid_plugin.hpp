@@ -32,12 +32,12 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 #include <list>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Vector3.hpp>
@@ -90,7 +90,7 @@ protected Q_SLOTS:
 
 private:
   Ui::grid_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   double alpha_;
 

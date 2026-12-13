@@ -28,8 +28,10 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QOpenGLWidget>
+#include <QPointer>
 #include <QString>
 #include <QtGlobal>
+#include <QWidget>
 #include <yaml-cpp/yaml.h>
 
 #include <functional>
@@ -145,9 +147,10 @@ TEST_P(SignalConnections, ConnectsEverySignal)
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(
-  Plugins, SignalConnections,
-  ::testing::Values(
+/// Every plugin in this package.
+std::vector<SignalCase> AllPlugins()
+{
+  return {
     Case<mapviz_plugins::AttitudeIndicatorPlugin>("attitude_indicator"),
     Case<mapviz_plugins::CoordinatePickerPlugin>("coordinate_picker"),
     Case<mapviz_plugins::DisparityPlugin>("disparity"),
@@ -174,8 +177,44 @@ INSTANTIATE_TEST_SUITE_P(
     Case<mapviz_plugins::SpeedometerPlugin>("speedometer"),
     Case<mapviz_plugins::StringPlugin>("string"),
     Case<mapviz_plugins::TexturedMarkerPlugin>("textured_marker"),
-    Case<mapviz_plugins::TfFramePlugin>("tf_frame")),
-  [](const ::testing::TestParamInfo<SignalCase> & info) {return info.param.name;});
+    Case<mapviz_plugins::TfFramePlugin>("tf_frame")
+  };
+}
+
+std::string CaseName(const ::testing::TestParamInfo<SignalCase> & info)
+{
+  return info.param.name;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, SignalConnections, ::testing::ValuesIn(AllPlugins()), CaseName);
+
+class ConfigWidgetOwnership : public ::testing::TestWithParam<SignalCase> {};
+
+TEST_P(ConfigWidgetOwnership, DeletesAWidgetMapvizNeverTook)
+{
+  // A plugin destroyed before Mapviz parented its config widget, as one whose
+  // display fails to load, leaked the widget and everything in it.
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = GetParam().create();
+  QPointer<QWidget> widget = plugin->GetConfigWidget(nullptr);
+  ASSERT_FALSE(widget.isNull());
+
+  plugin.reset();
+  EXPECT_TRUE(widget.isNull());
+}
+
+TEST_P(ConfigWidgetOwnership, LeavesAWidgetMapvizTook)
+{
+  QWidget panel;
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = GetParam().create();
+  QPointer<QWidget> widget = plugin->GetConfigWidget(&panel);
+
+  plugin.reset();
+  EXPECT_FALSE(widget.isNull());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, ConfigWidgetOwnership, ::testing::ValuesIn(AllPlugins()), CaseName);
 
 int main(int argc, char ** argv)
 {

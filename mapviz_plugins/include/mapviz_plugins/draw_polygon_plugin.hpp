@@ -32,7 +32,6 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 #include <QMouseEvent>
 #include <QPointF>
 #include <QtGlobal>
@@ -41,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 
@@ -96,7 +96,7 @@ protected Q_SLOTS:
 
 private:
   Ui::draw_polygon_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;
 
   std::string polygon_topic_;

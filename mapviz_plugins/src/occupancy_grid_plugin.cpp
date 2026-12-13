@@ -40,6 +40,7 @@
 #include <QPen>
 #include <QPixmap>
 #include <QPushButton>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

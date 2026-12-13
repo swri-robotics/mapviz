@@ -49,6 +49,7 @@
 #include <vector>
 #include <cstdint>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/color_button.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include "swri_transform_util/transform.h"
@@ -171,7 +172,7 @@ private:
   std::shared_ptr<TileSource> CurrentSource() const;
 
   Ui::tile_map_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   /// Used only by the Test button; tile fetching has its own manager.
   QNetworkAccessManager test_network_manager_;
