@@ -294,3 +294,39 @@ def test_unknown_height_unit_is_refused():
     with pytest.raises(ValueError):
         mes.height_scale([Dataset()], 'auto')
     assert mes.height_scale([Dataset()], 'us-ft') == pytest.approx(0.3048006096)
+
+
+@pytest.mark.parametrize('bounds, problem', [
+    (['29.5', '-98.7', '29.4', '-98.55'], 'SOUTH must be less than NORTH'),
+    (['29.4', '-98.55', '29.5', '-98.7'], 'WEST must be less than EAST'),
+    (['29.4', '-98.7', '29.4', '-98.55'], 'SOUTH must be less than NORTH'),
+    (['-91', '-98.7', '29.5', '-98.55'], 'latitudes must be from -90 to 90'),
+    (['29.4', '-98.7', '29.5', '181'], 'longitudes must be from -180 to 180'),
+    (['nan', '-98.7', '29.5', '-98.55'], 'latitudes must be from -90 to 90'),
+])
+@pytest.mark.parametrize('source', ['terrarium', 'dem'])
+def test_bad_bounds_are_refused(source, bounds, problem, capsys):
+    files = ['a.tif'] if source == 'dem' else []
+    with pytest.raises(SystemExit):
+        mes.parse_args([source, *files, '--bounds', *bounds, '--output', 'o', '--name', 'n'])
+    assert problem in capsys.readouterr().err
+
+
+def test_good_bounds_are_taken():
+    args = mes.parse_args(['terrarium', '--bounds', '-90', '-180', '90', '180',
+                           '--output', 'o', '--name', 'n'])
+    assert args.bounds == [-90.0, -180.0, 90.0, 180.0]
+
+
+@pytest.mark.parametrize('attribution', [
+    'C:\\maps\\credit',
+    'Ends in a backslash \\',
+    'Quote " and backslash \\" together',
+    'Two\nlines',
+    'Tab\there',
+    'Données © Exemple',
+    'Odd \x7f \x85 \u2028 \U0001F5FA characters',
+])
+def test_attribution_survives_yaml(attribution):
+    assert yaml.safe_load('attribution: ' + mes.yaml_string(attribution)) == {
+        'attribution': attribution}
