@@ -105,6 +105,9 @@ private Q_SLOTS:
   void handleActionStatus(int status);
 
 private:
+  // Shows the pose cursor while either pose button is checked.
+  void UpdateCursor();
+
   // Lifecycle of the most recently sent navigation goal.  Owned by the GUI
   // thread; updated only through handleActionStatus().
   enum ActionStatus
@@ -127,6 +130,8 @@ private:
   QTimer timer_;
   ActionStatus action_status_;
 
+  // Whether this plugin has set the application's override cursor.
+  bool has_cursor_ = false;
   bool is_mouse_down_;
   QPointF arrow_tail_position_;
   float arrow_angle_;
