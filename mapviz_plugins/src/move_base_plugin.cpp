@@ -130,6 +130,11 @@ MoveBasePlugin::~MoveBasePlugin()
   if (map_canvas_) {
     map_canvas_->removeEventFilter(this);
   }
+  // A display removed while placing a pose would otherwise leave the
+  // cursor changed for the rest of the session.
+  if (has_cursor_) {
+    QApplication::restoreOverrideCursor();
+  }
 }
 
 void MoveBasePlugin::PrintError(const std::string & message)
@@ -377,34 +382,30 @@ void MoveBasePlugin::SaveConfig(YAML::Emitter & /*emitter*/, const std::string &
 
 void MoveBasePlugin::on_pushButtonInitialPose_toggled(bool checked)
 {
-  const bool other_checked = ui_.pushButtonGoalPose->isChecked();
-
   if (checked) {
-    if (other_checked) {
-      ui_.pushButtonGoalPose->setChecked(false);
-    } else {
-      QPixmap cursor_pixmap = QPixmap(":/images/green-arrow.png");
-      QApplication::setOverrideCursor(QCursor(cursor_pixmap));
-    }
+    ui_.pushButtonGoalPose->setChecked(false);
   }
-  if (!checked && !other_checked) {
-    QApplication::restoreOverrideCursor();
-  }
+  UpdateCursor();
 }
 
 void MoveBasePlugin::on_pushButtonGoalPose_toggled(bool checked)
 {
-  const bool other_checked = ui_.pushButtonInitialPose->isChecked();
   if (checked) {
-    if (other_checked) {
-      ui_.pushButtonInitialPose->setChecked(false);
-    } else {
-      QPixmap cursor_pixmap = QPixmap(":/images/green-arrow.png");
-      QApplication::setOverrideCursor(QCursor(cursor_pixmap));
-    }
+    ui_.pushButtonInitialPose->setChecked(false);
   }
-  if (!checked && !other_checked) {
+  UpdateCursor();
+}
+
+void MoveBasePlugin::UpdateCursor()
+{
+  const bool placing =
+    ui_.pushButtonInitialPose->isChecked() || ui_.pushButtonGoalPose->isChecked();
+  if (placing && !has_cursor_) {
+    QApplication::setOverrideCursor(QCursor(QPixmap(":/images/green-arrow.png")));
+    has_cursor_ = true;
+  } else if (!placing && has_cursor_) {
     QApplication::restoreOverrideCursor();
+    has_cursor_ = false;
   }
 }
 

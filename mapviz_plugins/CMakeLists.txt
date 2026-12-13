@@ -450,6 +450,17 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  ament_add_gtest(test_override_cursor test/test_override_cursor.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_override_cursor)
+    target_link_libraries(test_override_cursor ${PROJECT_NAME})
+    target_include_directories(test_override_cursor
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+    if(nav2_msgs_FOUND)
+      target_compile_definitions(test_override_cursor PRIVATE MAPVIZ_PLUGINS_HAVE_MOVE_BASE)
+    endif()
+  endif()
+
   ament_add_gtest(test_has_position test/test_has_position.cpp)
   if(TARGET test_has_position)
     target_include_directories(test_has_position PRIVATE include)
