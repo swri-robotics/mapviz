@@ -450,6 +450,11 @@ void MarkerPlugin::transformArrow(
   MarkerData & markerData,
   const swri_transform_util::Transform & transform)
 {
+  // An arrow normally has one point, but processMarker() clears the points
+  // before rebuilding them, so one whose rebuild failed partway has none.
+  if (markerData.points.empty()) {
+    return;
+  }
   // The first point in the markerData.points array always represents the
   // base of the arrow.
   StampedPoint & point = markerData.points.front();
@@ -723,6 +728,7 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
     MarkerData & marker = markerIter.second;
 
     if (marker.display_type != visualization_msgs::msg::Marker::TEXT_VIEW_FACING ||
+      marker.points.empty() ||
       marker.expire_time <= now ||
       !marker.transformed ||
       !NamespaceVisible(markerIter.first.first))
