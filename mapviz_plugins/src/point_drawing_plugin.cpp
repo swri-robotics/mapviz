@@ -388,6 +388,19 @@ bool PointDrawingPlugin::DrawArrows()
   return success;
 }
 
+bool PointDrawingPlugin::DrawPointsAs(double scale, DrawStyle style, const QColor & color)
+{
+  // Set the members directly: SetDrawStyle() and SetColor() redraw the icon.
+  const DrawStyle saved_style = draw_style_;
+  const QColor saved_color = color_;
+  draw_style_ = style;
+  color_ = color;
+  const bool transformed = DrawPoints(scale);
+  draw_style_ = saved_style;
+  color_ = saved_color;
+  return transformed;
+}
+
 void PointDrawingPlugin::SetColor(const QColor & color)
 {
   if (color != color_) {

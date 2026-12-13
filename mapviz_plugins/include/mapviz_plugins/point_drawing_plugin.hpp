@@ -86,6 +86,9 @@ public:
   void ClearHistory() override;
 
   virtual bool DrawPoints(double scale);
+  /// Draws as DrawPoints() would with @p style and @p color, for this call
+  /// only: the display's own settings and icon are left as they were.
+  bool DrawPointsAs(double scale, DrawStyle style, const QColor & color);
   virtual bool DrawArrows();
   virtual bool DrawArrow(const StampedPoint & point);
   virtual bool DrawLaps();
