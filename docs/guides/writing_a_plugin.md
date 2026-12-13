@@ -111,6 +111,7 @@ message on the GUI thread, re-project it in `Transform()`, and render it in
 
 ```cpp
 // my_display_plugin.hpp
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 #include <QOpenGLFunctions_1_1>
@@ -159,7 +160,9 @@ class MyDisplayPlugin : public mapviz::MapvizPlugin,
   void handleMessage(my_msgs::msg::MyMessage::ConstSharedPtr msg);
 
   Ui::my_display_config ui_;
-  QWidget* config_widget_;
+  // Deletes the widget with the plugin, unless GetConfigWidget() has handed
+  // it to Mapviz's config panel, which then owns it.
+  mapviz::ConfigWidgetHolder config_widget_;
 
   rclcpp::Subscription<my_msgs::msg::MyMessage>::SharedPtr sub_;
   rmw_qos_profile_t qos_ = rmw_qos_profile_default;
