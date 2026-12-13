@@ -67,3 +67,5 @@ These directions assume you have already set up a `colcon` workspace. If not, se
     ```bash
     $ colcon build
     ```
+
+Once installed or built, see the [Usage]({{ site.baseurl }}/usage/) guide for launching Mapviz, configuring coordinate frames and `local_xy_origin`, and using the built-in tools.
