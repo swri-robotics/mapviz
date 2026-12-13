@@ -239,13 +239,15 @@ void FloatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   }
 
   if (node[OFFSET_X_KEY]) {
-    offset_x_ = node[OFFSET_X_KEY].as<int>();
-    ui_.offsetx->setValue(offset_x_);
+    // The widget clamps a hand-edited value to its range, but only signals
+    // when what it shows changes, so take the value back from it.
+    ui_.offsetx->setValue(node[OFFSET_X_KEY].as<int>());
+    offset_x_ = ui_.offsetx->value();
   }
 
   if (node[OFFSET_Y_KEY]) {
-    offset_y_ = node[OFFSET_Y_KEY].as<int>();
-    ui_.offsety->setValue(offset_y_);
+    ui_.offsety->setValue(node[OFFSET_Y_KEY].as<int>());
+    offset_y_ = ui_.offsety->value();
   }
 
   if (node[POSTFIX_KEY]) {

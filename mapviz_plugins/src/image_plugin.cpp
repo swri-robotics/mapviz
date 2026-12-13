@@ -578,23 +578,25 @@ void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   }
 
   if (node["offset_x"]) {
-    offset_x_ = node["offset_x"].as<int>();
-    ui_.offsetx->setValue(offset_x_);
+    // The widget clamps a hand-edited value to its range, but only signals
+    // when what it shows changes, so take the value back from it.
+    ui_.offsetx->setValue(node["offset_x"].as<int>());
+    offset_x_ = ui_.offsetx->value();
   }
 
   if (node["offset_y"]) {
-    offset_y_ = node["offset_y"].as<int>();
-    ui_.offsety->setValue(offset_y_);
+    ui_.offsety->setValue(node["offset_y"].as<int>());
+    offset_y_ = ui_.offsety->value();
   }
 
   if (node["width"]) {
-    width_ = node["width"].as<double>();
-    ui_.width->setValue(width_);
+    ui_.width->setValue(node["width"].as<double>());
+    width_ = ui_.width->value();
   }
 
   if (node["height"]) {
-    height_ = node["height"].as<double>();
-    ui_.height->setValue(height_);
+    ui_.height->setValue(node["height"].as<double>());
+    height_ = ui_.height->value();
   }
 
   if (node["keep_ratio"]) {
