@@ -140,6 +140,15 @@ protected:
     return MarkerPlugin::EllipseOutline(tf2::Vector3(5, 5, 0), yaw, diameter_x, diameter_y);
   }
 
+  /// Leave the marker with no points, as processMarker() does when it
+  /// throws while rebuilding them (on a negative stamp, for one).
+  void ClearPoints(const Marker & marker)
+  {
+    plugin_.markers_.at(std::make_pair(marker.ns, marker.id)).points.clear();
+  }
+
+  void TransformMarkers() {plugin_.Transform();}
+
   void SetNamespaceVisible(const std::string & ns, bool visible)
   {
     plugin_.marker_visible_[ns] = visible;
@@ -272,6 +281,43 @@ TEST_F(MarkerPluginTest, TextIsHiddenWithItsNamespace)
 
   SetNamespaceVisible("labels", true);
   EXPECT_GT(PaintedPixels(), 0);
+}
+
+TEST_F(MarkerPluginTest, SkipsAnArrowWithoutPoints)
+{
+  // Transforming an arrow read its first point even when it had none, which
+  // crashed mapviz.
+  Marker marker = MapMarker(Marker::ARROW);
+  Receive(marker);
+  ClearPoints(marker);
+
+  TransformMarkers();
+  EXPECT_TRUE(Points(marker).empty());
+}
+
+TEST_F(MarkerPluginTest, SkipsTextWithoutPoints)
+{
+  Marker marker = MapMarker(Marker::TEXT_VIEW_FACING);
+  marker.text = "label";
+  Receive(marker);
+  ASSERT_GT(PaintedPixels(), 0);
+  ClearPoints(marker);
+
+  TransformMarkers();
+  EXPECT_EQ(0, PaintedPixels());
+}
+
+TEST_F(MarkerPluginTest, DrawsAnArrowAgainOnceItHasPoints)
+{
+  Marker marker = MapMarker(Marker::ARROW);
+  marker.scale.x = 20.0;
+  Receive(marker);
+  ClearPoints(marker);
+  TransformMarkers();
+
+  Receive(marker);
+  TransformMarkers();
+  EXPECT_EQ(1u, Points(marker).size());
 }
 
 int main(int argc, char ** argv)
