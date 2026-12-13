@@ -558,13 +558,15 @@ void LaserScanPlugin::LoadConfig(
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
   if (node["size"]) {
-    point_size_ = node["size"].as<size_t>();
-    ui_.pointSize->setValue(static_cast<int>(point_size_));
+    // The widget clamps a hand-edited value to its range, but only signals
+    // when what it shows changes, so take the value back from it.
+    ui_.pointSize->setValue(static_cast<int>(node["size"].as<size_t>()));
+    point_size_ = static_cast<size_t>(ui_.pointSize->value());
   }
 
   if (node["buffer_size"]) {
-    buffer_size_ = node["buffer_size"].as<size_t>();
-    ui_.bufferSize->setValue(static_cast<int>(buffer_size_));
+    ui_.bufferSize->setValue(static_cast<int>(node["buffer_size"].as<size_t>()));
+    buffer_size_ = static_cast<size_t>(ui_.bufferSize->value());
   }
 
   if (node["color_transformer"]) {
@@ -595,18 +597,18 @@ void LaserScanPlugin::LoadConfig(
   }
 
   if (node["value_min"]) {
-    min_value_ = node["value_min"].as<double>();
-    ui_.minValue->setValue(min_value_);
+    ui_.minValue->setValue(node["value_min"].as<double>());
+    min_value_ = ui_.minValue->value();
   }
 
   if (node["value_max"]) {
-    max_value_ = node["value_max"].as<double>();
-    ui_.maxValue->setValue(max_value_);
+    ui_.maxValue->setValue(node["value_max"].as<double>());
+    max_value_ = ui_.maxValue->value();
   }
 
   if (node["alpha"]) {
-    alpha_ = node["alpha"].as<double>();
-    ui_.alpha->setValue(alpha_);
+    ui_.alpha->setValue(node["alpha"].as<double>());
+    alpha_ = ui_.alpha->value();
   }
 
   if (node["use_rainbow"]) {

@@ -425,13 +425,15 @@ void RobotImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /
     ui_.frame->setText(source_frame_.c_str());
   }
   if (node["offset_x"]) {
-    offset_x_ = node["offset_x"].as<double>();
-    ui_.offset_x->setValue(offset_x_);
+    // The widget clamps a hand-edited value to its range, but only signals
+    // when what it shows changes, so take the value back from it.
+    ui_.offset_x->setValue(node["offset_x"].as<double>());
+    offset_x_ = ui_.offset_x->value();
   }
 
   if (node["offset_y"]) {
-    offset_y_ = node["offset_y"].as<double>();
-    ui_.offset_y->setValue(offset_y_);
+    ui_.offset_y->setValue(node["offset_y"].as<double>());
+    offset_y_ = ui_.offset_y->value();
   }
 
   if (node["image"]) {
@@ -440,13 +442,13 @@ void RobotImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /
   }
 
   if (node["width"]) {
-    width_ = node["width"].as<double>();
-    ui_.width->setValue(width_);
+    ui_.width->setValue(node["width"].as<double>());
+    width_ = ui_.width->value();
   }
 
   if (node["height"]) {
-    height_ = node["height"].as<double>();
-    ui_.height->setValue(height_);
+    ui_.height->setValue(node["height"].as<double>());
+    height_ = ui_.height->value();
   }
 
   if (node["ratio"]) {
