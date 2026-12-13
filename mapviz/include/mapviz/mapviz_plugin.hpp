@@ -45,6 +45,7 @@
 #include <utility>
 
 // ROS libraries
+#include <builtin_interfaces/msg/time.hpp>
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/transform_manager.h"
 #include <rclcpp/rclcpp.hpp>
@@ -490,6 +491,21 @@ protected:
 
   /// The mapviz node's clock.
   rclcpp::Clock::SharedPtr Clock() const {return node_->get_clock();}
+
+  /**
+   * The time a message's header stamp gives.  Use this instead of converting
+   * the stamp to rclcpp::Time directly: rclcpp::Time can't hold a time before
+   * the epoch and throws for one, and a throw in a message callback ends
+   * mapviz.  A negative stamp gives time 0, which transform lookups treat as
+   * "the latest transform".
+   */
+  static rclcpp::Time MessageTime(const builtin_interfaces::msg::Time & stamp)
+  {
+    if (stamp.sec < 0) {
+      return rclcpp::Time(0, 0, RCL_ROS_TIME);
+    }
+    return rclcpp::Time(stamp, RCL_ROS_TIME);
+  }
 
   /**
    * Direct access to the underlying node, for APIs the safe helpers above do

@@ -397,7 +397,7 @@ void LaserScanPlugin::handleLaserScan(const sensor_msgs::msg::LaserScan::ConstSh
   // them individually.
 
   Scan scan;
-  scan.stamp = msg->header.stamp;
+  scan.stamp = MessageTime(msg->header.stamp);
   scan.color = QColor::fromRgbF(1.0f, 0.0f, 0.0f, 1.0f);
   scan.source_frame_ = msg->header.frame_id;
   scan.has_intensity = !msg->intensities.empty();

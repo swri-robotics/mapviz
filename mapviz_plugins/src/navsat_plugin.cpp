@@ -162,7 +162,7 @@ void NavSatPlugin::handleNavSatFix(const sensor_msgs::msg::NavSatFix::ConstShare
   }
 
   StampedPoint stamped_point;
-  stamped_point.stamp = navsat->header.stamp;
+  stamped_point.stamp = MessageTime(navsat->header.stamp);
 
   double x;
   double y;

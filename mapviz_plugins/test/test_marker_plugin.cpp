@@ -209,6 +209,18 @@ TEST_F(MarkerPluginTest, CubeListKeepsASquarePerCube)
   EXPECT_EQ(QColor(Qt::blue), PointColor(marker, 7));
 }
 
+TEST_F(MarkerPluginTest, KeepsAMarkerWithANegativeStamp)
+{
+  // Converting the stamp threw after the arrow's points were cleared, which
+  // left an arrow with no points to be drawn.
+  Marker marker = MapMarker(Marker::ARROW);
+  Receive(marker);
+  marker.header.stamp.sec = -1;
+  EXPECT_NO_THROW(Receive(marker));
+
+  EXPECT_EQ(1u, Points(marker).size());
+}
+
 TEST_F(MarkerPluginTest, CubeListTurnsWithTheMarker)
 {
   Marker marker = MapMarker(Marker::CUBE_LIST);
