@@ -44,6 +44,7 @@ using mapviz::CopyDisplay;
 using mapviz::DisplaySpec;
 using mapviz::LoadConfigFile;
 using mapviz::LoadDisplays;
+using mapviz::TryLoadDisplay;
 
 namespace
 {
@@ -167,9 +168,10 @@ TEST_P(DisplayLoaderFailure, KeepsLoadingTheOtherDisplays)
   EXPECT_EQ("mapviz_plugins/odometry (second)", load.failures[0]);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-  Failures, DisplayLoaderFailure,
-  ::testing::Values(
+/// Every way a display can fail while being created or configured.
+std::vector<FailureCase> Failures()
+{
+  return {
     FailureCase{"missing_library", ThrowLibraryLoadError},
     FailureCase{"yaml_error", ThrowYamlError},
     // Used to be logged but left out of the "failed to load" dialog.
@@ -177,8 +179,52 @@ INSTANTIATE_TEST_SUITE_P(
     // An invalid topic name, which is not an RCLError, used to escape
     // Mapviz::Open() and skip every display after it.
     FailureCase{"invalid_topic_name", ThrowInvalidTopicName},
-    FailureCase{"not_a_std_exception", ThrowNonStandardException}),
+    FailureCase{"not_a_std_exception", ThrowNonStandardException}};
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Failures, DisplayLoaderFailure,
+  ::testing::ValuesIn(Failures()),
   [](const ::testing::TestParamInfo<FailureCase> & info) {return info.param.name;});
+
+class TryLoadDisplayFailure : public ::testing::TestWithParam<FailureCase> {};
+
+TEST_P(TryLoadDisplayFailure, DescribesTheFailureInsteadOfThrowing)
+{
+  // The add_mapviz_display service loads displays on the GUI thread, where
+  // anything thrown ends the event loop.
+  std::optional<std::string> failure;
+  EXPECT_NO_THROW(failure = TryLoadDisplay(GetParam().fail));
+  ASSERT_TRUE(failure);
+  EXPECT_FALSE(failure->empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Failures, TryLoadDisplayFailure,
+  ::testing::ValuesIn(Failures()),
+  [](const ::testing::TestParamInfo<FailureCase> & info) {return info.param.name;});
+
+TEST(TryLoadDisplay, ReportsNothingWhenTheDisplayLoads)
+{
+  bool loaded = false;
+  EXPECT_FALSE(TryLoadDisplay([&loaded]() {loaded = true;}));
+  EXPECT_TRUE(loaded);
+}
+
+TEST(TryLoadDisplay, ReportsAServicePropertyOfTheWrongType)
+{
+  // add_mapviz_display passes every property as a string, so a word where a
+  // plugin reads a number throws from the plugin's LoadConfig(), and used to
+  // crash mapviz.
+  YAML::Node config;
+  config["max_speed"] = std::string("fast");
+
+  const std::optional<std::string> failure = TryLoadDisplay(
+    [&config]() {config["max_speed"].as<double>();});
+
+  ASSERT_TRUE(failure);
+  EXPECT_EQ(0u, failure->rfind("failed with a YAML error: ", 0)) << *failure;
+}
 
 TEST(DisplayLoader, FillsInMissingSettings)
 {

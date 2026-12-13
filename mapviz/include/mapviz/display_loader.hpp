@@ -56,6 +56,21 @@ using LoadDisplayFunction = std::function<void (const DisplaySpec & display)>;
 using SaveDisplayConfigFunction = std::function<void (YAML::Emitter & emitter)>;
 
 /**
+ * Runs @p load, which creates or configures one display, and describes
+ * whatever it throws instead of letting it escape.
+ *
+ * Plugins read their settings with yaml-cpp's typed conversions, which throw
+ * on a value of the wrong type, such as a word where a number belongs.
+ * Displays are loaded on the GUI thread, where an exception would end the
+ * event loop, so everything that loads one goes through this.
+ *
+ * @param[in] load Creates or configures one display.
+ * @return Why @p load failed, such as "failed with a YAML error: ...", or
+ *         nothing if it didn't throw.
+ */
+std::optional<std::string> TryLoadDisplay(const std::function<void()> & load);
+
+/**
  * Loads every entry of a config file's "displays" list with @p load_display.
  *
  * Each display is loaded on its own: whatever one of them throws is logged
