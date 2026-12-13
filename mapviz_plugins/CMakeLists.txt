@@ -382,6 +382,15 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_gtest REQUIRED)
 
+  # A package that uses this one has to configure against an OpenCV with only
+  # the core module, since that's all the exported targets link publicly.
+  ament_add_test(test_extras_opencv_core
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    COMMAND ${CMAKE_COMMAND}
+      -DEXTRAS_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/${PROJECT_NAME}-extras.cmake
+      -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_extras_opencv_core
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/test_extras_opencv_core.cmake)
+
   # The plugins build Qt widgets in their constructors, so the test needs a
   # platform plugin that works without a display.
   ament_add_gtest(test_plugin_config test/test_plugin_config.cpp

@@ -52,14 +52,14 @@ function(_mapviz_plugins_ensure_opencv_component component)
   message(FATAL_ERROR "mapviz_plugins could not resolve OpenCV component target opencv_${component}")
 endfunction()
 
+# The exported targets link only opencv_core publicly; the other OpenCV
+# components are private, so downstream packages don't need them.
 if(NOT TARGET opencv_core)
-  find_package(OpenCV QUIET CONFIG COMPONENTS core imgproc highgui)
+  find_package(OpenCV QUIET CONFIG COMPONENTS core)
   if(NOT OpenCV_FOUND)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(OpenCV REQUIRED IMPORTED_TARGET opencv4)
   endif()
 endif()
 
-foreach(component IN ITEMS core imgproc highgui)
-  _mapviz_plugins_ensure_opencv_component(${component})
-endforeach()
+_mapviz_plugins_ensure_opencv_component(core)
