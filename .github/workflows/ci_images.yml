@@ -94,3 +94,20 @@ jobs:
           docker export "$container" | docker import - "$IMAGE"
           docker rm "$container"
           docker push "$IMAGE"
+
+  cleanup:
+    # Each rebuild leaves the image it replaced untagged.  Tagged images are
+    # never touched, and these images have no per-platform parts that would
+    # show as untagged.
+    needs: image
+    if: ${{ always() && github.repository == 'swri-robotics/mapviz' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete images that are no longer tagged
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: mapviz-ci
+          package-type: container
+          delete-only-untagged-versions: 'true'
+          min-versions-to-keep: 0
