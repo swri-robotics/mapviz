@@ -40,6 +40,7 @@
 #include <mapviz_plugins/placeable_window_proxy.hpp>
 #ifdef MAPVIZ_PLUGINS_HAVE_MOVE_BASE
 #include <QPushButton>
+#include <QString>
 
 #include <mapviz_plugins/move_base_plugin.hpp>
 #endif
@@ -140,8 +141,8 @@ protected:
     // The plugin's widget isn't parented until GetConfigWidget(); give it a
     // parent so it outlives the plugin, as it does in mapviz.
     plugin_->GetConfigWidget(&parent_);
-    initial_ = parent_.findChild<QPushButton *>("pushButtonInitialPose");
-    goal_ = parent_.findChild<QPushButton *>("pushButtonGoalPose");
+    initial_ = parent_.findChild<QPushButton *>(QString("pushButtonInitialPose"));
+    goal_ = parent_.findChild<QPushButton *>(QString("pushButtonGoalPose"));
     ASSERT_NE(initial_, nullptr);
     ASSERT_NE(goal_, nullptr);
   }

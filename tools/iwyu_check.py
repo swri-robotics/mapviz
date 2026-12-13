@@ -72,6 +72,7 @@ C_HEADER_DIRS = ('sys/', 'GL/', 'linux/', 'arpa/', 'netinet/', 'net/', 'asm/')
 UMBRELLAS = {
     'rclcpp/rclcpp.hpp': ['rclcpp', 'rcl', 'rmw', 'rcutils', 'rcpputils', 'tracetools',
                           'libstatistics_collector'],
+    'rclcpp_action/rclcpp_action.hpp': ['rclcpp_action'],
     'yaml-cpp/yaml.h': ['yaml-cpp'],
     'json/json.h': ['json'],
     'gtest/gtest.h': ['gtest'],
