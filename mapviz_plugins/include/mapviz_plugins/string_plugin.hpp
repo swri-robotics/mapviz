@@ -32,7 +32,6 @@
 #include <QObject>
 #include <QString>
 #include <QColor>
-#include <QWidget>
 #include <QPainter>
 #include <QFont>
 #include <QStaticText>
@@ -40,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz_plugins/topic_type_watcher.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -123,7 +123,7 @@ private:
   void SubscribeWithType(const std::string & type);
 
   Ui::string_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

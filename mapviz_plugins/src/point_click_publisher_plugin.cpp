@@ -31,6 +31,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QOpenGLWidget>
+#include <QWidget>
 
 // C++ Standard Libraries
 #include <cstddef>

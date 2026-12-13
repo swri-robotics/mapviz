@@ -35,11 +35,11 @@
 #include <QObject>
 #include <QPointF>
 #include <QTimer>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -122,7 +122,7 @@ private:
   };
 
   Ui::move_base_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;
 
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr init_pose_pub_;

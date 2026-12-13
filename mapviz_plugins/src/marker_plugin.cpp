@@ -45,6 +45,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QTransform>
+#include <QWidget>
 #include <Qt>
 #include <QtGlobal>
 

@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QString>
+#include <QWidget>
 
 // C++ standard libraries
 #include <algorithm>

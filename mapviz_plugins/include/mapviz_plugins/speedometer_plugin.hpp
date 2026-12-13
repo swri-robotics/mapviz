@@ -33,11 +33,11 @@
 #include <QObject>
 #include <QPainter>
 #include <QRectF>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz_plugins/placeable_window_proxy.hpp>
 
@@ -106,7 +106,7 @@ private:
   void PaintDial(QPainter * painter, const QRectF & rect);
 
   Ui::speedometer_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   PlaceableWindowProxy placer_;
 

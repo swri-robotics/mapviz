@@ -32,11 +32,11 @@
 // QT libraries
 #include <QTimer>
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 
 // ROS libraries
@@ -76,7 +76,7 @@ protected Q_SLOTS:
 
 private:
   Ui::tf_frame_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   QTimer timer_;
 

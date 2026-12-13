@@ -43,6 +43,7 @@
 #include <QSpinBox>
 #include <QString>
 #include <QVariant>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

@@ -31,11 +31,11 @@
 
 // QT libraries
 #include <QObject>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 
 // ROS libraries
@@ -77,7 +77,7 @@ protected Q_SLOTS:
 
 private:
   Ui::pose_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

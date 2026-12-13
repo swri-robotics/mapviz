@@ -39,6 +39,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSlider>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

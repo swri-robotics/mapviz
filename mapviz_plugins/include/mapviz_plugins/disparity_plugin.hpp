@@ -32,9 +32,9 @@
 // QT libraries
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
-#include <QWidget>
 #include <QString>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -114,7 +114,7 @@ protected Q_SLOTS:
 private:
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   Ui::disparity_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

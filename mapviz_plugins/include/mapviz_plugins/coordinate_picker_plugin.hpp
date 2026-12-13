@@ -31,11 +31,11 @@
 
 #include <QObject>
 #include <QPointF>
-#include <QWidget>
 
 // C++ Standard Libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS Libraries
@@ -85,7 +85,7 @@ protected Q_SLOTS:
 
 private:
   Ui::coordinate_picker_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;
   // Only a quick left click picks a point, not a press that starts a pan.
   CanvasClickFilter click_filter_;

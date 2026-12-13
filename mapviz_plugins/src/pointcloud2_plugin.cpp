@@ -46,6 +46,7 @@
 #include <QSpinBox>
 #include <QString>
 #include <QVariant>
+#include <QWidget>
 #include <Qt>
 #include <QtGlobal>
 

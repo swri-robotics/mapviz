@@ -33,7 +33,6 @@
 #include <QObject>
 #include <QOpenGLFunctions_1_1>
 #include <QString>
-#include <QWidget>
 
 // C++ standard libraries
 #include <functional>
@@ -43,6 +42,7 @@
 #include <vector>
 #include <cstddef>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -182,7 +182,7 @@ private:
   };
 
   Ui::marker_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

@@ -37,6 +37,7 @@
 #include <QOpenGLWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QWidget>
 
 // C++ standard libraries
 #include <cmath>

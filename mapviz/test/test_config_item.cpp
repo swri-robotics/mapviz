@@ -29,15 +29,19 @@
 #include <QApplication>
 #include <QInputDialog>
 #include <QListWidgetItem>
+#include <QLabel>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
 
+#include <string>
 #include <utility>
 #include <vector>
 
 #include <mapviz/config_item.hpp>
+#include <mapviz/config_widget_holder.hpp>
 
 namespace
 {
@@ -103,6 +107,44 @@ TEST(ConfigItem, ReportsARenameFromTheDialog)
   ASSERT_EQ(1u, renames.size());
   EXPECT_EQ(&item, renames[0].first);
   EXPECT_EQ("after", renames[0].second);
+}
+
+TEST(ConfigWidgetHolder, DeletesAWidgetNothingTook)
+{
+  // A plugin destroyed before Mapviz parented its config widget leaked it.
+  QPointer<QWidget> widget;
+  QPointer<QLabel> label;
+  {
+    mapviz::ConfigWidgetHolder holder(new QWidget());
+    widget = holder.get();
+    label = new QLabel("child", holder);
+  }
+  EXPECT_TRUE(widget.isNull());
+  EXPECT_TRUE(label.isNull());
+}
+
+TEST(ConfigWidgetHolder, LeavesAWidgetThePanelTook)
+{
+  QWidget panel;
+  QPointer<QWidget> widget;
+  {
+    mapviz::ConfigWidgetHolder holder(new QWidget());
+    widget = holder.get();
+    holder->setParent(&panel);
+  }
+  ASSERT_FALSE(widget.isNull());
+  EXPECT_EQ(&panel, widget->parentWidget());
+}
+
+TEST(ConfigWidgetHolder, ForgetsAWidgetItsPanelDeleted)
+{
+  mapviz::ConfigWidgetHolder holder(new QWidget());
+  {
+    QWidget panel;
+    holder->setParent(&panel);
+  }
+  // Destroying the holder now must not touch the deleted widget.
+  EXPECT_EQ(nullptr, holder.get());
 }
 
 int main(int argc, char ** argv)

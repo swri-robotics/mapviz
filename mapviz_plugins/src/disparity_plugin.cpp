@@ -35,6 +35,7 @@
 #include <QOpenGLWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QWidget>
 
 #include <mapviz_plugins/topic_select.hpp>
 

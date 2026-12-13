@@ -45,6 +45,7 @@
 #include <QSpinBox>
 #include <QString>
 #include <QTransform>
+#include <QWidget>
 
 // C++ standard libraries
 #include <cstdint>

@@ -42,6 +42,7 @@
 #include <QPushButton>
 #include <QRect>
 #include <QString>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

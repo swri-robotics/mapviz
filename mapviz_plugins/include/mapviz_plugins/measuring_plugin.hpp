@@ -36,13 +36,13 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
-#include <QWidget>
 #include <QtGlobal>
 
 // C++ libraries
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 
@@ -112,7 +112,7 @@ protected Q_SLOTS:
 
 private:
   Ui::measuring_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   mapviz::MapCanvas * map_canvas_;
   tf2::Vector3 last_position_;

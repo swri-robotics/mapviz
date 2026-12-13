@@ -32,12 +32,12 @@
 // QT libraries
 #include <QObject>
 #include <QOpenGLFunctions_1_1>
-#include <QWidget>
 
 // C++ standard libraries
 #include <string>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 
 // ROS libraries
@@ -107,7 +107,7 @@ private:
   double roll_;
   double yaw_;
   PlaceableWindowProxy placer_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Pose>::SharedPtr pose_sub_;

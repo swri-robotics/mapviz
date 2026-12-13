@@ -35,7 +35,6 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOffscreenSurface>
-#include <QWidget>
 
 #include <array>
 #include <atomic>
@@ -48,6 +47,7 @@
 #include <utility>
 #include <vector>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -191,7 +191,7 @@ private:
     int canvas_max_dim, bool off_screen);
 
   Ui::robot_model_config ui_;
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   std::string topic_;
   rmw_qos_profile_t qos_;

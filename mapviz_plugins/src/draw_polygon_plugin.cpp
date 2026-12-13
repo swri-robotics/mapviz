@@ -39,6 +39,7 @@
 #include <QOpenGLFunctions>
 #include <QPushButton>
 #include <QString>
+#include <QWidget>
 #include <Qt>
 
 // C++ standard libraries

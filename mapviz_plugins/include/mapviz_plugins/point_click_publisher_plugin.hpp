@@ -33,11 +33,11 @@
 #include <QPointF>
 #include <QString>
 #include <QTimer>
-#include <QWidget>
 
 // C++ Standard Libraries
 #include <string>
 
+#include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz_plugins/canvas_click_filter.hpp>
@@ -88,7 +88,7 @@ protected Q_SLOTS:
 
 private:
   Ui::point_click_publisher_config ui_{};
-  QWidget * config_widget_;
+  mapviz::ConfigWidgetHolder config_widget_;
 
   CanvasClickFilter click_filter_;
   mapviz::MapCanvas * canvas_;

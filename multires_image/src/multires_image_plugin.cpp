@@ -35,8 +35,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QOpenGLWidget>
 #include <QPushButton>
 #include <QString>
+#include <QWidget>
 
 // C++ standard libraries
 #include <cstdio>
