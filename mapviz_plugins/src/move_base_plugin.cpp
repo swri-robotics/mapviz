@@ -32,21 +32,32 @@
 #include <QApplication>
 #include <QColor>
 #include <QCursor>
+#include <QEvent>
+#include <QLabel>
 #include <QMouseEvent>
-#include <QPainter>
-#include <QPalette>
+#include <QOpenGLFunctions>
+#include <QOpenGLWidget>
 #include <QPixmap>
+#include <QPushButton>
+#include <QString>
+#include <Qt>
 
 // C++ standard libraries
 #include <array>
+#include <cmath>
 #include <cstdio>
+#include <functional>
+#include <memory>
 #include <string>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
+#include <mapviz/status_label.hpp>
 
 // ROS libraries
 #include <rclcpp/rclcpp.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
+#include <tf2/LinearMath/Transform.hpp>
+#include <tf2/LinearMath/Vector3.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 // Declare plugin

@@ -30,9 +30,10 @@
 #define MAPVIZ_PLUGINS__MOVE_BASE_PLUGIN_HPP_
 
 // QT libraries
+#include <QMouseEvent>
 #include <QOpenGLFunctions_1_1>
-#include <QOpenGLWidget>
 #include <QObject>
+#include <QPointF>
 #include <QTimer>
 #include <QWidget>
 
