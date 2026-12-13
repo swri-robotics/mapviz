@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <string>
 #include <thread>
 
 #include <mapviz_plugins/robot_model_plugin.hpp>
