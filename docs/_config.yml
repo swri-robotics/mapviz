@@ -5,7 +5,7 @@ url: "https://swri-robotics.github.io" # the base hostname & protocol for your s
 remote_theme: pmarsceill/just-the-docs
 
 permalink: /:title/
-exclude: ["node_modules/", "*.gemspec", "*.gem", "Gemfile", "Gemfile.lock", "package.json", "package-lock.json",  "script/", "LICENSE.txt", "lib/", "bin/", "README.md", "Rakefile"]
+exclude: ["node_modules/", "*.gemspec", "*.gem", "Gemfile", "Gemfile.lock", "package.json", "package-lock.json",  "script/", "LICENSE.txt", "lib/", "bin/", "README.md", "Rakefile", "_plugins/point_drawing.md"]
 
 # Set a path/url to a logo that will be displayed instead of the title
 #logo: "/assets/images/just-the-docs.png"
@@ -56,5 +56,3 @@ compress_html:
   startings: []
   blanklines: false
   profile: false
-
-theme: jekyll-theme-cayman

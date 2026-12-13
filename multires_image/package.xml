@@ -2,13 +2,13 @@
   <name>multires_image</name>
   <version>4.3.0</version>
   <description>
-
-     multires_image
-
+    Geo-referenced multi-resolution image tile display plugin and tools for Mapviz
   </description>
   <maintainer email="swri-robotics@swri.org">Southwest Research Institute</maintainer>
   <license>BSD</license>
-  <url>https://github.com/swri-robotics/mapviz</url>
+  <url type="website">https://swri-robotics.github.io/mapviz/</url>
+  <url type="repository">https://github.com/swri-robotics/mapviz</url>
+  <url type="bugtracker">https://github.com/swri-robotics/mapviz/issues</url>
   <author>Marc Alban</author>
   <author>P. J. Reed</author>
 

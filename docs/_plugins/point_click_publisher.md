@@ -1,10 +1,10 @@
 ---
 title: "Point Click Publisher"
-description: "Publishes a [geometry_msgs::PointStamped](http://docs.ros.org/api/geometry_msgs/html/msg/PointStamped.html) message every time a user clicks on the map frame that corresponds to the clicked location."
+description: "Publishes a `geometry_msgs/PointStamped` message whenever the user clicks on the map."
 image: ""
 parameters:
   - name: "Topic"
-    description: "The topic to publish the point to"
+    description: "The `geometry_msgs/PointStamped` topic to publish clicked points to."
   - name: "Frame"
-    description: "The target frame to transform the point to before publishing it"
+    description: "The target TF frame to transform the clicked point into before publishing."
 ---

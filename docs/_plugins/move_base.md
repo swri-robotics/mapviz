@@ -1,6 +1,14 @@
 ---
 title: "Move Base"
-description: "Allows the user to send goals to [move_base](wiki.ros.org/move_base)."
+description: "Sets an initial pose estimate or sends 2D navigation goals to Nav2."
 image: ""
+details: |
+  Select **Estimated Pose** or **2D Nav Goal**, then click and drag on the canvas to set the target position and heading. This plugin is built only when `nav2_msgs` is available in the workspace.
 parameters:
+  - name: "Abort"
+    description: "Cancels the active `navigate_to_pose` goal."
+  - name: "Estimated Pose"
+    description: "Enables click-and-drag placement of a `geometry_msgs/PoseWithCovarianceStamped` message published on `/initialpose`."
+  - name: "2D Nav Goal"
+    description: "Enables click-and-drag placement of a `nav2_msgs/action/NavigateToPose` goal sent to the `navigate_to_pose` action server."
 ---

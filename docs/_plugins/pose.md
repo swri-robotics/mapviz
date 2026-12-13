@@ -1,6 +1,20 @@
 ---
 title: "Pose"
-description: ""
+description: "Draws a `geometry_msgs/PoseStamped` topic as points, lines, or orientation arrows."
 image: ""
 parameters:
+  - name: "Topic"
+    description: "The `geometry_msgs/PoseStamped` topic to subscribe to."
+  - name: "Color"
+    description: "Color used to draw the pose history."
+  - name: "Draw Style"
+    description: "Selects whether poses are drawn as `lines`, `points`, or `arrows`."
+  - name: "Static Arrow Sizes"
+    description: "When checked, draws arrows at a fixed pixel size controlled by the slider instead of scaling with zoom."
+  - name: "Position Tolerance"
+    description: "Minimum distance in meters between consecutive points before a new pose is recorded."
+  - name: "Buffer Size"
+    description: "Maximum number of poses to keep in history (0 for unlimited). Use *Clear* to reset the buffer."
+  - name: "Show Laps"
+    description: "Highlights separate laps when the pose path loops back."
 ---
