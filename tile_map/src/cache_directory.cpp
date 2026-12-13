@@ -39,8 +39,9 @@ QString CacheDirectory(const QString & name)
   // application and would give mapviz and rqt separate caches.
   QString base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
   if (base.isEmpty()) {
-    base = QDir::homePath() + "/.cache";
+    base = QDir::home().filePath(".cache");
   }
-  return base + "/mapviz/tile_map/" + name;
+  // Qt uses / as the separator on every platform.
+  return QDir(base).filePath("mapviz/tile_map/" + name);
 }
 }  // namespace tile_map
