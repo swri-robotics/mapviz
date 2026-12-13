@@ -1,13 +1,13 @@
 ---
 title: "Speedometer"
-description: "Shows the speed from a nav_msgs/Odometry topic on a dial drawn over the map."
+description: "Shows the speed from a `nav_msgs/Odometry` topic on a dial drawn over the map."
 image: ""
-details: "The speed is the length of the odometry's linear velocity, in meters per second, so it doesn't matter which axes the source puts it on.  Below the needle the dial also shows the speed as a number, which stays right when the needle is pegged.  Drag the dial to move it, or drag a corner to resize it; its place and size are saved with the configuration."
+details: "Speed is computed from the magnitude of the odometry message's linear velocity (in m/s), regardless of which axes carry the motion. A numeric readout below the needle shows the actual speed even when the needle is pegged. Drag the dial to move it, or drag a corner to resize it; its position and size are saved with the configuration."
 parameters:
   - name: "Topic"
-    description: "The nav_msgs/Odometry topic to read the speed from"
+    description: "The `nav_msgs/Odometry` topic to read speed from"
   - name: "Max Speed (m/s)"
-    description: "Speed at the top of the dial.  Faster speeds peg the needle at the maximum."
+    description: "Maximum speed on the dial scale. Higher speeds peg the needle at the maximum."
   - name: "Color"
     description: "Color of the dial and needle"
 ---

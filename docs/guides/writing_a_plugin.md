@@ -9,19 +9,20 @@ has_children: false
 
 Mapviz displays are plugins loaded at runtime through
 [pluginlib](https://github.com/ros/pluginlib). The core application knows
-nothing about the data types your plugin displays — it only speaks the
-abstract `mapviz::MapvizPlugin` interface — so you can add support for new
+nothing about the data types your plugin displays and interacts with it only
+through the `mapviz::MapvizPlugin` interface, so you can add support for new
 message types in your own package without modifying mapviz itself. The
 `tile_map` and `multires_image` packages in this repository are examples of
-plugins that live outside the core.
+plugins that live in separate packages.
 
 1. TOC
 {:toc}
 
 ## Package setup
 
-Your plugin package depends on `mapviz` (the core, **not** `mapviz_plugins`),
-`pluginlib`, `rclcpp`, and whatever message packages it displays.
+Your plugin package depends on `mapviz` (the core package, not
+`mapviz_plugins`), `pluginlib`, `rclcpp`, and whatever message packages it
+displays.
 
 Declare the plugin manifest in `package.xml` so mapviz can discover it:
 
@@ -97,17 +98,16 @@ Use the base class `GetTransform(...)` to look up transforms, and the
 `LoadQosConfig`/`SaveQosConfig` helpers to persist subscription QoS.
 
 The rendering and config hooks (`Draw`, `Paint`, `Transform`, `LoadConfig`,
-`SaveConfig`) are **protected** virtuals. You override them, but you never call
-them yourself — the framework invokes them through public wrappers
-(`DrawPlugin()`, `SetTargetFrame()`, `LoadConfigPlugin()`, …) that assert
-GUI-thread affinity first. See [Threading model](#threading-model).
+`SaveConfig`) are protected virtual methods. Override them, but do not call
+them directly; the framework invokes them through public wrappers
+(`DrawPlugin()`, `SetTargetFrame()`, `LoadConfigPlugin()`, and others) that
+check GUI-thread affinity first. See [Threading model](#threading-model).
 
 ## A skeleton plugin
 
-The shape below is the common case: subscribe to a topic, stash each message on
-the GUI thread, re-project it in `Transform()`, and render it in `Draw()`. The
-comments call out which thread each method runs on — the whole contract in one
-picture.
+The example below covers the common case: subscribe to a topic, store each
+message on the GUI thread, re-project it in `Transform()`, and render it in
+`Draw()`. The comments note which thread each method runs on.
 
 ```cpp
 // my_display_plugin.hpp
@@ -131,7 +131,7 @@ class MyDisplayPlugin : public mapviz::MapvizPlugin,
  public:
   MyDisplayPlugin();
 
-  // Framework lifecycle — all called on the GUI thread.
+  // Framework lifecycle, all called on the GUI thread.
   bool Initialize(QOpenGLWidget* canvas) override;
   void Shutdown() override {}
   QWidget* GetConfigWidget(QWidget* parent) override;
@@ -165,7 +165,7 @@ class MyDisplayPlugin : public mapviz::MapvizPlugin,
   rmw_qos_profile_t qos_ = rmw_qos_profile_default;
 
   MyDecodedData data_;   // written by handleMessage(), projected by Transform(),
-                         // read by Draw() — all on the GUI thread
+                         // and read by Draw() on the GUI thread
 };
 }  // namespace my_package
 ```
@@ -234,15 +234,14 @@ void MyDisplayPlugin::Draw(double x, double y, double scale)
 }  // namespace my_package
 ```
 
-`OdometryPlugin` is the closest in-tree match to this shape.
+`OdometryPlugin` is the closest in-tree example of this structure.
 
 ## Accessing the ROS node
 
-The mapviz node is **private** to the base class — there is no `node_` member
-for plugins to reach into. Instead the base class exposes a small set of
-accessors, so that the thread-unsafe part of ROS access (registering a
-callback that then runs on the background thread) can only be done through
-`Subscribe()`, which routes the result back to the GUI thread for you:
+The mapviz node is private to `MapvizPlugin`, so plugins do not access a
+`node_` member directly. Instead, the base class exposes helper methods so
+that callbacks serviced on the background ROS thread go through `Subscribe()`,
+which marshals results back to the GUI thread:
 
 | Accessor | Use |
 |:-|:-|
@@ -250,26 +249,24 @@ callback that then runs on the background thread) can only be done through
 | `Publisher<MsgT>(topic, qos)` | Create a publisher (thin wrapper over `create_publisher`). Publishing is thread-safe. |
 | `Logger()` | The node's `rclcpp::Logger`. Safe to call from any thread. |
 | `Now()` / `Clock()` | The node's current time / clock. |
-| `TopicSource()` | A restricted, thread-safe view of the ROS graph (topic/service enumeration plus a logger) for the select-topic/service dialogs. Hand this to the dialog instead of a raw node — it grants nothing that can register a callback. |
-| `NodeUnsafe()` | Escape hatch returning the raw `rclcpp::Node::SharedPtr`, for APIs the helpers don't wrap: `image_transport`, service clients, and node introspection. **You** are responsible for the thread-safety of whatever you do with it — in particular, never register a subscription or timer callback here that touches plugin state, since those run on the spin thread. Use `Subscribe()` instead. |
+| `TopicSource()` | A read-only, thread-safe view of the ROS graph (topic and service discovery plus a logger) for the topic and service selection dialogs. Pass this to the dialog instead of a raw node. |
+| `NodeUnsafe()` | Returns the underlying `rclcpp::Node::SharedPtr` for APIs the helpers do not wrap, such as `image_transport`, service clients, and node introspection. Callers are responsible for thread safety; do not register subscription or timer callbacks here that touch plugin state, since those run on the spin thread. Use `Subscribe()` instead. |
 
 ## Threading model
 
-This is the one contract you must follow. Mapviz services ROS on a
-background spin thread so that message traffic never stalls rendering, while
-rendering, widgets, the GL context, and the (not thread safe)
-`TransformManager` all belong to the GUI thread.
+Mapviz spins ROS callbacks on a background thread so that message traffic does
+not stall rendering. Rendering, Qt widgets, the OpenGL context, and
+`TransformManager` (which is not thread-safe) all belong to the GUI thread.
 
-`Draw()`, `Paint()`, `Transform()`, and your config-widget slots all run on
-the GUI thread and need no locking. The only work that happens off it is
-message reception — and `Subscribe()` exists so you never have to hand-write
-the thread hop.
+`Draw()`, `Paint()`, `Transform()`, and config-widget slots all run on the GUI
+thread and need no locking. Only message reception runs on the spin thread,
+and `Subscribe()` handles moving received data onto the GUI thread.
 
 ### Subscribing
 
-`Subscribe<MsgT>()` creates the subscription (serviced by the spin thread) and
-delivers each message to a handler that runs on the **GUI thread**, so the
-handler may freely touch buffers, widgets, `GetTransform()`, and config:
+`Subscribe<MsgT>()` creates the subscription on the spin thread and delivers
+each message to a handler on the GUI thread, where it is safe to access
+buffers, widgets, `GetTransform()`, and configuration:
 
 ```cpp
 // my_display_plugin.hpp
@@ -280,17 +277,17 @@ private:
 ```
 
 ```cpp
-// my_display_plugin.cpp — from a topic-edited slot, SelectTopic(), or LoadConfig():
+// my_display_plugin.cpp (from a topic-edited slot, SelectTopic(), or LoadConfig()):
 Subscribe<my_msgs::msg::MyMessage>(
     topic, qos, sub_,
     [this](my_msgs::msg::MyMessage::ConstSharedPtr msg) { handleMessage(msg); });
 ```
 
-The subscription is written into the handle you pass (`sub_`); reset it, or
-call `Subscribe()` again, to unsubscribe. No `Q_DECLARE_METATYPE`,
-`qRegisterMetaType`, signal, or `connect` is required — the marshaling is
-handled internally, and messages are carried as `ConstSharedPtr` so the hop is
-just a pointer copy. `OdometryPlugin` is a minimal example.
+The subscription is stored in `sub_`; reset it or call `Subscribe()` again to
+unsubscribe. No `Q_DECLARE_METATYPE`, `qRegisterMetaType`, Qt signal, or
+`connect` call is needed. Marshaling is handled internally, and messages are
+passed as `ConstSharedPtr` so queuing only copies a shared pointer.
+`OdometryPlugin` is a minimal example.
 
 ### Decoding off the GUI thread
 
@@ -305,30 +302,30 @@ Subscribe<sensor_msgs::msg::PointCloud2, Scan>(
     [this](std::shared_ptr<Scan> scan) { handleScan(scan); });
 ```
 
-`DecodeScan` is a plain **function pointer**, not a lambda or `std::function` —
-it therefore cannot capture, which is what guarantees it can't touch plugin
-state from the spin thread. It must depend only on the message; anything
-configuration-dependent (coloring, tf, widgets) belongs in the GUI-thread
-handler. Because it can't be a normal member function, make it `static`. Its
-returned value is moved into a `shared_ptr` and delivered to your handler.
-`PointCloud2Plugin` is a full example.
+`DecodeScan` is a plain function pointer rather than a lambda or
+`std::function`, so it cannot capture `this` or access plugin state from the
+spin thread. Make it a `static` member function or free function that depends
+only on the message; any configuration-dependent work (coloring, TF lookups,
+widgets) belongs in the GUI-thread handler. Its return value is moved into a
+`std::shared_ptr` and delivered to the handler. `PointCloud2Plugin` is a full
+example.
 
 ### Asserting the thread
 
-`MAPVIZ_ASSERT_GUI_THREAD()` logs an error whenever it is reached off the GUI
-thread (in every build, including Release, unlike a bare `Q_ASSERT`) and
-additionally aborts in debug builds.
+`MAPVIZ_ASSERT_GUI_THREAD()` logs an error if called off the GUI thread (in
+all build types, including Release, unlike `Q_ASSERT`) and aborts in debug
+builds.
 
-You do **not** need it in `Draw()`, `Paint()`, `Transform()`, `LoadConfig()`,
-or `SaveConfig()`: the framework wrappers that reach those overrides
-(`DrawPlugin()`, `PaintPlugin()`, `SetTargetFrame()`, `LoadConfigPlugin()`,
-`SaveConfigPlugin()`) already assert on your behalf, and `Subscribe()` handlers
-are marshaled to the GUI thread for you.
+You do not need it in `Draw()`, `Paint()`, `Transform()`, `LoadConfig()`, or
+`SaveConfig()`: the public wrappers (`DrawPlugin()`, `PaintPlugin()`,
+`SetTargetFrame()`, `LoadConfigPlugin()`, `SaveConfigPlugin()`) already check
+before calling them, and `Subscribe()` handlers are always invoked on the GUI
+thread.
 
-Use it at the top of any *other* entry point that assumes the GUI thread but
-whose caller isn't the mapviz framework — a `QTimer` callback, an
-`eventFilter()`, or a service-client response you hop back to the GUI thread
-yourself:
+Use it at the top of other entry points that assume the GUI thread when the
+caller is not the mapviz framework, such as a `QTimer` slot, an
+`eventFilter()`, or a service response callback after marshaling back to the
+GUI thread:
 
 ```cpp
 void MyDisplayPlugin::onRetryTimer()   // connected to a QTimer::timeout
@@ -341,17 +338,15 @@ void MyDisplayPlugin::onRetryTimer()   // connected to a QTimer::timeout
 Notes:
 
 - The `Print*Helper` methods are safe to call from either thread.
-- `Subscribe()` does not apply backpressure: if your topic can outrun the GUI,
-  coalesce (e.g. keep only the latest message) in your handler.
-- Timers: use a `QTimer` (fires on the GUI thread), not
-  `NodeUnsafe()->create_wall_timer()` (fires on the spin thread) — see
-  `TfFramePlugin`.
-- Create and reset subscriptions from GUI code (topic-edited slots,
+- `Subscribe()` does not apply backpressure. If a topic can outrun the GUI,
+  keep only the latest message or bound the queue in your handler.
+- For periodic work, use a `QTimer` (which fires on the GUI thread) rather
+  than `NodeUnsafe()->create_wall_timer()` (which fires on the spin thread);
+  see `TfFramePlugin`.
+- Create and reset subscriptions from GUI code (topic-edited slots or
   `LoadConfig`), as the built-in plugins do.
-- If you must go around `Subscribe()` — for example `image_transport`, whose
-  subscription factory `Subscribe()` can't wrap — you are back to the manual
-  contract: the callback runs on the spin thread and must only decode and hand
-  off to the GUI thread with a queued Qt signal. Declare the metatype for the
-  carried type with `Q_DECLARE_METATYPE(...)` in your plugin header and
-  `qRegisterMetaType<...>()` in the constructor. `ImagePlugin` is the one
-  in-tree example.
+- For APIs that `Subscribe()` cannot wrap (such as `image_transport`), the
+  callback runs on the spin thread and must only decode the message and emit a
+  queued Qt signal to a slot on the GUI thread. Declare the carried type with
+  `Q_DECLARE_METATYPE(...)` in the header and register it with
+  `qRegisterMetaType<...>()` in the constructor; see `ImagePlugin`.
