@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -65,6 +66,24 @@ DisplaySpec ReadDisplay(const YAML::Node & entry)
 }
 }  // namespace
 
+std::optional<std::string> TryLoadDisplay(const std::function<void()> & load)
+{
+  try {
+    load();
+    return std::nullopt;
+  } catch (const pluginlib::PluginlibException & e) {
+    return std::string("could not be created: ") + e.what();
+  } catch (const YAML::Exception & e) {
+    return std::string("failed with a YAML error: ") + e.what();
+  } catch (const rclcpp::exceptions::RCLError & e) {
+    return std::string("failed with an RCL error: ") + e.what();
+  } catch (const std::exception & e) {
+    return std::string("failed: ") + e.what();
+  } catch (...) {
+    return std::string("failed with an unknown error");
+  }
+}
+
 std::vector<std::string> LoadDisplays(
   const YAML::Node & displays,
   const LoadDisplayFunction & load_display,
@@ -81,25 +100,16 @@ std::vector<std::string> LoadDisplays(
     // Until the entry has been read, all there is to identify it by is its
     // position in the list.
     std::string label = "display " + std::to_string(i + 1);
-    std::string what;
-    try {
-      const DisplaySpec display = ReadDisplay(displays[i]);
-      label = display.type + " (" + display.name + ")";
-      load_display(display);
-      continue;
-    } catch (const pluginlib::PluginlibException & e) {
-      what = std::string("could not be created: ") + e.what();
-    } catch (const YAML::Exception & e) {
-      what = std::string("failed with a YAML error: ") + e.what();
-    } catch (const rclcpp::exceptions::RCLError & e) {
-      what = std::string("failed with an RCL error: ") + e.what();
-    } catch (const std::exception & e) {
-      what = std::string("failed: ") + e.what();
-    } catch (...) {
-      what = "failed with an unknown error";
+    const std::optional<std::string> failure = TryLoadDisplay(
+      [&]() {
+        const DisplaySpec display = ReadDisplay(displays[i]);
+        label = display.type + " (" + display.name + ")";
+        load_display(display);
+      });
+    if (failure) {
+      RCLCPP_ERROR(logger, "%s %s", label.c_str(), failure->c_str());
+      failures.push_back(label);
     }
-    RCLCPP_ERROR(logger, "%s %s", label.c_str(), what.c_str());
-    failures.push_back(label);
   }
   return failures;
 }
