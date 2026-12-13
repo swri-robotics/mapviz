@@ -1,0 +1,23 @@
+---
+title: "Draw Marker"
+description: "Draw points or lines on the map and publish them as a visualization_msgs/Marker."
+image: ""
+details: "Click the map to add a point.  Drag a point to move it, and right-click it to delete it.  The points are kept in the chosen frame, so they move with it.  *Publish Marker* publishes them, replacing any marker published before with the same namespace and ID; with no points it publishes a DELETE, so *Clear* then *Publish Marker* removes the marker.  The topic is latched (transient local), so late subscribers get the last marker."
+parameters:
+  - name: "Frame"
+    description: "Frame the points are kept and published in"
+  - name: "Topic"
+    description: "Topic to publish the marker on"
+  - name: "Type"
+    description: "Shape to publish: Points, Line Strip, Closed Polygon (a line strip whose last point repeats the first), Spheres or Cubes"
+  - name: "Namespace"
+    description: "Marker namespace.  With the ID, it identifies the marker, so publishing again replaces it."
+  - name: "ID"
+    description: "Marker ID"
+  - name: "Color"
+    description: "Marker color"
+  - name: "Alpha"
+    description: "Marker opacity, from 0 to 1"
+  - name: "Scale (m)"
+    description: "Line width for line strips and polygons, or the size of points, spheres and cubes"
+---

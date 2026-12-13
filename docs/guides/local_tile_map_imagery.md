@@ -25,7 +25,7 @@ $ sudo apt install gdal-bin
 ## Get the data
 
 You need a source of geospatial raster data! Specifically a raster format that GDAL [can work with](https://gdal.org/drivers/raster/index.html).
-One example guide is provided [here]({{site.basurl}}/mapviz/guides/imagery_usgs_earth_explorer) for reference only.
+One example guide is provided [here]({{ site.baseurl }}/guides/imagery_usgs_earth_explorer) for reference only.
 
 ## Geo-wrangle the data
 

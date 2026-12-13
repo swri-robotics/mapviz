@@ -188,6 +188,7 @@ MyDisplayPlugin::MyDisplayPlugin()
 
 bool MyDisplayPlugin::Initialize(QOpenGLWidget* canvas)
 {
+  canvas_ = canvas;              // the base class leaves canvas_ null
   canvas->makeCurrent();
   initializeOpenGLFunctions();   // required before any GL call in Draw()
   canvas->doneCurrent();
