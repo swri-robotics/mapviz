@@ -125,14 +125,24 @@
      </property>
     </widget>
    </item>
-   <item row="3" column="0">
+   <item row="3" column="0" colspan="3">
+    <widget class="QCheckBox" name="render_25d">
+     <property name="toolTip">
+      <string>Draws the model in 2.5D, using the 2.5D Lean in the main panel.  Put it after the Tile Map in the display list.</string>
+     </property>
+     <property name="text">
+      <string>2.5D rendering</string>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="0">
     <widget class="QLabel" name="label_status">
      <property name="text">
       <string>Status:</string>
      </property>
     </widget>
    </item>
-   <item row="3" column="1" colspan="2">
+   <item row="4" column="1" colspan="2">
     <widget class="QLabel" name="status">
      <property name="text">
       <string>No source</string>

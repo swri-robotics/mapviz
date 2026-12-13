@@ -98,6 +98,7 @@
 #include <QShortcut>
 #include <QSize>
 #include <QSizePolicy>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QStringAlgorithms>
 #include <QVariant>
@@ -111,6 +112,7 @@
 #include "swri_transform_util/frames.h"
 #include <mapviz/config_item.hpp>
 #include <mapviz/display_loader.hpp>
+#include <mapviz/lean_25d.hpp>
 #include <mapviz/theme.hpp>
 #include <image_transport/image_transport.hpp>
 #include "swri_transform_util/transform.h"
@@ -373,6 +375,11 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
     SIGNAL(valueChanged(double)),
     this,
     SLOT(SetMaxViewScale(double)));
+  connect(
+    ui_.lean_25d,
+    SIGNAL(valueChanged(int)),
+    this,
+    SLOT(SetLean(int)));
 
   connect(recenter_button_, SIGNAL(clicked()), this, SLOT(Recenter()));
   connect(rec_button_, SIGNAL(toggled(bool)), this, SLOT(ToggleRecord(bool)));
@@ -1015,6 +1022,9 @@ void Mapviz::Open(const std::string & filename)
       canvas_->SetBackground(background_);
     }
 
+    // Before the displays, so those drawn in 2.5D start with it.
+    ui_.lean_25d->setValue(static_cast<int>(std::lround(LeanFromConfig(doc) * 100.0)));
+
     if (doc["displays"]) {
       // Each display loads on its own, so one that fails, for whatever
       // reason, doesn't keep the rest of the config from loading.  A display
@@ -1100,6 +1110,7 @@ void Mapviz::Save(const std::string & filename)
       << YAML::Value
       << ui_.uselatesttransforms->isChecked();
   out << YAML::Key << "background" << YAML::Value << background_.name().toStdString();
+  out << YAML::Key << "lean_25d" << YAML::Value << canvas_->Lean();
   std::string image_transport;
   if (node_->get_parameter(IMAGE_TRANSPORT_PARAM, image_transport)) {
     out << YAML::Key << IMAGE_TRANSPORT_PARAM << YAML::Value << image_transport;
@@ -2020,6 +2031,11 @@ void Mapviz::SetMaxViewScale(double scale)
 {
   ui_.min_view_scale->setMaximum(scale);
   canvas_->SetMaxViewScale(static_cast<float>(scale));
+}
+
+void Mapviz::SetLean(int percent)
+{
+  canvas_->SetLean(percent / 100.0);
 }
 
 void Mapviz::SelectBackgroundColor(const QColor & color)

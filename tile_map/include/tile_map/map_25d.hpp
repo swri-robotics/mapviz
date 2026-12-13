@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/lean_25d.hpp>
 #include <tile_map/building_layer.hpp>
 #include <tile_map/elevation_set.hpp>
 #include <tile_map/local_terrain_view.hpp>
@@ -133,7 +134,15 @@ public:
 
   /// How far the top of a building or tree moves up the screen per meter of
   /// height (0 draws them flat).
-  void SetLean(double lean) {lean_ = lean;}
+  /// The lean decides how far outside the view tall things can reach into it,
+  /// so a new lean also makes a new cull area.
+  void SetLean(double lean)
+  {
+    if (lean != lean_) {
+      lean_ = lean;
+      cull_.reset();
+    }
+  }
   double Lean() const {return lean_;}
 
   /// Where building data comes from, and what that needs.
@@ -234,7 +243,7 @@ private:
   TreeLayer trees_;
   bool trees_enabled_ = true;
   TreeSource tree_source_ = TreeSource::Imagery;
-  double lean_ = 0.6;
+  double lean_ = mapviz::DEFAULT_LEAN;
   bool imagery_textures_ = true;
   std::vector<ImageryTile> drawn_tiles_;
   uint64_t drawn_tiles_revision_ = 0;

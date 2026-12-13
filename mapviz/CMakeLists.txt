@@ -165,6 +165,7 @@ set(SRC_FILES
   src/color_button.cpp
   src/config_item.cpp
   src/display_loader.cpp
+  src/lean_25d.cpp
   src/${PROJECT_NAME}_application.cpp
   src/map_canvas.cpp
   src/select_frame_dialog.cpp
@@ -352,6 +353,17 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_select_service_dialog)
     target_link_libraries(test_select_service_dialog ${PROJECT_NAME}_core)
+  endif()
+
+  ament_add_gtest(test_lean_25d test/test_lean_25d.cpp)
+  if(TARGET test_lean_25d)
+    target_link_libraries(test_lean_25d ${PROJECT_NAME}_core)
+  endif()
+
+  ament_add_gtest(test_map_canvas_lean test/test_map_canvas_lean.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_map_canvas_lean)
+    target_link_libraries(test_map_canvas_lean ${PROJECT_NAME}_core)
   endif()
 
   ament_add_gtest(test_display_loader test/test_display_loader.cpp)

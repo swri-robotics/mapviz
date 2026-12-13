@@ -3,7 +3,7 @@ title: "Tile Map"
 description: "Projects a geo-referenced multi-resolution tile map into the scene. Built-in sources include Carto, OpenStreetMap, Stamen (via Stadia Maps), USGS Satellite, and Bing Maps, and custom or local WMTS tile servers can also be configured. Downloaded tiles are cached on disk for offline use."
 image: "satellite.png"
 details: |
-  **2.5D rendering.** Checking *2.5D rendering* adds depth cues to the map while keeping an orthographic top-down projection, so all other displays remain aligned with it. Steep ground is shaded darker using elevation data from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Buildings and trees are extruded upward on screen in proportion to their height. Because shading is uniform rather than directional and nothing casts shadows, the map looks consistent at any rotation. Buildings and trees appear when zoomed in to 3 m/px and 1.5 m/px respectively. Building outlines and heights come from [OpenStreetMap](https://www.openstreetmap.org/) via the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) or from Stadia Maps vector tiles; downloaded areas are cached on disk for 30 days. Trees are detected from aerial imagery or loaded from woods and individual trees mapped in OpenStreetMap. Roofs and treetops can be textured with the map imagery.
+  **2.5D rendering.** Checking *2.5D rendering* adds depth cues to the map while keeping an orthographic top-down projection, so all other displays remain aligned with it. Steep ground is shaded darker using elevation data from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Buildings and trees are extruded upward on screen in proportion to their height, by the shared **2.5D Lean** setting in the main panel (see [Usage](/mapviz/usage/)). Because shading is uniform rather than directional and nothing casts shadows, the map looks consistent at any rotation. Buildings and trees appear when zoomed in to 3 m/px and 1.5 m/px respectively. Building outlines and heights come from [OpenStreetMap](https://www.openstreetmap.org/) via the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) or from Stadia Maps vector tiles; downloaded areas are cached on disk for 30 days. Trees are detected from aerial imagery or loaded from woods and individual trees mapped in OpenStreetMap. Roofs and treetops can be textured with the map imagery.
 
   ![Tile Map with 2.5D rendering, showing satellite imagery with extruded trees and buildings](/mapviz/assets/images/mapviz.png)
 
@@ -52,7 +52,7 @@ parameters:
   - name: "Textures"
     description: "Textures roofs and treetops with the underlying map imagery instead of solid colors, falling back to solid colors until imagery loads (config key: `imagery_textures`)."
   - name: "Lean"
-    description: "Vertical screen offset of building and tree tops as a percentage of their height (config key: `lean`, where `1.0` is 100%)."
+    description: "Set by **2.5D Lean** in the main panel, which all 2.5D displays share. A `lean` key saved in this display's config by an older mapviz is read into that setting when the config is opened."
   - name: "Topographic map"
     description: "Draws elevation contour lines over the map (off by default). Reveals the contour options below, stored under `topographic` in the config."
   - name: "Interval"

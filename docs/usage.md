@@ -93,6 +93,7 @@ Mapviz advertises the `add_mapviz_display` service (`mapviz_interfaces/srv/AddMa
 ### Display Panel and Menus
 
 - **Configuration files**: Use **File > Open Config** and **File > Save Config** to load and save `.mvc` files. Drag displays in the list to change their draw order, or pin/auto-hide the configuration dock to maximize canvas space.
+- **2.5D Lean**: How far displays drawn in 2.5D shift a point up the screen, as a percentage of its height (0 to 200%, default 60%). All 2.5D displays share this setting, so buildings, trees, and robot models line up. It is saved as `lean_25d` in the config; a config without `lean_25d` takes the value from the `lean` setting of its first Tile Map display.
 - **Topic QoS**: Clicking **Select** next to a topic field opens the topic picker, where you can adjust QoS settings (reliability, durability, and history depth) for subscriptions that do not match the default QoS.
 - **View options**: The **View** menu controls the UI **Theme** (`System`, `Light`, `Dark`), **Default Image Transport**, **Fix Orientation**, **Rotate 90°**, **Enable Antialiasing**, **Clear History**, and fixed canvas sizes (**Force 720p**, **Force 480p**, **Resizable**).
 

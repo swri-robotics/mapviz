@@ -350,3 +350,61 @@ Notes:
   queued Qt signal to a slot on the GUI thread. Declare the carried type with
   `Q_DECLARE_METATYPE(...)` in the header and register it with
   `qRegisterMetaType<...>()` in the constructor; see `ImagePlugin`.
+
+## Drawing in 2.5D
+
+A display can draw geometry with height, as the Tile Map's 2.5D rendering does
+for buildings and trees. The view stays top-down, so flat displays still line
+up: a point `h` meters above the ground is drawn `lean * h` meters up the
+screen, regardless of map rotation. The lean is a single setting, **2.5D
+Lean** in the main panel, shared by every 2.5D display.
+
+`mapviz/lean_25d.hpp` provides:
+
+- `MapCanvas::Lean()`, the current lean. The canvas emits `LeanChanged()` and
+  redraws when it changes, so reading it in `Draw()` is enough. Get the canvas
+  with `dynamic_cast<mapviz::MapCanvas *>(canvas_)`, and fall back to
+  `mapviz::DEFAULT_LEAN` when the cast fails, as it does in headless tests.
+- `CurrentScreenUp(&up)`, the direction that is up on the screen in the frame
+  being drawn, from the current projection and modelview matrices. (The canvas
+  rotates the view in the projection matrix, so the modelview alone isn't
+  enough.)
+- `LeanMatrix(up, lean, matrix)`, the matrix to multiply onto the modelview.
+  It shifts each vertex `lean * z` up the screen and sets its depth from `z`,
+  so higher points are drawn in front.
+
+Store each vertex's height above the ground in `z`, and draw with the depth
+test on:
+
+```cpp
+void MyDisplayPlugin::Draw(double x, double y, double scale)
+{
+  const auto * map_canvas = dynamic_cast<const mapviz::MapCanvas *>(canvas_);
+  const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
+
+  tf2::Vector3 up;
+  if (!mapviz::CurrentScreenUp(&up)) {
+    return;
+  }
+  GLdouble lean_matrix[16];
+  mapviz::LeanMatrix(up, lean, lean_matrix);
+
+  glPushAttrib(GL_DEPTH_BUFFER_BIT | GL_ENABLE_BIT);
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  glMultMatrixd(lean_matrix);
+  glEnable(GL_DEPTH_TEST);
+  glDepthFunc(GL_LEQUAL);
+  // ... draw triangles with x, y on the ground and z = height in meters
+  glPopMatrix();
+  glPopAttrib();
+}
+```
+
+In this view a higher point is always nearer the viewer along any line of
+sight, so the depth test alone decides what is in front. The canvas clears the
+depth buffer each frame, and `DEPTH_PER_METER` keeps heights up to 500 m inside
+the canvas's depth range. 2.5D displays that use the depth test hide each
+other correctly in any display order. Displays drawn without it, such as the
+Tile Map's imagery, cover everything drawn before them, so put 2.5D displays
+after them in the display list.

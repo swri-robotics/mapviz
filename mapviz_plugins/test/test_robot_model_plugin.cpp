@@ -27,20 +27,51 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QColor>
+#include <yaml-cpp/yaml.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <mapviz_plugins/robot_model_plugin.hpp>
+#include <tf2/LinearMath/Vector3.hpp>
 
 namespace mapviz_plugins
 {
 class RobotModelPluginTest : public ::testing::Test
 {
 protected:
+  using LinkGeometry = RobotModelPlugin::LinkGeometry;
+  using Model25d = RobotModelPlugin::Model25d;
+
+  static void ParseUrdf(RobotModelPlugin & plugin, const std::string & xml)
+  {
+    plugin.parseUrdf(xml);
+  }
+
+  static std::vector<LinkGeometry> Geometries(const RobotModelPlugin & plugin)
+  {
+    return plugin.geometries_;
+  }
+
+  static LinkGeometry::MeshFace Face(
+    const tf2::Vector3 & a, const tf2::Vector3 & b, const tf2::Vector3 & c,
+    float brightness = 1.0f)
+  {
+    LinkGeometry::MeshFace face;
+    face.verts = {a, b, c};
+    face.brightness = {brightness, brightness, brightness};
+    face.uvs = {{{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}}};
+    return face;
+  }
+
   /// Starts a bake thread that is still running when the test continues.
   static void StartBake(RobotModelPlugin & plugin, std::atomic_bool & finished)
   {
@@ -64,6 +95,130 @@ TEST_F(RobotModelPluginTest, DestroyingItWaitsForTheBakeThread)
   StartBake(*plugin, finished);
   plugin.reset();
   EXPECT_TRUE(finished);
+}
+
+namespace
+{
+const char kBoxUrdf[] =
+  "<robot name='box'>"
+  "  <link name='base_link'>"
+  "    <visual>"
+  "      <origin xyz='0 0 0.5'/>"
+  "      <geometry><box size='2 1 1'/></geometry>"
+  "      <material name='red'><color rgba='1 0 0 1'/></material>"
+  "    </visual>"
+  "  </link>"
+  "</robot>";
+
+size_t CountFacesUp(const std::vector<mapviz_plugins::RobotModelPlugin::LinkGeometry> & geoms)
+{
+  size_t count = 0;
+  for (const auto & geom : geoms) {
+    for (const auto & face : geom.mesh_faces) {
+      count += face.faces_up ? 1 : 0;
+    }
+  }
+  return count;
+}
+}  // namespace
+
+TEST_F(RobotModelPluginTest, KeepsEveryFaceAndMarksTheOnesFacingUp)
+{
+  // 2.5D shows the sides of a model, so the loader keeps them; the top-down
+  // view still draws only the faces seen from straight above.
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, kBoxUrdf);
+  const auto geoms = Geometries(plugin);
+  ASSERT_EQ(1u, geoms.size());
+  EXPECT_EQ(12u, geoms[0].mesh_faces.size());
+  EXPECT_EQ(2u, CountFacesUp(geoms));
+}
+
+TEST_F(RobotModelPluginTest, Model25dKeepsHeightsAndShading)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, kBoxUrdf);
+  const Model25d model = mapviz_plugins::RobotModelPlugin::BuildModel25d(Geometries(plugin));
+
+  ASSERT_EQ(36u, model.vertices.size());
+  ASSERT_EQ(1u, model.batches.size());
+  EXPECT_EQ(nullptr, model.batches[0].texture);
+  EXPECT_EQ(0u, model.batches[0].first);
+  EXPECT_EQ(36u, model.batches[0].count);
+  // The box sits on the root link's origin, 1 m tall; its top corners are
+  // the farthest from the root link, which allows for the robot tipping.
+  EXPECT_DOUBLE_EQ(0.0, model.min_z);
+  EXPECT_DOUBLE_EQ(1.0, model.max_z);
+  EXPECT_NEAR(std::sqrt(1.0 * 1.0 + 0.5 * 0.5 + 1.0 * 1.0), model.radius, 1e-9);
+
+  // Red, lit fully on top and dimmer on the sides.
+  int top = 0;
+  int side = 0;
+  for (const auto & vertex : model.vertices) {
+    EXPECT_EQ(0, vertex.rgba[1]);
+    EXPECT_EQ(0, vertex.rgba[2]);
+    EXPECT_EQ(255, vertex.rgba[3]);
+    top += vertex.rgba[0] == 255 ? 1 : 0;
+    side += vertex.rgba[0] < 255 ? 1 : 0;
+  }
+  EXPECT_EQ(6, top);
+  EXPECT_EQ(30, side);
+}
+
+TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
+{
+  auto texture = std::make_shared<mapviz_plugins::RobotModelPlugin::TextureData>();
+  texture->width = 1;
+  texture->height = 1;
+  texture->rgb_data = {255, 255, 255};
+
+  LinkGeometry plain;
+  plain.color = QColor(0, 0, 255);
+  plain.mesh_faces.push_back(
+    Face({0, 0, -2}, {1, 0, -2}, {0, 1, -2}, 0.5f));
+
+  LinkGeometry textured;
+  textured.texture_data = texture;
+  auto face = Face({0, 0, 3}, {1, 0, 3}, {0, 1, 3});
+  face.use_texture = true;
+  textured.mesh_faces.push_back(face);
+  textured.mesh_faces.push_back(Face({0, 0, 1}, {1, 0, 1}, {0, 1, 1}));
+
+  const Model25d model =
+    mapviz_plugins::RobotModelPlugin::BuildModel25d({textured, plain});
+
+  // Plain colors first, then one run per texture.
+  ASSERT_EQ(2u, model.batches.size());
+  EXPECT_EQ(nullptr, model.batches[0].texture);
+  EXPECT_EQ(6u, model.batches[0].count);
+  EXPECT_EQ(texture, model.batches[1].texture);
+  EXPECT_EQ(6u, model.batches[1].first);
+  EXPECT_EQ(3u, model.batches[1].count);
+  EXPECT_FLOAT_EQ(1.0f, model.vertices[7].u);
+  EXPECT_DOUBLE_EQ(-2.0, model.min_z);
+  EXPECT_DOUBLE_EQ(3.0, model.max_z);
+  // The plain face's blue is shaded by its brightness.
+  EXPECT_EQ(128, model.vertices[3].rgba[2]);
+}
+
+TEST_F(RobotModelPluginTest, Model25dOfNothingIsEmpty)
+{
+  const Model25d model = mapviz_plugins::RobotModelPlugin::BuildModel25d({});
+  EXPECT_TRUE(model.vertices.empty());
+  EXPECT_TRUE(model.batches.empty());
+}
+
+TEST_F(RobotModelPluginTest, Render25dIsOffByDefault)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.LoadConfigPlugin(YAML::Load("source_type: 1\nalpha: 1.0\n"), "");
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  const YAML::Node saved = YAML::Load(emitter.c_str());
+  ASSERT_TRUE(saved["render_25d"]);
+  EXPECT_FALSE(saved["render_25d"].as<bool>());
 }
 
 int main(int argc, char ** argv)

@@ -31,6 +31,7 @@
 
 #include <QColor>
 #include <QObject>
+#include <QOpenGLBuffer>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOffscreenSurface>
@@ -38,6 +39,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -49,6 +51,7 @@
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <tf2/LinearMath/Transform.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include "ui_robot_model_config.h"  // NOLINT(build/include_subdir)
 
@@ -81,6 +84,9 @@ public:
       std::array<float, 3> brightness;         // per-vertex Lambert [0,1]
       std::array<std::array<float, 2>, 3> uvs;  // per-vertex UV (u, v); v=0 is image top
       bool use_texture{false};
+      // Whether it faces up, seen from straight above (counterclockwise when
+      // projected onto the ground).  The top-down view draws only these.
+      bool faces_up{true};
       QColor color;  // flat color when !use_texture; tint when use_texture
     };
 
@@ -92,6 +98,37 @@ public:
     std::vector<MeshFace> mesh_faces;
     std::shared_ptr<TextureData> texture_data;  // null if no texture
   };
+
+  /// One corner of a triangle drawn in 2.5D: position in the root-link frame,
+  /// texture coordinates, and color with its shading.
+  struct Vertex25d
+  {
+    float x, y, z;
+    float u, v;
+    std::array<uint8_t, 4> rgba;
+  };
+
+  /// A run of triangles drawn with one texture, or none.
+  struct Batch25d
+  {
+    std::shared_ptr<TextureData> texture;  // null for plain colors
+    size_t first{0};
+    size_t count{0};
+  };
+
+  /// The whole model, ready to draw in 2.5D.
+  struct Model25d
+  {
+    std::vector<Vertex25d> vertices;
+    std::vector<Batch25d> batches;
+    double min_z{0.0};   // lowest point, which is put on the ground
+    double max_z{0.0};
+    double radius{0.0};  // farthest point from the root link, in any direction
+  };
+
+  /// Builds the 2.5D model from the link geometry.  Every face is kept, since
+  /// leaning shows the sides too.
+  static Model25d BuildModel25d(const std::vector<LinkGeometry> & geoms);
 
   RobotModelPlugin();
   ~RobotModelPlugin() override;
@@ -120,6 +157,7 @@ protected Q_SLOTS:
   void SourceChanged(int index);
   void BrowseFile();
   void FileEdited();
+  void Render25dToggled();
 
 private:
   struct BakeResult
@@ -141,6 +179,13 @@ private:
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDescription(const std_msgs::msg::String::ConstSharedPtr description);
   void parseUrdf(const std::string & xml);
+  /// Draws the model in 2.5D, with the canvas's lean.  Needs the GL context.
+  void Draw25d(double x, double y, double scale);
+  /// Frees the top-down image, which 2.5D doesn't use.  Needs the GL context.
+  void FreeBakedImage();
+  /// Frees the GL textures of URDF textures no longer used.  Needs the GL
+  /// context.
+  void FreeRetiredTextures();
   void rebakeRaster(
     const std::vector<LinkGeometry> & geoms, double scale,
     int canvas_max_dim, bool off_screen);
@@ -168,6 +213,18 @@ private:
   bool baked_at_cap_{false};
   std::array<std::pair<double, double>, 4> drawn_quad_corners_;
   bool drawn_quad_valid_{false};
+
+  // 2.5D (main thread only, except as noted):
+  tf2::Transform root_transform_;     // root link in the target frame; geometry_mutex_
+  bool root_transform_valid_{false};  // geometry_mutex_
+  bool model_25d_dirty_{true};        // geometry_mutex_
+  Model25d model_25d_;
+  bool upload_25d_{false};
+  QOpenGLBuffer buffer_25d_{QOpenGLBuffer::VertexBuffer};
+
+  // GL textures of URDF textures from a replaced description, freed on the
+  // next frame (geometry_mutex_).
+  std::vector<GLuint> retired_textures_;
 
   // Background bake coordination:
   std::mutex bake_result_mutex_;

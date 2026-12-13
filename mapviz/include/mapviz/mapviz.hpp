@@ -149,6 +149,7 @@ public Q_SLOTS:
   void SelectBackgroundColor(const QColor & color);
   void SetMinViewScale(double scale);
   void SetMaxViewScale(double scale);
+  void SetLean(int percent);
   void SetCaptureDirectory();
   void Hover(double x, double y, double scale);
   void Recenter();

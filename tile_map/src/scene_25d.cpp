@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "swri_math_util/constants.h"
+#include <mapviz/lean_25d.hpp>
 #include <tile_map/tile_source.hpp>
 
 namespace tile_map
@@ -470,19 +471,6 @@ void Batch25d::AddCrown(const ProjectedCrown & crown)
   }
 }
 
-void LeanMatrix(const tf2::Vector3 & up, double lean, double matrix[16])
-{
-  // Column major: x' = x + up.x * lean * z, y' = y + up.y * lean * z, and
-  // z' = DEPTH_PER_METER * z, which mapviz's projection turns into a smaller
-  // depth (nearer) the higher the point.
-  const double values[16] = {
-    1.0, 0.0, 0.0, 0.0,
-    0.0, 1.0, 0.0, 0.0,
-    up.x() * lean, up.y() * lean, DEPTH_PER_METER, 0.0,
-    0.0, 0.0, 0.0, 1.0};
-  std::copy(values, values + 16, matrix);
-}
-
 // ---------------------------------------------------------------------------
 // Renderer25d
 
@@ -595,18 +583,15 @@ void Renderer25d::Draw(double lean)
   }
   InitializeGl();
 
-  // "Up" on screen in the frame being drawn, from the modelview matrix
-  // (column major), so the lean follows the screen however it is turned.
-  GLdouble modelview[16];
-  glGetDoublev(GL_MODELVIEW_MATRIX, modelview);
-  tf2::Vector3 up(modelview[1], modelview[5], 0.0);
-  if (up.length() < 1e-9) {
+  // "Up" on screen in the frame being drawn, so the lean follows the screen
+  // however it is turned.
+  tf2::Vector3 up;
+  if (!mapviz::CurrentScreenUp(&up)) {
     return;
   }
-  up.normalize();
 
   GLdouble lean_matrix[16];
-  LeanMatrix(up, lean, lean_matrix);
+  mapviz::LeanMatrix(up, lean, lean_matrix);
   GLint depth_function = GL_LESS;
   glGetIntegerv(GL_DEPTH_FUNC, &depth_function);
   const GLboolean depth_test = glIsEnabled(GL_DEPTH_TEST);

@@ -136,7 +136,7 @@ private:
  *
  * The view stays top-down: a point h meters above the ground is drawn
  * h * lean meters up the screen.  The batch keeps each vertex on the ground
- * in x and y and its height in z; LeanMatrix() does the rest when drawing,
+ * in x and y and its height in z; mapviz::LeanMatrix() does the rest when drawing,
  * and the depth test sorts out what is in front, so the triangles don't
  * depend on which way the screen is turned or on the lean.
  *
@@ -220,19 +220,6 @@ private:
   const ImageryAtlas * atlas_ = nullptr;
   double scale_ = 0.1;
 };
-
-/// Depth given to each meter of height, so higher points are drawn in front.
-/// It keeps heights up to 500 m inside mapviz's -0.5..0.5 depth range.
-constexpr double DEPTH_PER_METER = 0.0008;
-
-/**
- * The matrix (column major, for glMultMatrixd) that draws a batch: it moves
- * each vertex lean * z up the screen, along `up` in the frame being drawn,
- * and sets its depth from z so that higher points are in front.  In this
- * view, of two points on the same line of sight the higher one is always the
- * nearer, which is what makes depth alone enough to draw them in order.
- */
-void LeanMatrix(const tf2::Vector3 & up, double lean, double matrix[16]);
 
 /// One vertex as uploaded: position, texture coordinates, color.
 struct GpuVertex25d

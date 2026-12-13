@@ -157,6 +157,7 @@ target_include_directories(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
   ${TILE_MAP_QT_LIBRARIES}
+  ${mapviz_TARGETS}
   rclcpp::rclcpp
   ${swri_transform_util_TARGETS}
   tf2::tf2)
