@@ -174,6 +174,7 @@ public:
       meas_transform_.start();
       Transform();
       meas_transform_.stop();
+      transformed_for_paint_ = true;
 
       meas_draw_.start();
       Draw(x, y, scale);
@@ -185,9 +186,14 @@ public:
   {
     MAPVIZ_ASSERT_GUI_THREAD();
     if (visible_ && initialized_) {
-      meas_transform_.start();
-      Transform();
-      meas_transform_.stop();
+      // The canvas paints right after drawing, so the transform DrawPlugin()
+      // just made is still current.
+      if (!transformed_for_paint_) {
+        meas_transform_.start();
+        Transform();
+        meas_transform_.stop();
+      }
+      transformed_for_paint_ = false;
 
       meas_paint_.start();
       Paint(painter, x, y, scale);
@@ -512,6 +518,8 @@ protected:
 
   bool initialized_;
   bool visible_;
+  // Set by DrawPlugin() for the PaintPlugin() that follows it in a frame.
+  bool transformed_for_paint_ = false;
 
   QOpenGLWidget * canvas_;
   IconWidget * icon_;

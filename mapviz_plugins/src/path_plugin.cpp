@@ -182,16 +182,10 @@ bool PathPlugin::Initialize(QOpenGLWidget * canvas)
 
 void PathPlugin::Draw(double /*x*/, double /*y*/, double scale)
 {
-  bool lines;
-  bool points;
-  QColor old_color = ui_.path_color->color();
-  QColor color = old_color.darker(200);
-  SetDrawStyle(LINES);
-  lines = DrawPoints(scale);
-  SetColor(color);
-  SetDrawStyle(POINTS);
-  points = DrawPoints(scale);
-  SetColor(old_color);
+  // The path is drawn as lines, with its points marked in a darker color.
+  const QColor color = ui_.path_color->color();
+  const bool lines = DrawPointsAs(scale, LINES, color);
+  const bool points = DrawPointsAs(scale, POINTS, color.darker(200));
   if (lines && points) {
     PrintInfo("OK");
   }

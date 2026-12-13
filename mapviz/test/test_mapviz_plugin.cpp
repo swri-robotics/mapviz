@@ -28,6 +28,8 @@
 
 #include <gtest/gtest.h>
 #include <QCoreApplication>
+#include <QImage>
+#include <QPainter>
 #include <yaml-cpp/yaml.h>
 
 #include <functional>
@@ -65,6 +67,29 @@ protected:
   void LoadConfig(const YAML::Node &, const std::string &) override {}
   void SaveConfig(YAML::Emitter &, const std::string &) override {}
 };
+
+/// Counts how often it is transformed, and paints as well as draws.
+class CountingPlugin : public TestPlugin
+{
+public:
+  CountingPlugin() {initialized_ = true;}
+
+  bool SupportsPainting() override {return true;}
+
+  int transforms = 0;
+
+protected:
+  void Transform() override {transforms++;}
+};
+
+/// Draws and paints @p plugin as the map canvas does each frame.
+void Frame(mapviz::MapvizPlugin & plugin)
+{
+  plugin.DrawPlugin(0.0, 0.0, 1.0);
+  QImage image(4, 4, QImage::Format_ARGB32);
+  QPainter painter(&image);
+  plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
+}
 
 /// A profile where every persisted field differs from rmw_qos_profile_default,
 /// so a field that is dropped anywhere shows up as a mismatch.
@@ -217,6 +242,26 @@ TEST(TrimString, HandlesEmptyAndBlankStrings)
   EXPECT_EQ("", plugin.TrimString(" \t\n "));
   EXPECT_EQ("x", plugin.TrimString(" x"));
   EXPECT_EQ("x", plugin.TrimString("x "));
+}
+
+TEST(DrawAndPaint, TransformsOncePerFrame)
+{
+  // Painting used to transform again right after drawing had (#1026).
+  CountingPlugin plugin;
+  Frame(plugin);
+  EXPECT_EQ(1, plugin.transforms);
+  Frame(plugin);
+  EXPECT_EQ(2, plugin.transforms);
+}
+
+TEST(DrawAndPaint, PaintingAloneStillTransforms)
+{
+  CountingPlugin plugin;
+  QImage image(4, 4, QImage::Format_ARGB32);
+  QPainter painter(&image);
+  plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
+  plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
+  EXPECT_EQ(2, plugin.transforms);
 }
 
 int main(int argc, char ** argv)
