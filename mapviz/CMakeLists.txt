@@ -325,6 +325,15 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(std_msgs REQUIRED)
 
+  # A package that uses this one has to configure against an OpenCV with only
+  # the core module, since that's all the exported targets link publicly.
+  ament_add_test(test_extras_opencv_core
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    COMMAND ${CMAKE_COMMAND}
+      -DEXTRAS_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/${PROJECT_NAME}-extras.cmake
+      -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_extras_opencv_core
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/test_extras_opencv_core.cmake)
+
   ament_add_gtest(test_${PROJECT_NAME}_plugin test/test_${PROJECT_NAME}_plugin.cpp)
   if(TARGET test_${PROJECT_NAME}_plugin)
     # ament_add_gtest() already used the plain signature on this target.
