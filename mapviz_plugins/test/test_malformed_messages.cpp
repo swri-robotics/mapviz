@@ -180,6 +180,12 @@ protected:
 
   bool HasGrid() const {return static_cast<bool>(plugin_.grid_);}
 
+  /// The side of the shown grid's texture.
+  size_t TextureSize() const {return plugin_.texture_size_;}
+
+  /// Stands in for a GPU that takes textures up to @p size cells across.
+  void SetMaxTextureSize(size_t size) {plugin_.max_texture_size_ = size;}
+
   /// The value of a cell as it will be drawn.
   int Cell(size_t col, size_t row) const
   {
@@ -363,6 +369,27 @@ TEST_F(OccupancyGridPluginTest, KeepsTheLastGoodGridWhenAGridIsRejected)
 
   ASSERT_TRUE(HasGrid());
   EXPECT_EQ(0, Cell(3, 3));
+}
+
+TEST_F(OccupancyGridPluginTest, RejectsAGridTooBigForTheGpu)
+{
+  // A side over 16384 cells needs a 32768 cell texture, whose color buffer
+  // size wrapped to 0 in 32 bits and was then written past (#1028).
+  Receive(Grid(20000, 1));
+  EXPECT_FALSE(HasGrid());
+}
+
+TEST_F(OccupancyGridPluginTest, KeepsTheLastGoodGridWhenAGridIsTooBig)
+{
+  SetMaxTextureSize(64);
+  Receive(Grid(4, 4));
+  Receive(Grid(65, 1));
+  ASSERT_TRUE(HasGrid());
+  EXPECT_EQ(4u, TextureSize());
+
+  // As large as the GPU takes is fine.
+  Receive(Grid(64, 1));
+  EXPECT_EQ(64u, TextureSize());
 }
 
 TEST_F(OccupancyGridPluginTest, AppliesAnUpdate)

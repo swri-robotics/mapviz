@@ -40,7 +40,7 @@
 
 // C++ standard libraries
 #include <array>
-#include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -127,7 +127,10 @@ private:
   float texture_x_, texture_y_;
   std::vector<uchar> raw_buffer_;
   std::vector<uchar> color_buffer_;
-  uint32_t texture_size_;
+  size_t texture_size_;
+  /// The largest texture side the GPU takes; Initialize() asks it.  16384 is
+  /// a common limit.
+  size_t max_texture_size_ = 16384;
 
   Palette map_palette_;
   Palette costmap_palette_;
