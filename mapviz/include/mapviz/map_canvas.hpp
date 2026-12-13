@@ -58,6 +58,7 @@
 #include <tf2/transform_datatypes.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>  // IWYU pragma: keep
 #include <tf2_ros/transform_listener.hpp>  // IWYU pragma: keep
+#include <mapviz/lean_25d.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <tf2/LinearMath/Transform.hpp>
 #include <tf2_ros/buffer.hpp>
@@ -136,6 +137,16 @@ public:
   }
 
   /**
+   * How far displays drawn in 2.5D move things up the screen, as a fraction
+   * of their height: one setting shared by all of them.  See lean_25d.hpp.
+   */
+  double Lean() const {return lean_;}
+
+  // Set the lean, clamped to 0..MAX_LEAN.  A value that isn't finite is
+  // ignored.  Emits LeanChanged() and redraws if it changes.
+  void SetLean(double lean);
+
+  /**
    * The size of a captured frame, in device pixels, which differ from the
    * widget's size on a scaled screen.
    */
@@ -146,6 +157,7 @@ public:
 
 Q_SIGNALS:
   void Hover(double x, double y, double scale);
+  void LeanChanged(double lean);
 
 public Q_SLOTS:
   void setFrameRate(const double fps);
@@ -178,6 +190,7 @@ protected:
   QTimer frame_rate_timer_;
 
   QColor bg_color_;
+  double lean_ = DEFAULT_LEAN;
 
   Qt::MouseButton mouse_button_;
   bool mouse_pressed_;

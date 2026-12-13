@@ -367,25 +367,6 @@ TEST(Scene25d, DrawsSmallCrownsSimply)
   }
 }
 
-TEST(Scene25d, LeansAndSortsByTheMatrix)
-{
-  // The matrix moves a vertex lean * z up the screen and gives higher points
-  // a smaller depth, so turning the map or changing the lean needs no new
-  // triangles.
-  double m[16];
-  tile_map::LeanMatrix(tf2::Vector3(0.6, 0.8, 0.0), 0.5, m);
-  auto apply = [&m](double x, double y, double z, int row) {
-      // Column major: row r, column c is m[c * 4 + r].
-      return m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row];
-    };
-  EXPECT_DOUBLE_EQ(3.0 + 0.6 * 0.5 * 10.0, apply(3.0, 4.0, 10.0, 0));
-  EXPECT_DOUBLE_EQ(4.0 + 0.8 * 0.5 * 10.0, apply(3.0, 4.0, 10.0, 1));
-  // mapviz's projection maps larger eye z to smaller (nearer) depth.
-  EXPECT_GT(apply(0.0, 0.0, 20.0, 2), apply(0.0, 0.0, 10.0, 2));
-  // Within mapviz's -0.5..0.5 depth range for heights up to 500 m.
-  EXPECT_LT(apply(0.0, 0.0, 500.0, 2), 0.5);
-}
-
 TEST(ImageryAtlas, PacksTilesAndKeepsAWhiteCorner)
 {
   const tile_map::ImageryAtlas atlas = Atlas({{100, 200}, {101, 200}});

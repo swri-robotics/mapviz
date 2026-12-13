@@ -255,6 +255,38 @@
           </property>
          </widget>
         </item>
+        <item row="7" column="0">
+         <widget class="QLabel" name="label_lean_25d">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="text">
+           <string>2.5D Lean:</string>
+          </property>
+         </widget>
+        </item>
+        <item row="7" column="1" colspan="2">
+         <widget class="QSpinBox" name="lean_25d">
+          <property name="toolTip">
+           <string>How far displays drawn in 2.5D shift a point up the screen, as a percentage of its height.  All 2.5D displays share it.</string>
+          </property>
+          <property name="suffix">
+           <string> %</string>
+          </property>
+          <property name="maximum">
+           <number>200</number>
+          </property>
+          <property name="singleStep">
+           <number>10</number>
+          </property>
+          <property name="value">
+           <number>60</number>
+          </property>
+         </widget>
+        </item>
         <item row="1" column="1" rowspan="2" colspan="2">
          <widget class="QComboBox" name="targetframe">
           <property name="sizePolicy">

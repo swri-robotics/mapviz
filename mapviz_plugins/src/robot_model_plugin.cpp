@@ -37,6 +37,7 @@
 #include <QOpenGLFunctions>
 #include <QOffscreenSurface>
 #include <QBrush>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
@@ -54,6 +55,8 @@
 #include "assimp/material.h"
 #include "assimp/mesh.h"
 #include "assimp/types.h"
+#include <mapviz/lean_25d.hpp>
+#include <mapviz/map_canvas.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz/widgets.hpp>
 #include <mapviz_plugins/topic_select.hpp>
@@ -99,7 +102,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -152,6 +154,7 @@ struct FaceData
   std::array<float, 3> brightness;
   std::array<std::array<float, 2>, 3> uvs;
   bool use_texture{false};
+  bool faces_up{true};
   QColor color;
 };
 
@@ -288,12 +291,13 @@ LoadedMesh loadMesh(
       const tf2::Vector3 & v0 = all_verts[tri[0]];
       const tf2::Vector3 & v1 = all_verts[tri[1]];
       const tf2::Vector3 & v2 = all_verts[tri[2]];
-      // Cull downward-facing triangles for the top-down view.
+      // The top-down view only draws triangles facing up; 2.5D draws them
+      // all, since leaning shows the sides.
       const double nz = (v1.x() - v0.x()) * (v2.y() - v0.y()) -
         (v1.y() - v0.y()) * (v2.x() - v0.x());
-      if (nz <= 0.0) {continue;}
       FaceData fd;
       fd.verts = {v0, v1, v2};
+      fd.faces_up = nz > 0.0;
       fd.use_texture = use_tex;
       fd.color = si.color;
       for (int k = 0; k < 3; ++k) {
@@ -352,13 +356,13 @@ void traverseLink(
         static_cast<float>(c.b), static_cast<float>(c.a));
     }
 
-    // Push a world-space triangle as a mesh face only if its projected normal faces up.
+    // Push a world-space triangle as a mesh face, noting whether its
+    // projected normal faces up (the top-down view draws only those).
     using Geometry = RobotModelPlugin::LinkGeometry;
-    auto pushIfUp =
+    auto pushFace =
       [](Geometry & g, const tf2::Vector3 & v0, const tf2::Vector3 & v1, const tf2::Vector3 & v2) {
         const double nz = (v1.x() - v0.x()) * (v2.y() - v0.y()) -
           (v1.y() - v0.y()) * (v2.x() - v0.x());
-        if (nz <= 0.0) {return;}
         const tf2::Vector3 n = (v1 - v0).cross(v2 - v0);
         const double len = n.length();
         const float brt = (len > 1e-10) ?
@@ -368,6 +372,7 @@ void traverseLink(
         mf.verts = {v0, v1, v2};
         mf.brightness = {brt, brt, brt};
         mf.use_texture = false;
+        mf.faces_up = nz > 0.0;
         mf.color = g.color;
         g.mesh_faces.push_back(mf);
       };
@@ -404,8 +409,8 @@ void traverseLink(
             const tf2::Vector3 b = root_T_vis * f[1];
             const tf2::Vector3 c = root_T_vis * f[2];
             const tf2::Vector3 d = root_T_vis * f[3];
-            pushIfUp(geom, a, b, c);
-            pushIfUp(geom, a, c, d);
+            pushFace(geom, a, b, c);
+            pushFace(geom, a, c, d);
           }
           if (!geom.mesh_faces.empty()) {out.push_back(geom);}
           break;
@@ -432,10 +437,10 @@ void traverseLink(
             const tf2::Vector3 b1 = root_T_vis * tf2::Vector3(
               r * std::cos(a1), r * std::sin(
                 a1), -hzc);
-            pushIfUp(geom, top_c, t0, t1);  // top cap
-            pushIfUp(geom, bot_c, b1, b0);  // bottom cap (reversed winding)
-            pushIfUp(geom, t1, t0, b0);   // side quad tri 1 (CCW from outside)
-            pushIfUp(geom, t1, b0, b1);   // side quad tri 2
+            pushFace(geom, top_c, t0, t1);  // top cap
+            pushFace(geom, bot_c, b1, b0);  // bottom cap (reversed winding)
+            pushFace(geom, t1, t0, b0);   // side quad tri 1 (CCW from outside)
+            pushFace(geom, t1, b0, b1);   // side quad tri 2
           }
           if (!geom.mesh_faces.empty()) {out.push_back(geom);}
           break;
@@ -486,7 +491,7 @@ void traverseLink(
             ico_tris = std::move(sub);
           }
           for (const auto & t : ico_tris) {
-            pushIfUp(
+            pushFace(
               geom,
               root_T_vis * tf2::Vector3(r * t[0][0], r * t[0][1], r * t[0][2]),
               root_T_vis * tf2::Vector3(r * t[1][0], r * t[1][1], r * t[1][2]),
@@ -515,6 +520,7 @@ void traverseLink(
               mf.verts = fd.verts;
               mf.brightness = fd.brightness;
               mf.use_texture = fd.use_texture;
+              mf.faces_up = fd.faces_up;
               mf.uvs = fd.uvs;
               mf.color = geom.color.isValid() ? geom.color : fd.color;
               geom.mesh_faces.push_back(mf);
@@ -546,7 +552,110 @@ void traverseLink(
   }
 }
 
+/// Uploads a URDF texture into the current context's share group, once.
+void UploadTexture(const RobotModelPlugin::TextureData & texture)
+{
+  if (texture.gl_id != 0) {
+    return;
+  }
+  GLuint tid = 0;
+  glGenTextures(1, &tid);
+  glBindTexture(GL_TEXTURE_2D, tid);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(
+    GL_TEXTURE_2D, 0, GL_RGB, texture.width, texture.height,
+    0, GL_RGB, GL_UNSIGNED_BYTE, texture.rgb_data.data());
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  texture.gl_id = static_cast<uint32_t>(tid);
+}
+
+/// Adds the GL textures of these geometries' URDF textures to `ids`, once each.
+void CollectTextures(
+  const std::vector<RobotModelPlugin::LinkGeometry> & geoms, std::vector<GLuint> & ids)
+{
+  for (const auto & geom : geoms) {
+    if (geom.texture_data && geom.texture_data->gl_id != 0 &&
+      std::find(ids.begin(), ids.end(), geom.texture_data->gl_id) == ids.end())
+    {
+      ids.push_back(geom.texture_data->gl_id);
+    }
+  }
+}
+
+uint8_t ColorByte(double value)
+{
+  return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+}
+
 }  // namespace
+
+RobotModelPlugin::Model25d RobotModelPlugin::BuildModel25d(
+  const std::vector<LinkGeometry> & geoms)
+{
+  // One group of triangles per texture, plain colors first, so each is one
+  // draw call.
+  std::vector<std::pair<std::shared_ptr<TextureData>, std::vector<Vertex25d>>> groups;
+  groups.emplace_back(nullptr, std::vector<Vertex25d>());
+  auto group_for = [&groups](const std::shared_ptr<TextureData> & texture)
+    -> std::vector<Vertex25d> & {
+      for (auto & group : groups) {
+        if (group.first == texture) {
+          return group.second;
+        }
+      }
+      groups.emplace_back(texture, std::vector<Vertex25d>());
+      return groups.back().second;
+    };
+
+  Model25d model;
+  bool any = false;
+  for (const auto & geom : geoms) {
+    // The same colors as the top-down view.
+    const QColor fill = geom.color.isValid() ? geom.color : QColor(160, 160, 160);
+    const QColor tint = geom.color.isValid() ? geom.color : QColor(255, 255, 255);
+    for (const auto & mf : geom.mesh_faces) {
+      const bool textured = mf.use_texture && geom.texture_data;
+      const QColor color = textured ? tint : (mf.color.isValid() ? mf.color : fill);
+      std::vector<Vertex25d> & vertices = group_for(textured ? geom.texture_data : nullptr);
+      for (int i = 0; i < 3; ++i) {
+        const tf2::Vector3 & p = mf.verts[i];
+        const double b = mf.brightness[i];
+        Vertex25d vertex{};
+        vertex.x = static_cast<float>(p.x());
+        vertex.y = static_cast<float>(p.y());
+        vertex.z = static_cast<float>(p.z());
+        if (textured) {
+          vertex.u = mf.uvs[i][0];
+          vertex.v = mf.uvs[i][1];
+        }
+        vertex.rgba = {
+          ColorByte(color.redF() * b), ColorByte(color.greenF() * b),
+          ColorByte(color.blueF() * b), 255};
+        vertices.push_back(vertex);
+
+        model.min_z = any ? std::min(model.min_z, p.z()) : p.z();
+        model.max_z = any ? std::max(model.max_z, p.z()) : p.z();
+        model.radius = std::max(model.radius, p.length());
+        any = true;
+      }
+    }
+  }
+
+  for (auto & group : groups) {
+    if (group.second.empty()) {
+      continue;
+    }
+    model.batches.push_back({group.first, model.vertices.size(), group.second.size()});
+    model.vertices.insert(model.vertices.end(), group.second.begin(), group.second.end());
+  }
+  return model;
+}
 
 RobotModelPlugin::RobotModelPlugin()
 : MapvizPlugin(), ui_(), config_widget_(new QWidget()), qos_(DescriptionQos())
@@ -562,6 +671,15 @@ RobotModelPlugin::RobotModelPlugin()
   connect(ui_.topic, SIGNAL(editingFinished()), this, SLOT(TopicEdited()));
   connect(ui_.browsefile, SIGNAL(clicked()), this, SLOT(BrowseFile()));
   connect(ui_.filepath, SIGNAL(editingFinished()), this, SLOT(FileEdited()));
+  connect(ui_.render_25d, &QCheckBox::toggled, this, &RobotModelPlugin::Render25dToggled);
+}
+
+void RobotModelPlugin::Render25dToggled()
+{
+  // Draw() switches between the top-down image and 2.5D.
+  if (canvas_) {
+    canvas_->update();
+  }
 }
 
 bool RobotModelPlugin::Initialize(QOpenGLWidget * canvas)
@@ -586,16 +704,31 @@ RobotModelPlugin::~RobotModelPlugin()
 void RobotModelPlugin::Shutdown()
 {
   if (bake_thread_.joinable()) {bake_thread_.join();}
-  if (display_texture_) {
-    glDeleteTextures(1, &display_texture_);
-    display_texture_ = 0;
-  }
-  {
-    std::lock_guard<std::mutex> lk(bake_result_mutex_);
-    if (pending_bake_.texture) {
-      glDeleteTextures(1, &pending_bake_.texture);
-      pending_bake_.texture = 0;
+  // Removing a display shuts it down outside of drawing, so make the
+  // canvas's context current, or nothing GL is freed.
+  if (canvas_ && main_gl_context_) {
+    canvas_->makeCurrent();
+    if (display_texture_) {
+      glDeleteTextures(1, &display_texture_);
+      display_texture_ = 0;
     }
+    {
+      std::lock_guard<std::mutex> lk(bake_result_mutex_);
+      if (pending_bake_.texture) {
+        glDeleteTextures(1, &pending_bake_.texture);
+        pending_bake_.texture = 0;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(geometry_mutex_);
+      CollectTextures(geometries_, retired_textures_);
+      for (const auto & geom : geometries_) {
+        if (geom.texture_data) {geom.texture_data->gl_id = 0;}
+      }
+    }
+    FreeRetiredTextures();
+    buffer_25d_.destroy();
+    canvas_->doneCurrent();
   }
   delete offscreen_surface_;
   offscreen_surface_ = nullptr;
@@ -644,9 +777,11 @@ void RobotModelPlugin::SourceChanged(int index)
   description_sub_.reset();
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
+    CollectTextures(geometries_, retired_textures_);
     geometries_.clear();
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
+    model_25d_dirty_ = true;
     has_description_ = false;
   }
   topic_ = "";
@@ -724,9 +859,11 @@ void RobotModelPlugin::connectCallback(const std::string & topic, const rmw_qos_
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
+    CollectTextures(geometries_, retired_textures_);
     geometries_.clear();
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
+    model_25d_dirty_ = true;
     has_description_ = false;
   }
 
@@ -773,9 +910,11 @@ void RobotModelPlugin::parseUrdf(const std::string & xml)
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
+    CollectTextures(geometries_, retired_textures_);
     geometries_ = std::move(new_geometries);
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
+    model_25d_dirty_ = true;
     has_description_ = !geometries_.empty();
     source_frame_ = root;
     root_link_ = root;
@@ -794,7 +933,8 @@ void RobotModelPlugin::Transform()
 {
   std::lock_guard<std::mutex> lock(geometry_mutex_);
 
-  if (!has_description_ || display_texture_ == 0) {
+  root_transform_valid_ = false;
+  if (!has_description_) {
     drawn_quad_valid_ = false;
     return;
   }
@@ -804,6 +944,13 @@ void RobotModelPlugin::Transform()
   if (!GetTransform(source_frame_, stamp, transform)) {
     drawn_quad_valid_ = false;
     PrintError("No TF for \"" + source_frame_ + "\"");
+    return;
+  }
+  root_transform_ = transform.GetTF();
+  root_transform_valid_ = true;
+
+  if (display_texture_ == 0) {
+    drawn_quad_valid_ = false;
     return;
   }
 
@@ -823,6 +970,14 @@ void RobotModelPlugin::Transform()
 
 void RobotModelPlugin::Draw(double x, double y, double scale)
 {
+  FreeRetiredTextures();
+
+  if (ui_.render_25d->isChecked()) {
+    FreeBakedImage();
+    Draw25d(x, y, scale);
+    return;
+  }
+
   GLuint tex_id = 0;
   std::array<std::pair<double, double>, 4> quad;
   double alpha = 0.0;
@@ -925,6 +1080,179 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
   PrintInfo("OK");
 }
 
+void RobotModelPlugin::FreeRetiredTextures()
+{
+  // A bake still running may be drawing with them.
+  if (bake_in_progress_) {
+    return;
+  }
+  std::vector<GLuint> ids;
+  {
+    std::lock_guard<std::mutex> lock(geometry_mutex_);
+    ids.swap(retired_textures_);
+  }
+  if (!ids.empty()) {
+    glDeleteTextures(static_cast<GLsizei>(ids.size()), ids.data());
+  }
+}
+
+void RobotModelPlugin::FreeBakedImage()
+{
+  // A bake still running finishes first; its image is freed on a later frame.
+  if (bake_in_progress_) {
+    return;
+  }
+  // Already freed: nothing has baked since (only Draw() starts bakes).
+  if (!bake_thread_.joinable() && display_texture_ == 0 && urdf_dirty_) {
+    return;
+  }
+  if (bake_thread_.joinable()) {bake_thread_.join();}
+  {
+    std::lock_guard<std::mutex> lk(bake_result_mutex_);
+    if (pending_bake_.texture) {
+      glDeleteTextures(1, &pending_bake_.texture);
+    }
+    pending_bake_ = BakeResult{};
+  }
+  std::lock_guard<std::mutex> lock(geometry_mutex_);
+  if (display_texture_) {
+    glDeleteTextures(1, &display_texture_);
+    display_texture_ = 0;
+    drawn_quad_valid_ = false;
+  }
+  // Bake again if 2.5D is turned off.
+  urdf_dirty_ = true;
+  baked_scale_ = 0.0;
+}
+
+void RobotModelPlugin::Draw25d(double x, double y, double scale)
+{
+  tf2::Transform transform;
+  {
+    std::lock_guard<std::mutex> lock(geometry_mutex_);
+    if (!has_description_) {return;}
+    if (model_25d_dirty_) {
+      model_25d_ = BuildModel25d(geometries_);
+      model_25d_dirty_ = false;
+      upload_25d_ = true;
+    }
+    if (!root_transform_valid_) {return;}
+    transform = root_transform_;
+  }
+  if (model_25d_.vertices.empty()) {return;}
+
+  // Fully transparent: drawing only its depth would hide what is drawn later.
+  const double alpha = ui_.alpha->value();
+  if (alpha <= 0.0) {
+    PrintInfo("OK");
+    return;
+  }
+
+  const auto * map_canvas = dynamic_cast<const mapviz::MapCanvas *>(canvas_);
+  const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
+
+  // Skip a model that is out of view, allowing for how far it leans.
+  const double view_reach = std::hypot(canvas_->width(), canvas_->height()) / 2.0 * scale;
+  const double model_reach =
+    model_25d_.radius + lean * (model_25d_.max_z - model_25d_.min_z);
+  if (std::hypot(transform.getOrigin().x() - x, transform.getOrigin().y() - y) >
+    view_reach + model_reach)
+  {
+    PrintInfo("OK");
+    return;
+  }
+
+  tf2::Vector3 up;
+  if (!mapviz::CurrentScreenUp(&up)) {return;}
+  GLdouble lean_matrix[16];
+  mapviz::LeanMatrix(up, lean, lean_matrix);
+
+  for (const auto & batch : model_25d_.batches) {
+    if (batch.texture) {
+      UploadTexture(*batch.texture);
+    }
+  }
+  if (!buffer_25d_.isCreated()) {
+    buffer_25d_.create();
+    buffer_25d_.setUsagePattern(QOpenGLBuffer::StaticDraw);
+    upload_25d_ = true;
+  }
+  buffer_25d_.bind();
+  if (upload_25d_) {
+    buffer_25d_.allocate(
+      model_25d_.vertices.data(),
+      static_cast<int>(model_25d_.vertices.size() * sizeof(Vertex25d)));
+    upload_25d_ = false;
+  }
+
+  // The root link's place on the ground and its turn.  Its height in the
+  // target frame is left out, and the model's lowest point, in the root-link
+  // frame, is put on the ground, so heights are from the robot's own base.
+  const tf2::Matrix3x3 & basis = transform.getBasis();
+  const GLdouble rotation[16] = {
+    basis[0][0], basis[1][0], basis[2][0], 0.0,
+    basis[0][1], basis[1][1], basis[2][1], 0.0,
+    basis[0][2], basis[1][2], basis[2][2], 0.0,
+    0.0, 0.0, 0.0, 1.0};
+
+  glPushAttrib(
+    GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_ENABLE_BIT |
+    GL_TEXTURE_BIT);
+  glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  glMultMatrixd(lean_matrix);
+  glTranslated(transform.getOrigin().x(), transform.getOrigin().y(), 0.0);
+  glMultMatrixd(rotation);
+  glTranslated(0.0, 0.0, -model_25d_.min_z);
+
+  glEnable(GL_DEPTH_TEST);
+  glDepthFunc(GL_LEQUAL);
+  glDepthMask(GL_TRUE);
+  glEnableClientState(GL_VERTEX_ARRAY);
+  glEnableClientState(GL_COLOR_ARRAY);
+  const GLsizei stride = sizeof(Vertex25d);
+  glVertexPointer(3, GL_FLOAT, stride, reinterpret_cast<const void *>(offsetof(Vertex25d, x)));
+  glTexCoordPointer(2, GL_FLOAT, stride, reinterpret_cast<const void *>(offsetof(Vertex25d, u)));
+  glColorPointer(
+    4, GL_UNSIGNED_BYTE, stride, reinterpret_cast<const void *>(offsetof(Vertex25d, rgba)));
+
+  if (alpha < 1.0) {
+    // Lay down the depth of the top surface first, so that only it is
+    // blended over the map, not the faces under it as well.
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(model_25d_.vertices.size()));
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    QOpenGLContext::currentContext()->functions()->glBlendColor(
+      0.0f, 0.0f, 0.0f, static_cast<float>(alpha));
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+  } else {
+    glDisable(GL_BLEND);
+  }
+
+  for (const auto & batch : model_25d_.batches) {
+    if (batch.texture) {
+      glEnable(GL_TEXTURE_2D);
+      glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+      glBindTexture(GL_TEXTURE_2D, batch.texture->gl_id);
+      glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    } else {
+      glDisable(GL_TEXTURE_2D);
+      glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    }
+    glDrawArrays(
+      GL_TRIANGLES, static_cast<GLint>(batch.first), static_cast<GLsizei>(batch.count));
+  }
+  glBindTexture(GL_TEXTURE_2D, 0);
+
+  glPopMatrix();
+  glPopClientAttrib();
+  glPopAttrib();
+  buffer_25d_.release();
+  PrintInfo("OK");
+}
+
 void RobotModelPlugin::rebakeRaster(
   const std::vector<LinkGeometry> & geoms, double scale, int canvas_max_dim,
   bool off_screen)
@@ -949,6 +1277,7 @@ void RobotModelPlugin::rebakeRaster(
   double max_y = std::numeric_limits<double>::lowest();
   for (const auto & geom : geoms) {
     for (const auto & mf : geom.mesh_faces) {
+      if (!mf.faces_up) {continue;}
       for (const auto & v : mf.verts) {
         min_x = std::min(min_x, v.x());
         max_x = std::max(max_x, v.x());
@@ -995,23 +1324,8 @@ void RobotModelPlugin::rebakeRaster(
 
   // Upload any pending DAE textures into the shared context.
   for (const auto & geom : geoms) {
-    if (geom.texture_data && geom.texture_data->gl_id == 0) {
-      GLuint tid = 0;
-      glGenTextures(1, &tid);
-      glBindTexture(GL_TEXTURE_2D, tid);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-      glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-      glTexImage2D(
-        GL_TEXTURE_2D, 0, GL_RGB,
-        geom.texture_data->width, geom.texture_data->height,
-        0, GL_RGB, GL_UNSIGNED_BYTE, geom.texture_data->rgb_data.data());
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-      glBindTexture(GL_TEXTURE_2D, 0);
-      geom.texture_data->gl_id = static_cast<uint32_t>(tid);
+    if (geom.texture_data) {
+      UploadTexture(*geom.texture_data);
     }
   }
 
@@ -1068,6 +1382,7 @@ void RobotModelPlugin::rebakeRaster(
     const GLuint tid = (geom.texture_data && geom.texture_data->gl_id != 0) ?
       geom.texture_data->gl_id : 0u;
     for (const auto & mf : geom.mesh_faces) {
+      if (!mf.faces_up) {continue;}
       const double avg_z = (mf.verts[0].z() + mf.verts[1].z() + mf.verts[2].z()) / 3.0;
       all_faces.push_back({&mf, fill, mf.use_texture ? tid : 0u, tint, avg_z});
     }
@@ -1158,6 +1473,7 @@ void RobotModelPlugin::LoadConfig(
   if (node["alpha"]) {
     ui_.alpha->setValue(node["alpha"].as<double>());
   }
+  ui_.render_25d->setChecked(node["render_25d"] && node["render_25d"].as<bool>());
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
@@ -1184,6 +1500,7 @@ void RobotModelPlugin::SaveConfig(
   const std::string & /*path*/)
 {
   emitter << YAML::Key << "alpha" << YAML::Value << ui_.alpha->value();
+  emitter << YAML::Key << "render_25d" << YAML::Value << ui_.render_25d->isChecked();
   emitter << YAML::Key << "source_type" << YAML::Value
           << ui_.source_combo->currentIndex();
   emitter << YAML::Key << "topic" << YAML::Value

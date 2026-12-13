@@ -45,6 +45,7 @@
 #include <string>
 
 #include <geometry_msgs/msg/point_stamped.hpp>
+#include <mapviz/lean_25d.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -306,6 +307,20 @@ float MapCanvas::ClampViewScale(float scale) const
   }
 
   return std::min(max_view_scale_, std::max(min_view_scale_, scale));
+}
+
+void MapCanvas::SetLean(double lean)
+{
+  if (!std::isfinite(lean)) {
+    return;
+  }
+  lean = std::clamp(lean, 0.0, MAX_LEAN);
+  if (lean == lean_) {
+    return;
+  }
+  lean_ = lean;
+  Q_EMIT LeanChanged(lean_);
+  update();
 }
 
 void MapCanvas::SetMinViewScale(float scale)

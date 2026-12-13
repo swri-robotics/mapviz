@@ -365,7 +365,10 @@ INSTANTIATE_TEST_SUITE_P(
       }),
     Case<mapviz_plugins::RobotModelPlugin>(
       "robot_model", [] {
-        return "source_type: 0\ntopic: /robot_description\nalpha: 0.25\n" + Qos();
+        return Join(
+          "source_type: 0\ntopic: /robot_description\n",
+          "alpha: 0.25\nrender_25d: true\n",
+          Qos());
       }),
     Case<mapviz_plugins::RoutePlugin>(
       "route", [] {

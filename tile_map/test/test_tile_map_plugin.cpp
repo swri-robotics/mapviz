@@ -397,7 +397,8 @@ TEST(TileMap25d, IsOffByDefault)
   EXPECT_DOUBLE_EQ(2.0, saved["render_25d"]["exaggeration"].as<double>());
   EXPECT_TRUE(saved["render_25d"]["buildings"].as<bool>());
   EXPECT_EQ("overpass", saved["render_25d"]["building_source"].as<std::string>());
-  EXPECT_DOUBLE_EQ(0.6, saved["render_25d"]["lean"].as<double>());
+  // The lean is the canvas's now, saved with mapviz's own settings.
+  EXPECT_FALSE(saved["render_25d"]["lean"]);
   EXPECT_TRUE(saved["render_25d"]["trees"].as<bool>());
   EXPECT_EQ("imagery", saved["render_25d"]["tree_source"].as<std::string>());
   EXPECT_TRUE(saved["render_25d"]["imagery_textures"].as<bool>());
@@ -437,7 +438,8 @@ TEST(TileMap25d, RoundTripsItsSettings)
   EXPECT_FALSE(saved["render_25d"]["trees"].as<bool>());
   EXPECT_EQ("osm", saved["render_25d"]["tree_source"].as<std::string>());
   EXPECT_FALSE(saved["render_25d"]["imagery_textures"].as<bool>());
-  EXPECT_DOUBLE_EQ(1.2, saved["render_25d"]["lean"].as<double>());
+  // A lean from before it was shared is read by mapviz, not kept here.
+  EXPECT_FALSE(saved["render_25d"]["lean"]);
   EXPECT_EQ(
     "https://overpass.example.com/api/interpreter",
     saved["render_25d"]["overpass_url"].as<std::string>());

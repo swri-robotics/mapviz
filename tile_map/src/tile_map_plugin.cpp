@@ -57,6 +57,8 @@
 #include <functional>
 #include <utility>
 
+#include <mapviz/lean_25d.hpp>
+#include <mapviz/map_canvas.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <tile_map/tile_source.hpp>
 #include <tile_map/bing_source.hpp>
@@ -131,7 +133,6 @@ const char SHADING_STRENGTH_KEY[] = "shading_strength";
 const char EXAGGERATION_KEY[] = "exaggeration";
 const char BUILDINGS_KEY[] = "buildings";
 const char BUILDING_SOURCE_KEY[] = "building_source";
-const char LEAN_KEY[] = "lean";
 const char TREES_KEY[] = "trees";
 const char IMAGERY_TEXTURES_KEY[] = "imagery_textures";
 const char TREE_SOURCE_KEY[] = "tree_source";
@@ -417,15 +418,12 @@ void TileMapPlugin::SetUp25dControls()
     "Otherwise they are drawn in plain colors.");
   add_row("Textures:", textures_check_);
 
-  lean_spin_ = new QSpinBox(config_widget_);
-  lean_spin_->setRange(0, 200);
-  lean_spin_->setSingleStep(10);
-  lean_spin_->setSuffix(" %");
-  lean_spin_->setValue(static_cast<int>(std::lround(map_25d_.Lean() * 100.0)));
-  lean_spin_->setToolTip(
-    "How far the top of a building or tree moves up the screen, as a percentage of its "
-    "height.");
-  add_row("Lean:", lean_spin_);
+  // The lean is shared by every display drawn in 2.5D, so it is set in the
+  // main window.
+  auto * lean_note = new QLabel("Set by 2.5D Lean in Config, above", config_widget_);
+  lean_note->setToolTip(
+    "The lean is set by 2.5D Lean in the main panel and shared by all 2.5D displays.");
+  add_row("Lean:", lean_note);
 
   for (QWidget * widget : settings_25d_widgets_) {
     widget->setVisible(false);
@@ -452,9 +450,6 @@ void TileMapPlugin::SetUp25dControls()
     textures_check_, &QCheckBox::toggled, this, &TileMapPlugin::Settings25dChanged);
   QObject::connect(
     tree_source_combo_, qOverload<int>(&QComboBox::currentIndexChanged),
-    this, &TileMapPlugin::Settings25dChanged);
-  QObject::connect(
-    lean_spin_, qOverload<int>(&QSpinBox::valueChanged),
     this, &TileMapPlugin::Settings25dChanged);
   // Newly downloaded buildings should appear without waiting for the next
   // reason to redraw.
@@ -656,7 +651,6 @@ void TileMapPlugin::Settings25dChanged()
   map_25d_.SetTreeSource(
     tree_source_combo_->currentIndex() == 1 ? TreeSource::Map : TreeSource::Imagery);
   map_25d_.SetImageryTextures(textures_check_->isChecked());
-  map_25d_.SetLean(lean_spin_->value() / 100.0);
   // A layer that was just turned on needs to be told what is in view.
   last_height_ = 0;
   if (canvas_) {
@@ -1049,10 +1043,16 @@ void TileMapPlugin::Draw(double x, double y, double scale)
     return;
   }
 
+  // The lean is the canvas's, shared with other displays drawn in 2.5D.
+  const auto * map_canvas = dynamic_cast<const mapviz::MapCanvas *>(canvas_);
+  const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
+
   swri_transform_util::Transform to_wgs84;
   if (tf_manager_->GetTransform(source_frame_, target_frame_, to_wgs84)) {
     tf2::Vector3 center(x, y, 0);
     center = to_wgs84 * center;
+
+    map_25d_.SetLean(lean);
 
     if (center.y() != last_center_y_ ||
       center.x() != last_center_x_ ||
@@ -1368,7 +1368,6 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
       const QSignalBlocker block_trees(trees_check_);
       const QSignalBlocker block_tree_source(tree_source_combo_);
       const QSignalBlocker block_textures(textures_check_);
-      const QSignalBlocker block_lean(lean_spin_);
       if (render_25d[TERRAIN_SHADING_KEY]) {
         terrain_check_->setChecked(render_25d[TERRAIN_SHADING_KEY].as<bool>());
       }
@@ -1395,10 +1394,6 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
       }
       if (render_25d[IMAGERY_TEXTURES_KEY]) {
         textures_check_->setChecked(render_25d[IMAGERY_TEXTURES_KEY].as<bool>());
-      }
-      if (render_25d[LEAN_KEY]) {
-        lean_spin_->setValue(
-          static_cast<int>(std::lround(render_25d[LEAN_KEY].as<double>() * 100.0)));
       }
       if (render_25d[OVERPASS_URL_KEY]) {
         map_25d_.Buildings().SetOverpassUrl(
@@ -1508,7 +1503,6 @@ void TileMapPlugin::SaveConfig(YAML::Emitter & emitter, const std::string &)
   emitter << YAML::Key << TREE_SOURCE_KEY << YAML::Value <<
     (tree_source_combo_->currentIndex() == 1 ? MAP_TREES : IMAGERY_TREES);
   emitter << YAML::Key << IMAGERY_TEXTURES_KEY << YAML::Value << textures_check_->isChecked();
-  emitter << YAML::Key << LEAN_KEY << YAML::Value << lean_spin_->value() / 100.0;
   emitter << YAML::Key << OVERPASS_URL_KEY << YAML::Value <<
     map_25d_.Buildings().OverpassUrl().toStdString();
   emitter << YAML::EndMap;
