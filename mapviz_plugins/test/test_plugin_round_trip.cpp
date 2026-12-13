@@ -407,6 +407,72 @@ INSTANTIATE_TEST_SUITE_P(
       })),
   [](const ::testing::TestParamInfo<RoundTripCase> & info) {return info.param.name;});
 
+struct ClampCase
+{
+  std::string name;
+  std::function<std::unique_ptr<mapviz::MapvizPlugin>()> create;
+  std::string key;
+  /// Outside what the key's widget accepts, as a hand-edited config may be.
+  std::string loaded;
+  /// What the widget makes of it, which is what the display has to use.
+  std::string expected;
+};
+
+template<typename PluginT>
+ClampCase Clamp(
+  const std::string & name, const std::string & key,
+  const std::string & loaded, const std::string & expected)
+{
+  return {name, [] {return std::make_unique<WithCanvas<PluginT>>();}, key, loaded, expected};
+}
+
+void PrintTo(const ClampCase & clamp_case, std::ostream * os)
+{
+  *os << clamp_case.name;
+}
+
+class ConfigClamping : public ::testing::TestWithParam<ClampCase> {};
+
+TEST_P(ConfigClamping, UsesWhatTheWidgetShows)
+{
+  // A widget clamps a value outside its range, but only signals the change
+  // when what it shows changes.  Each case clamps to the widget's default, so
+  // nothing signaled, and the display kept using and saving the value the
+  // widget refused (grid alpha 5, rows 0, negative offsets).
+  const ClampCase & clamp_case = GetParam();
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = clamp_case.create();
+  plugin->SetNode(*g_node);
+  plugin->LoadConfigPlugin(YAML::Load(clamp_case.key + ": " + clamp_case.loaded + "\n"), "");
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin->SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  const YAML::Node saved = YAML::Load(emitter.c_str());
+
+  EXPECT_TRUE(SameValue(YAML::Load(clamp_case.expected), saved[clamp_case.key]));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, ConfigClamping,
+  ::testing::Values(
+    Clamp<mapviz_plugins::DisparityPlugin>("disparity_offset_x", "offset_x", "-50", "0"),
+    Clamp<mapviz_plugins::DisparityPlugin>("disparity_offset_y", "offset_y", "-50", "0"),
+    Clamp<mapviz_plugins::FloatPlugin>("float_offset_x", "offset_x", "-50", "0"),
+    Clamp<mapviz_plugins::FloatPlugin>("float_offset_y", "offset_y", "-50", "0"),
+    Clamp<mapviz_plugins::GridPlugin>("grid_alpha", "alpha", "5", "1"),
+    Clamp<mapviz_plugins::GridPlugin>("grid_rows", "rows", "0", "1"),
+    Clamp<mapviz_plugins::GridPlugin>("grid_columns", "columns", "-3", "1"),
+    Clamp<mapviz_plugins::ImagePlugin>("image_offset_x", "offset_x", "-50", "0"),
+    Clamp<mapviz_plugins::ImagePlugin>("image_offset_y", "offset_y", "-50", "0"),
+    Clamp<mapviz_plugins::LaserScanPlugin>("laserscan_alpha", "alpha", "5", "1"),
+    Clamp<mapviz_plugins::PointCloud2Plugin>("pointcloud2_alpha", "alpha", "5", "1"),
+    // Rounded to the widget's two decimal places, back to the default.
+    Clamp<mapviz_plugins::RobotImagePlugin>("robot_image_offset_x", "offset_x", "0.001", "0"),
+    Clamp<mapviz_plugins::StringPlugin>("string_offset_x", "offset_x", "-50", "0"),
+    Clamp<mapviz_plugins::StringPlugin>("string_offset_y", "offset_y", "-50", "0")),
+  [](const ::testing::TestParamInfo<ClampCase> & info) {return info.param.name;});
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a

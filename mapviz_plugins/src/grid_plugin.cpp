@@ -330,23 +330,25 @@ void GridPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*
   }
 
   if (node["alpha"]) {
-    alpha_ = node["alpha"].as<double>();
-    ui_.alpha->setValue(alpha_);
+    // The widget clamps a hand-edited value to its range, but only signals
+    // when what it shows changes, so take the value back from it.
+    ui_.alpha->setValue(node["alpha"].as<double>());
+    alpha_ = ui_.alpha->value();
   }
 
   if (node["size"]) {
-    size_ = node["size"].as<double>();
-    ui_.size->setValue(size_);
+    ui_.size->setValue(node["size"].as<double>());
+    size_ = ui_.size->value();
   }
 
   if (node["rows"]) {
-    rows_ = node["rows"].as<int>();
-    ui_.rows->setValue(rows_);
+    ui_.rows->setValue(node["rows"].as<int>());
+    rows_ = ui_.rows->value();
   }
 
   if (node["columns"]) {
-    columns_ = node["columns"].as<int>();
-    ui_.columns->setValue(columns_);
+    ui_.columns->setValue(node["columns"].as<int>());
+    columns_ = ui_.columns->value();
   }
 
   FrameEdited();

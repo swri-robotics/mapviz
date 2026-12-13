@@ -563,6 +563,20 @@ TEST_F(PointCloud2PluginTest, ColorsEachBufferedScanByItsOwnFields)
   EXPECT_EQ(QColor(Qt::white), ScanColor(1));
 }
 
+TEST_F(PointCloud2PluginTest, KeepsTheBufferSizeTheWidgetShows)
+{
+  // The widget takes 1 to 100 clouds.  A hand-edited 0 shows as 1, its
+  // default, so nothing signaled, and the display kept every cloud it was
+  // sent instead.
+  plugin_.SetTargetFrame("map");
+  LoadConfig("buffer_size: 0\n");
+
+  for (int i = 0; i < 3; i++) {
+    Receive(Cloud(1));
+  }
+  EXPECT_EQ(1u, BufferedScans());
+}
+
 TEST_F(PointCloud2PluginTest, DecodesACloud)
 {
   const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(Cloud(3));
