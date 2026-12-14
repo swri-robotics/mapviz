@@ -41,7 +41,6 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -1054,20 +1053,7 @@ void Mapviz::Open(const std::string & filename)
   }
 
   if (!failed_plugins.empty()) {
-    std::stringstream message;
-    message << "The following plugin(s) failed to load:" << std::endl;
-
-    std::string failures = std::accumulate(
-      std::next(failed_plugins.begin()),
-      failed_plugins.end(),
-      failed_plugins[0],
-      [](const std::string & a, const std::string & b) {
-        return a + "\n" + b;
-      }
-    );
-    message << failures << std::endl << std::endl << "Check the ROS log for more details.";
-
-    QMessageBox::warning(this, "Failed to load plugins", QString::fromStdString(message.str()));
+    ShowLoadFailures(this, failed_plugins);
   }
 }
 
