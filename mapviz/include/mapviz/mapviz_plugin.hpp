@@ -39,6 +39,7 @@
 
 // C++ standard libraries
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -254,7 +255,9 @@ public:
     if (use_latest_transforms_ && use_latest_transforms) {
       time = tf2::TimePointZero;
     } else {
-      time = tf2::timeFromSec(stamp.seconds());
+      // Not tf2::timeFromSec(): it throws for a time 2^31 seconds or more
+      // after the epoch, which a message's stamp can be.
+      time = tf2::TimePoint(std::chrono::nanoseconds(stamp.nanoseconds()));
     }
 
     if (tf_manager_->GetTransform(
