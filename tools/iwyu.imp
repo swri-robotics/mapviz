@@ -38,6 +38,9 @@
   { include: ["\"qnamespace.h\"", "private", "<Qt>", "public"] },
   { include: ["<QtCore/qnamespace.h>", "private", "<Qt>", "public"] },
   { include: ["\"QtCore/qnamespace.h\"", "private", "<Qt>", "public"] },
+  # Qt 6's QByteArrayView, which qputenv() takes, has no header in Qt 5; <QByteArray> provides
+  # it in Qt 6 and is there in both.
+  { symbol: ["QByteArrayView", "private", "<QByteArray>", "public"] },
   # qint64, qreal, QT_BEGIN_NAMESPACE and the other global names.
   { include: ["<qglobal.h>", "private", "<QtGlobal>", "public"] },
   { include: ["\"qglobal.h\"", "private", "<QtGlobal>", "public"] },

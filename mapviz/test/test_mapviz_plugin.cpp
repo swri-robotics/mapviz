@@ -44,6 +44,9 @@
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
+#include "swri_transform_util/transform.h"
+#include "swri_transform_util/transform_manager.h"
+#include <tf2_ros/buffer.hpp>
 
 namespace
 {
@@ -242,6 +245,32 @@ TEST(Subscribe, ReportsASubscriptionTheMiddlewareRefuses)
   ASSERT_EQ(1u, plugin.errors.size());
   EXPECT_EQ(0u, plugin.errors[0].rfind("Could not subscribe to /test_mapviz_plugin/refused", 0))
     << plugin.errors[0];
+}
+
+/// A TestPlugin ready to look up transforms, as Initialize() leaves it.
+class TransformingPlugin : public TestPlugin
+{
+public:
+  TransformingPlugin()
+  {
+    SetNode(*g_node);
+    tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    initialized_ = true;
+    SetTargetFrame("map");
+  }
+};
+
+TEST(GetTransform, HandlesTheLatestStampAMessageCanHave)
+{
+  // tf2::timeFromSec() throws for 2^31 seconds or more, which ended the
+  // laser scan display's lookup partway, with latest transforms left off.
+  TransformingPlugin plugin;
+  swri_transform_util::Transform transform;
+  const rclcpp::Time latest(std::numeric_limits<int32_t>::max(), 999999999, RCL_ROS_TIME);
+  bool found = true;
+  EXPECT_NO_THROW(found = plugin.GetTransform("base_link", latest, transform, false));
+  EXPECT_FALSE(found);
 }
 
 TEST(Subscribe, AppliesEveryQosField)

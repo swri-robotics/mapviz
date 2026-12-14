@@ -334,6 +334,9 @@ protected:
 
   void Receive(const LaserScan::ConstSharedPtr & scan) {plugin_.handleLaserScan(scan);}
 
+  void UseLatestTransforms() {plugin_.SetUseLatestTransforms(true);}
+  bool UsesLatestTransforms() const {return plugin_.use_latest_transforms_;}
+
   /// The ranges of the points kept from the last scan.
   std::vector<float> KeptRanges() const
   {
@@ -813,6 +816,26 @@ TEST_F(LaserScanPluginTest, KeepsAScanWithANegativeStamp)
   EXPECT_NO_THROW(Receive(scan));
 
   EXPECT_EQ((std::vector<float>{1.0f, 2.0f}), KeptRanges());
+}
+
+TEST_F(LaserScanPluginTest, KeepsAScanStampedAtTheLatestTime)
+{
+  // Looking up the transform at this stamp threw, after the display had
+  // turned latest transforms off for the lookup, and left them off.
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "map";
+  scan->header.stamp.sec = std::numeric_limits<int32_t>::max();
+  scan->header.stamp.nanosec = 999999999;
+  scan->angle_increment = 0.1f;
+  scan->range_min = 0.1f;
+  scan->range_max = 50.0f;
+  scan->ranges = {1.0f, 2.0f};
+  // As Mapviz sets it by default.
+  UseLatestTransforms();
+  EXPECT_NO_THROW(Receive(scan));
+
+  EXPECT_EQ((std::vector<float>{1.0f, 2.0f}), KeptRanges());
+  EXPECT_TRUE(UsesLatestTransforms());
 }
 
 TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)

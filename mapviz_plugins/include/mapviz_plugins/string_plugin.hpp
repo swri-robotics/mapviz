@@ -35,6 +35,7 @@
 #include <QPainter>
 #include <QFont>
 #include <QStaticText>
+#include <QtGlobal>
 
 #include <string>
 #include <vector>
@@ -54,6 +55,8 @@ namespace mapviz_plugins
 class StringPlugin : public mapviz::MapvizPlugin
 {
   Q_OBJECT
+  /// Reads the text the display shows, for the unit tests.
+  friend class StringTextReader;
 
 public:
   enum Anchor
@@ -141,6 +144,13 @@ private:
   QColor color_;
   QFont font_;
   QStaticText message_;
+
+  /// The most characters of a message that are shown.  Qt lays out the
+  /// whole text on the GUI thread, in time and memory that grow with its
+  /// length, so a long message froze mapviz.
+  static constexpr qsizetype MAX_SHOWN_CHARACTERS = 4096;
+  /// The length of the last message, if it was cut short to be shown; else 0.
+  qsizetype cut_from_ = 0;
 
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   std::string AnchorToString(Anchor anchor);

@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QByteArray>
 #include <QOpenGLWidget>
 #include <QtGlobal>
 
@@ -36,6 +37,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include <multires_image/tile.hpp>
@@ -136,6 +138,34 @@ TEST_F(TileCacheTest, DestroysWhileAThreadWaitsOnATexture)
   EXPECT_FALSE(tile->Failed());
   // Nothing would draw a texture made during shutdown.
   EXPECT_FALSE(tile->TextureLoaded());
+}
+
+TEST_F(TileCacheTest, MakesNoTextureWithoutACanvasContext)
+{
+  // The texture slots run from the event loop, where the canvas's context
+  // needn't be current.  With none current, making the texture dereferenced a
+  // null context.  widget_ is never shown, so it has no context at all.
+  multires_image::TileCache cache(tile_set_.get(), &widget_);
+  multires_image::Tile * tile = tile_set_->GetLayer(0)->GetTile(0, 0);
+  ASSERT_TRUE(tile->LoadImageToMemory());
+
+  cache.LoadTextureSlot(tile);
+  EXPECT_FALSE(tile->TextureLoaded());
+  EXPECT_FALSE(tile->Failed());
+  cache.DeleteTextureSlot(tile);
+}
+
+TEST_F(TileCacheTest, MakesNoTextureOnceTheCanvasIsGone)
+{
+  auto canvas = std::make_unique<QOpenGLWidget>();
+  multires_image::TileCache cache(tile_set_.get(), canvas.get());
+  multires_image::Tile * tile = tile_set_->GetLayer(0)->GetTile(0, 0);
+  ASSERT_TRUE(tile->LoadImageToMemory());
+
+  canvas.reset();
+  cache.LoadTextureSlot(tile);
+  EXPECT_FALSE(tile->TextureLoaded());
+  cache.DeleteTextureSlot(tile);
 }
 
 TEST(TileCacheProximity, NeedsTheRowAndTheColumnNearby)
