@@ -365,12 +365,24 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
     has_message_ = true;
   }
 
+  cv_bridge::CvImagePtr converted;
   try {
-    cv_image_ = cv_bridge::toCvCopy(image, sensor_msgs::image_encodings::BGR8);
+    converted = cv_bridge::toCvCopy(image, sensor_msgs::image_encodings::BGR8);
   } catch (const cv_bridge::Exception & e) {
     PrintError(e.what());
     return;
+  } catch (const cv::Exception & e) {
+    // OpenCV can't convert every image cv_bridge accepts, such as a YUV 4:2:2
+    // image an odd number of pixels wide.
+    PrintError("Could not convert the image to BGR8: " + e.err);
+    return;
   }
+  // Scaling an empty image to the display throws; keep showing the last one.
+  if (converted->image.empty()) {
+    PrintError("The image is empty");
+    return;
+  }
+  cv_image_ = converted;
 
   // Apply rotation if needed
   if (rotation_ == 90) {

@@ -268,6 +268,18 @@ void DisparityPlugin::handleDisparity(
     PrintError(e.what());
     has_image_ = false;
     return;
+  } catch (const cv::Exception & e) {
+    // OpenCV checks more than cv_bridge does, such as that the step holds a
+    // whole row.
+    PrintError("Could not read the disparity image: " + e.err);
+    has_image_ = false;
+    return;
+  }
+  // Scaling an empty image to the display throws.
+  if (cv_disparity->image.empty()) {
+    PrintError("The disparity image is empty");
+    has_image_ = false;
+    return;
   }
 
   disparity_color_.create(disparity->image.height, disparity->image.width);

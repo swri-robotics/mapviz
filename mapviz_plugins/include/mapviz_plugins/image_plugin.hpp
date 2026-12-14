@@ -60,6 +60,8 @@ namespace mapviz_plugins
 class ImagePlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_1_1
 {
   Q_OBJECT
+  /// Hands the display images directly, for the unit tests.
+  friend class ImageFeeder;
 
 public:
   enum Anchor
