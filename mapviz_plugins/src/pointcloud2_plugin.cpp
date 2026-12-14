@@ -53,6 +53,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -79,6 +80,20 @@ PLUGINLIB_EXPORT_CLASS(mapviz_plugins::PointCloud2Plugin, mapviz::MapvizPlugin)
 
 namespace mapviz_plugins
 {
+namespace
+{
+/// The value of type @p T stored at @p data.  A PointCloud2 may put a field
+/// at any offset, so @p data need not be aligned for @p T, and reading it
+/// through a T pointer would be undefined behavior.
+template<typename T>
+T ReadField(const uint8_t * data)
+{
+  T value;
+  std::memcpy(&value, data, sizeof(T));
+  return value;
+}
+}  // namespace
+
 PointCloud2Plugin::PointCloud2Plugin()
 : MapvizPlugin(),
   ui_(),
@@ -553,9 +568,9 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
     }
 
     for (size_t i = 0; i < num_points; i++, ptr += point_step) {
-      float x = *reinterpret_cast<const float *>(ptr + xoff);
-      float y = *reinterpret_cast<const float *>(ptr + yoff);
-      float z = *reinterpret_cast<const float *>(ptr + zoff);
+      float x = ReadField<float>(ptr + xoff);
+      float y = ReadField<float>(ptr + yoff);
+      float z = ReadField<float>(ptr + zoff);
 
       StampedPoint & point = scan.points[i];
       point.point = tf2::Vector3(x, y, z);
@@ -645,21 +660,21 @@ float PointCloud2Plugin::PointFeature(const uint8_t * data, const FieldInfo & fe
   // touch plugin state, so it logs through the free "mapviz" logger.
   switch (feature_info.datatype) {
     case 1:
-      return *reinterpret_cast<const int8_t *>(data + feature_info.offset);
+      return ReadField<int8_t>(data + feature_info.offset);
     case 2:
       return *(data + feature_info.offset);
     case 3:
-      return *reinterpret_cast<const int16_t *>(data + feature_info.offset);
+      return ReadField<int16_t>(data + feature_info.offset);
     case 4:
-      return *reinterpret_cast<const uint16_t *>(data + feature_info.offset);
+      return ReadField<uint16_t>(data + feature_info.offset);
     case 5:
-      return *reinterpret_cast<const int32_t *>(data + feature_info.offset);
+      return ReadField<int32_t>(data + feature_info.offset);
     case 6:
-      return *reinterpret_cast<const uint32_t *>(data + feature_info.offset);
+      return ReadField<uint32_t>(data + feature_info.offset);
     case 7:
-      return *reinterpret_cast<const float *>(data + feature_info.offset);
+      return ReadField<float>(data + feature_info.offset);
     case 8:
-      return static_cast<float>(*reinterpret_cast<const double *>(data + feature_info.offset));
+      return static_cast<float>(ReadField<double>(data + feature_info.offset));
     default:
       RCLCPP_WARN(
         rclcpp::get_logger("mapviz"),

@@ -29,6 +29,7 @@
 #include <mapviz_plugins/string_plugin.hpp>
 
 #include <QBrush>
+#include <QChar>
 #include <QComboBox>
 #include <QFontDialog>
 #include <QLineEdit>
@@ -138,7 +139,13 @@ void StringPlugin::Paint(QPainter * painter, double, double, double)
     PaintText(painter);
 
     painter->restore();
-    PrintInfo("OK");
+    if (cut_from_ > 0) {
+      PrintWarning(
+        "Showing the first " + std::to_string(MAX_SHOWN_CHARACTERS) + " of " +
+        std::to_string(cut_from_) + " characters");
+    } else {
+      PrintInfo("OK");
+    }
   } else {
     PrintWarning("No messages received");
   }
@@ -391,7 +398,18 @@ void StringPlugin::SubscribeWithType(const std::string & type)
 
 void StringPlugin::SetText(const QString & text)
 {
-  message_.setText(text);
+  if (text.size() > MAX_SHOWN_CHARACTERS) {
+    qsizetype end = MAX_SHOWN_CHARACTERS;
+    // Don't split a character that takes two UTF-16 units.
+    if (text.at(end - 1).isHighSurrogate()) {
+      end--;
+    }
+    message_.setText(text.left(end) + QChar(0x2026));
+    cut_from_ = text.size();
+  } else {
+    message_.setText(text);
+    cut_from_ = 0;
+  }
   message_.prepare(QTransform(), font_);
 
   has_message_ = true;
