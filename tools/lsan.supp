@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for .github/workflows/sanitizers.yml.
+#
+# Keep this list to leaks outside this repository, each with the reason.
+
+# rcl_subscription_options_set_acceptable_buffer_backends() copies its string
+# with rcutils_strndup() and nothing frees it, so every subscription leaks a
+# few bytes.  Seen in Lyrical's rcl.
+leak:rcl_subscription_options_set_acceptable_buffer_backends
