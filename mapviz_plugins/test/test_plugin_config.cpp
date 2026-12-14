@@ -815,15 +815,18 @@ TEST_P(NegativeStamp, IsHandledWithoutAnException)
   // Converting the stamp to rclcpp::Time threw.  In mapviz that dropped the
   // message partway through being handled, or ended mapviz.
   publish();
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(g_node);
   EXPECT_NO_THROW(
   {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < deadline) {
-      rclcpp::spin_some(g_node->get_node_base_interface());
+      executor.spin_some();
       QCoreApplication::processEvents();
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   });
+  executor.remove_node(g_node);
 }
 
 INSTANTIATE_TEST_SUITE_P(
