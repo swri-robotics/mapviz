@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <deque>
 #include <map>
@@ -596,6 +597,41 @@ TEST_F(PointCloud2PluginTest, DecodesACloud)
   EXPECT_FLOAT_EQ(4.0f, scan.points[2].point.y());
   EXPECT_FLOAT_EQ(3.0f, scan.points[2].point.z());
   EXPECT_EQ(4u, scan.new_features.size());
+}
+
+TEST_F(PointCloud2PluginTest, DecodesFieldsAtUnalignedOffsets)
+{
+  // Fields may sit at any offset.  Reading them through pointers to their
+  // types was undefined behavior when the offset wasn't aligned for them.
+  auto cloud = std::make_shared<PointCloud2>();
+  cloud->header.frame_id = "map";
+  cloud->height = 1;
+  cloud->width = 2;
+  cloud->fields = {Field("x", 1), Field("y", 5), Field("z", 9), Field("range", 13)};
+  cloud->fields[3].datatype = PointField::FLOAT64;
+  cloud->point_step = 21;
+  cloud->row_step = cloud->point_step * cloud->width;
+  cloud->data.resize(cloud->row_step);
+  for (uint32_t i = 0; i < cloud->width; i++) {
+    uint8_t * point = &cloud->data[i * cloud->point_step];
+    const float xyz[] = {1.5f + static_cast<float>(i), -2.0f, 3.25f};
+    const double range = 7.5 + i;
+    std::memcpy(point + 1, xyz, sizeof(xyz));
+    std::memcpy(point + 13, &range, sizeof(range));
+  }
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  ASSERT_FALSE(Dropped(scan));
+  ASSERT_EQ(2u, scan.points.size());
+  EXPECT_FLOAT_EQ(2.5f, scan.points[1].point.x());
+  EXPECT_FLOAT_EQ(-2.0f, scan.points[1].point.y());
+  EXPECT_FLOAT_EQ(3.25f, scan.points[1].point.z());
+  ASSERT_EQ(4u, scan.points[1].features.size());
+  // Features are ordered as new_features, which is keyed by name.
+  const auto range = scan.new_features.find("range");
+  ASSERT_NE(scan.new_features.end(), range);
+  const auto index = std::distance(scan.new_features.begin(), range);
+  EXPECT_FLOAT_EQ(8.5f, scan.points[1].features[index]);
 }
 
 TEST_F(PointCloud2PluginTest, DecodesACloudWithANegativeStamp)

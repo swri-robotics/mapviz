@@ -38,10 +38,14 @@
 #include <QThread>
 
 // C++ standard libraries
+#include <algorithm>
+#include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 // ROS libraries
@@ -409,6 +413,11 @@ protected:
     } catch (const rclcpp::exceptions::NameValidationError & e) {
       out_sub.reset();
       ReportInvalidName(e);
+    } catch (const rclcpp::exceptions::RCLError & e) {
+      // Such as a QoS the middleware rejects.  Thrown out of here, it left the
+      // display without a subscription and without saying why.
+      out_sub.reset();
+      PrintError("Could not subscribe to " + topic + ": " + e.what());
     }
   }
 
@@ -448,6 +457,11 @@ protected:
     } catch (const rclcpp::exceptions::NameValidationError & e) {
       out_sub.reset();
       ReportInvalidName(e);
+    } catch (const rclcpp::exceptions::RCLError & e) {
+      // Such as a QoS the middleware rejects.  Thrown out of here, it left the
+      // display without a subscription and without saying why.
+      out_sub.reset();
+      PrintError("Could not subscribe to " + topic + ": " + e.what());
     }
   }
 
@@ -568,27 +582,52 @@ protected:
     node_(nullptr)
   {}
 
+  /**
+   * Reads the QoS a config saved with SaveQosConfig() into @p qos.
+   *
+   * A value that isn't one of the policy's settings (or a negative depth) is
+   * ignored with a warning, keeping what @p qos had: cast to the rmw enums it
+   * was undefined behavior, and rcl then refused the subscription.
+   */
   void LoadQosConfig(
     const YAML::Node & node, rmw_qos_profile_t & qos,
     const std::string prefix = "") const
   {
+    auto read = [this, &node, &prefix](
+      const std::string & key, std::initializer_list<int> valid, auto & field)
+      {
+        if (!node[prefix + key]) {
+          return;
+        }
+        const int value = node[prefix + key].as<int>();
+        if (std::find(valid.begin(), valid.end(), value) == valid.end()) {
+          RCLCPP_WARN(
+            Logger(), "Ignoring %s%s: %d is not one of its settings", prefix.c_str(),
+            key.c_str(), value);
+          return;
+        }
+        field = static_cast<std::remove_reference_t<decltype(field)>>(value);
+      };
+
     if (node[prefix + "qos_depth"]) {
-      qos.depth = node[prefix + "qos_depth"].as<int>();
+      const int depth = node[prefix + "qos_depth"].as<int>();
+      if (depth < 0) {
+        RCLCPP_WARN(Logger(), "Ignoring %sqos_depth: %d is negative", prefix.c_str(), depth);
+      } else {
+        qos.depth = static_cast<size_t>(depth);
+      }
     }
-
-    if (node[prefix + "qos_history"]) {
-      qos.history = static_cast<rmw_qos_history_policy_e>(node[prefix + "qos_history"].as<int>());
-    }
-
-    if (node[prefix + "qos_reliability"]) {
-      qos.reliability =
-        static_cast<rmw_qos_reliability_policy_e>(node[prefix + "qos_reliability"].as<int>());
-    }
-
-    if (node[prefix + "qos_durability"]) {
-      qos.durability =
-        static_cast<rmw_qos_durability_policy_e>(node[prefix + "qos_durability"].as<int>());
-    }
+    read(
+      "qos_history", {RMW_QOS_POLICY_HISTORY_SYSTEM_DEFAULT, RMW_QOS_POLICY_HISTORY_KEEP_LAST,
+        RMW_QOS_POLICY_HISTORY_KEEP_ALL}, qos.history);
+    read(
+      "qos_reliability", {RMW_QOS_POLICY_RELIABILITY_SYSTEM_DEFAULT,
+        RMW_QOS_POLICY_RELIABILITY_RELIABLE, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT},
+      qos.reliability);
+    read(
+      "qos_durability", {RMW_QOS_POLICY_DURABILITY_SYSTEM_DEFAULT,
+        RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL, RMW_QOS_POLICY_DURABILITY_VOLATILE},
+      qos.durability);
   }
 
   void SaveQosConfig(
