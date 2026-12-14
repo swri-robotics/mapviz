@@ -39,7 +39,6 @@
 
 // C++ standard libraries
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -49,6 +48,7 @@
 #include <utility>
 #include <vector>
 
+#include <mapviz_plugins/marker_lifetime.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include <mapviz_plugins/topic_type_watcher.hpp>
 
@@ -64,7 +64,6 @@
 // Declare plugin
 #include <pluginlib/class_list_macros.hpp>
 
-using namespace std::chrono_literals;
 
 PLUGINLIB_EXPORT_CLASS(mapviz_plugins::TexturedMarkerPlugin, mapviz::MapvizPlugin)
 
@@ -216,17 +215,7 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       PrintError("No transform between " + markerData.source_frame_ + " and " + target_frame_);
     }
 
-    // Handle lifetime parameter
-    rclcpp::Duration lifetime = marker.lifetime;
-    if (lifetime.seconds() == 0 && lifetime.nanoseconds() == 0) {
-      // In the clock Draw() compares it with; times from different clocks
-      // can't be compared.
-      markerData.expire_time = rclcpp::Time(
-        rclcpp::Time::max().nanoseconds(), Clock()->get_clock_type());
-    } else {
-      // Temporarily add 5 seconds to fix some existing markers.
-      markerData.expire_time = Now() + lifetime + rclcpp::Duration(5s);
-    }
+    markerData.expire_time = MarkerExpireTime(Now(), marker.lifetime);
 
     tf2::Transform offset(
       tf2::Quaternion(

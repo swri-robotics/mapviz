@@ -62,6 +62,7 @@
 
 #include <geometry_msgs/msg/point.hpp>
 #include <mapviz/status_label.hpp>
+#include <mapviz_plugins/marker_lifetime.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include <std_msgs/msg/color_rgba.hpp>
 #include "swri_math_util/constants.h"
@@ -307,16 +308,7 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
       PrintError("No transform between " + markerData.source_frame + " and " + target_frame_);
     }
 
-    // Handle lifetime parameter
-    rclcpp::Duration lifetime = marker.lifetime;
-    if (lifetime.nanoseconds() == 0) {
-      markerData.expire_time = rclcpp::Time(
-        rclcpp::Time::max().nanoseconds(),
-        Clock()->get_clock_type());
-    } else {
-      // Temporarily add 5 seconds to fix some existing markers.
-      markerData.expire_time = Now() + lifetime + rclcpp::Duration(5, 0);
-    }
+    markerData.expire_time = MarkerExpireTime(Now(), marker.lifetime);
 
     if (markerData.display_type == visualization_msgs::msg::Marker::ARROW) {
       StampedPoint point;
