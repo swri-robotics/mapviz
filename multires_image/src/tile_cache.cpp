@@ -32,6 +32,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QOpenGLContext>
 #include <QThread>
 #include <Qt>
 
@@ -41,7 +42,6 @@
 #include <chrono>
 #include <iostream>
 #include <exception>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -53,6 +53,49 @@
 
 namespace multires_image
 {
+namespace
+{
+/**
+ * Makes @p widget's OpenGL context current for as long as it exists.
+ *
+ * The texture slots are queued calls run from the event loop, not from inside
+ * paintGL(), so the canvas's context isn't necessarily current when they run;
+ * at startup or during shutdown there may be none at all.
+ */
+class CanvasContext
+{
+public:
+  explicit CanvasContext(QOpenGLWidget * widget)
+  {
+    if (widget == nullptr || widget->context() == nullptr || !widget->context()->isValid()) {
+      return;
+    }
+    if (QOpenGLContext::currentContext() != widget->context()) {
+      widget->makeCurrent();
+      made_current_ = widget;
+    }
+    current_ = QOpenGLContext::currentContext() == widget->context();
+  }
+
+  ~CanvasContext()
+  {
+    if (made_current_ != nullptr) {
+      made_current_->doneCurrent();
+    }
+  }
+
+  CanvasContext(const CanvasContext &) = delete;
+  CanvasContext & operator=(const CanvasContext &) = delete;
+
+  /// Whether the canvas's context is current.
+  bool Current() const {return current_;}
+
+private:
+  QOpenGLWidget * made_current_ = nullptr;
+  bool current_ = false;
+};
+}  // namespace
+
 TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
 : QObject()
   , m_tileSet(tileSet)
@@ -110,11 +153,21 @@ void TileCache::LoadTextureSlot(Tile * tile)
   if (m_exit) {
     return;
   }
+  // Without a current context, making the texture dereferenced a null
+  // context and crashed mapviz.  The tile stays unloaded and is asked for
+  // again the next time it is drawn.
+  const CanvasContext context(m_widget);
+  if (!context.Current()) {
+    return;
+  }
   tile->LoadTexture();
 }
 
 void TileCache::DeleteTextureSlot(Tile * tile)
 {
+  // Deleting a texture also needs its context; without one, Qt can only warn
+  // and leave the texture in GPU memory.
+  const CanvasContext context(m_widget);
   tile->UnloadTexture();
 }
 
@@ -245,6 +298,11 @@ void TileCache::WakeCacheThread()
 void TileCache::LoadTexture(Tile * tile)
 {
   Q_EMIT SignalLoadTexture(tile);
+  // The slot makes no texture while the cache exits or the canvas has no
+  // context; count only one it made.
+  if (!tile->TextureLoaded()) {
+    return;
+  }
 
   Q_EMIT SignalMemorySize(m_memorySize += tile->MemorySize());
 
@@ -258,8 +316,9 @@ void TileCache::LoadTexture(Tile * tile)
 
   m_textureLoadedLock.unlock();
 
-  if (tile->Layer() == m_currentLayer) {
-    QApplication::postEvent(m_widget, new QEvent(QEvent::UpdateRequest));
+  QOpenGLWidget * widget = m_widget;
+  if (tile->Layer() == m_currentLayer && widget != nullptr) {
+    QApplication::postEvent(widget, new QEvent(QEvent::UpdateRequest));
   }
 }
 
