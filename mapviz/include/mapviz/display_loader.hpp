@@ -31,6 +31,9 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <QMessageBox>
+#include <QWidget>
+
 #include <functional>
 #include <optional>
 #include <string>
@@ -123,6 +126,17 @@ std::optional<YAML::Node> LoadConfigFile(
 DisplaySpec CopyDisplay(
   const DisplaySpec & display,
   const SaveDisplayConfigFunction & save_config);
+/**
+ * Tells the user which displays in a config failed to load, and returns the
+ * dialog that says so.
+ *
+ * The dialog is open when this returns, and deletes itself when closed.  It
+ * must not run its own event loop, as QMessageBox::warning() does: a config
+ * loads during startup, and while that loop ran, SIGINT couldn't end Mapviz
+ * until someone closed the dialog.
+ */
+QMessageBox * ShowLoadFailures(QWidget * parent, const std::vector<std::string> & failures);
+
 }  // namespace mapviz
 
 #endif  // MAPVIZ__DISPLAY_LOADER_HPP_

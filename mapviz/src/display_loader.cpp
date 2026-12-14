@@ -28,6 +28,11 @@
 
 #include <mapviz/display_loader.hpp>
 
+#include <QMessageBox>
+#include <QString>
+#include <Qt>
+#include <QWidget>
+
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -162,4 +167,20 @@ DisplaySpec CopyDisplay(
   // instead make a single scalar holding the whole document.
   return ReadDisplay(YAML::Load(out.c_str()));
 }
+QMessageBox * ShowLoadFailures(QWidget * parent, const std::vector<std::string> & failures)
+{
+  std::string message = "The following plugin(s) failed to load:\n";
+  for (const std::string & failure : failures) {
+    message += failure + "\n";
+  }
+  message += "\nCheck the ROS log for more details.";
+
+  auto * box = new QMessageBox(
+    QMessageBox::Warning, "Failed to load plugins", QString::fromStdString(message),
+    QMessageBox::Ok, parent);
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  box->open();
+  return box;
+}
+
 }  // namespace mapviz

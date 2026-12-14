@@ -27,9 +27,12 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QInputDialog>
-#include <QListWidgetItem>
 #include <QLabel>
+#include <QListWidgetItem>
+#include <QMessageBox>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -41,6 +44,7 @@
 #include <vector>
 
 #include <mapviz/config_item.hpp>
+#include <mapviz/display_loader.hpp>
 #include <mapviz/config_widget_holder.hpp>
 
 namespace
@@ -145,6 +149,26 @@ TEST(ConfigWidgetHolder, ForgetsAWidgetItsPanelDeleted)
   }
   // Destroying the holder now must not touch the deleted widget.
   EXPECT_EQ(nullptr, holder.get());
+}
+
+TEST(LoadFailures, ShowsThemWithoutBlocking)
+{
+  // QMessageBox::warning() ran an event loop of its own until the dialog was
+  // closed.  A config loads at startup, so SIGINT couldn't end Mapviz while
+  // the dialog was up.  Returning at all shows this one doesn't.
+  QWidget window;
+  QPointer<QMessageBox> box = mapviz::ShowLoadFailures(
+    &window, {"mapviz_plugins/grid (Grid) could not be created", "odometry (Odometry) failed"});
+
+  ASSERT_FALSE(box.isNull());
+  EXPECT_TRUE(box->isVisible());
+  EXPECT_TRUE(box->text().contains("(Grid) could not be created"));
+  EXPECT_TRUE(box->text().contains("(Odometry) failed"));
+
+  // It deletes itself once closed.
+  box->close();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  EXPECT_TRUE(box.isNull());
 }
 
 int main(int argc, char ** argv)
