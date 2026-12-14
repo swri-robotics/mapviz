@@ -34,6 +34,7 @@
 #include <QThread>
 #include <QRecursiveMutex>
 #include <QOpenGLWidget>
+#include <QPointer>
 #include <QtGlobal>
 
 // C++ standard libraries
@@ -84,7 +85,8 @@ Q_SIGNALS:
 
 private:
   TileSet * m_tileSet;
-  QOpenGLWidget * m_widget;
+  // Null once the canvas is gone, as it can be while mapviz shuts down.
+  QPointer<QOpenGLWidget> m_widget;
   std::atomic<int32_t> m_currentLayer;
   mutable std::mutex m_currentPositionLock;
   tf2::Vector3 m_currentPosition;
