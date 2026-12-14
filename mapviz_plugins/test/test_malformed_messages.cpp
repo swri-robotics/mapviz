@@ -37,18 +37,22 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <deque>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <map_msgs/msg/occupancy_grid_update.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
@@ -57,6 +61,7 @@
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
+#include <mapviz_plugins/image_plugin.hpp>
 #include <mapviz_plugins/laserscan_plugin.hpp>
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
@@ -293,7 +298,11 @@ protected:
     disparity->image.width = static_cast<uint32_t>(values.size());
     disparity->image.step = static_cast<uint32_t>(values.size() * sizeof(float));
     disparity->image.data.resize(disparity->image.step);
-    std::memcpy(disparity->image.data.data(), values.data(), disparity->image.step);
+    // memcpy() from an empty vector's null data() is undefined, even for
+    // zero bytes.
+    if (!values.empty()) {
+      std::memcpy(disparity->image.data.data(), values.data(), disparity->image.step);
+    }
     return disparity;
   }
 
@@ -760,6 +769,13 @@ TEST_F(DisparityPluginTest, RejectsAnImageWithTooShortAStep)
   EXPECT_FALSE(HasImage());
 }
 
+TEST_F(DisparityPluginTest, RejectsAnEmptyImage)
+{
+  // Scaling an empty disparity image to the display threw from cv::resize().
+  Receive(Disparity(0.0f, 10.0f, {}));
+  EXPECT_FALSE(HasImage());
+}
+
 TEST_F(DisparityPluginTest, ShowsAGoodImageAfterABadOne)
 {
   auto bad = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
@@ -835,6 +851,83 @@ TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)
   Receive(scan);
 
   EXPECT_EQ((std::vector<float>{1.0f, 1000.0f}), KeptRanges());
+}
+
+namespace mapviz_plugins
+{
+class ImageFeeder
+{
+public:
+  static void Receive(ImagePlugin & plugin, const sensor_msgs::msg::Image::ConstSharedPtr & image)
+  {
+    plugin.handleImage(image);
+  }
+};
+}  // namespace mapviz_plugins
+
+/// An Image display that takes images directly and records its errors.
+class ReceivingImagePlugin : public mapviz_plugins::ImagePlugin
+{
+public:
+  void handleImage(const sensor_msgs::msg::Image::ConstSharedPtr & image)
+  {
+    mapviz_plugins::ImageFeeder::Receive(*this, image);
+  }
+
+  void PrintError(const std::string & message) override
+  {
+    errors.push_back(message);
+    ImagePlugin::PrintError(message);
+  }
+
+  std::vector<std::string> errors;
+};
+
+TEST(ImagePlugin, ReportsAnImageOpenCvCannotConvert)
+{
+  // cv_bridge accepts a YUV 4:2:2 image an odd number of pixels wide, but
+  // OpenCV's conversion to BGR throws, and nothing caught that.  OpenCV
+  // before 4.10 or so converts it, and then there is no failure to report.
+  try {
+    cv::Mat converted;
+    cv::cvtColor(cv::Mat(2, 3, CV_8UC2, cv::Scalar::all(128)), converted, cv::COLOR_YUV2BGR_UYVY);
+    GTEST_SKIP() << "OpenCV " << CV_VERSION << " converts odd width YUV 4:2:2 images";
+  } catch (const cv::Exception &) {
+  }
+
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  auto image = std::make_shared<sensor_msgs::msg::Image>();
+  image->encoding = sensor_msgs::image_encodings::YUV422;
+  image->width = 3;
+  image->height = 2;
+  image->step = 6;
+  image->data.assign(12, 128);
+
+  EXPECT_NO_THROW(plugin.handleImage(image));
+  ASSERT_EQ(1u, plugin.errors.size());
+  EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
+}
+
+TEST(ImagePlugin, RejectsAnEmptyImage)
+{
+  // An image with no pixels converted to an empty cv::Mat, and scaling that
+  // to the display threw from cv::resize() when it was next drawn.
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  for (const auto & [width, height] : {std::pair<uint32_t, uint32_t>{0, 4}, {4, 0}, {0, 0}}) {
+    SCOPED_TRACE(std::to_string(width) + " by " + std::to_string(height));
+    plugin.errors.clear();
+    auto image = std::make_shared<sensor_msgs::msg::Image>();
+    image->encoding = sensor_msgs::image_encodings::BGR8;
+    image->width = width;
+    image->height = height;
+    image->step = 3 * width;
+
+    EXPECT_NO_THROW(plugin.handleImage(image));
+    ASSERT_EQ(1u, plugin.errors.size());
+    EXPECT_EQ("The image is empty", plugin.errors[0]);
+  }
 }
 
 int main(int argc, char ** argv)
