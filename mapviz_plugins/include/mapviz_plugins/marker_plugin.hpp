@@ -163,7 +163,9 @@ private:
   struct MarkerData
   {
     rclcpp::Time stamp;
-    rclcpp::Time expire_time;
+    // In the clock that Draw() compares it with, even before it is set:
+    // times from different clocks can't be compared.
+    rclcpp::Time expire_time{0, 0, RCL_ROS_TIME};
 
     int display_type;
     Color color;

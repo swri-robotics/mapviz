@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -46,6 +47,8 @@
 #include <vector>
 
 #include <geometry_msgs/msg/point.hpp>
+#include <builtin_interfaces/msg/duration.hpp>
+#include <mapviz_plugins/marker_lifetime.hpp>
 #include <mapviz_plugins/marker_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/color_rgba.hpp>
@@ -318,6 +321,62 @@ TEST_F(MarkerPluginTest, DrawsAnArrowAgainOnceItHasPoints)
   Receive(marker);
   TransformMarkers();
   EXPECT_EQ(1u, Points(marker).size());
+}
+
+TEST_F(MarkerPluginTest, HandlesALifetimeFarFromZero)
+{
+  // Adding the lifetime to the time threw, which left a new marker with an
+  // expiry time in another clock, so every frame after that threw as well.
+  Marker marker = MapMarker(Marker::TEXT_VIEW_FACING);
+  marker.text = "label";
+  marker.lifetime.sec = std::numeric_limits<int32_t>::min();
+  EXPECT_NO_THROW(Receive(marker));
+  int painted = -1;
+  EXPECT_NO_THROW(painted = PaintedPixels());
+  EXPECT_EQ(0, painted);
+
+  marker.lifetime.sec = std::numeric_limits<int32_t>::max();
+  EXPECT_NO_THROW(Receive(marker));
+  EXPECT_NO_THROW(painted = PaintedPixels());
+  EXPECT_GT(painted, 0);
+}
+
+/// The time a marker without a lifetime expires: the latest rclcpp::Time.
+/// Built by hand because Humble's Time::max() only gives system time.
+rclcpp::Time Forever()
+{
+  return rclcpp::Time(rclcpp::Time::max().nanoseconds(), RCL_ROS_TIME);
+}
+
+TEST(MarkerExpireTime, CountsFromNowWithGrace)
+{
+  const rclcpp::Time now(1000, 0, RCL_ROS_TIME);
+  builtin_interfaces::msg::Duration lifetime;
+  lifetime.sec = 2;
+  const rclcpp::Time expire = mapviz_plugins::MarkerExpireTime(now, lifetime);
+  EXPECT_EQ(rclcpp::Time(1007, 0, RCL_ROS_TIME), expire);
+  EXPECT_EQ(RCL_ROS_TIME, expire.get_clock_type());
+}
+
+TEST(MarkerExpireTime, KeepsAMarkerWithoutALifetime)
+{
+  const rclcpp::Time now(1000, 0, RCL_ROS_TIME);
+  EXPECT_EQ(
+    Forever(),
+    mapviz_plugins::MarkerExpireTime(now, builtin_interfaces::msg::Duration()));
+}
+
+TEST(MarkerExpireTime, StaysInRange)
+{
+  const rclcpp::Time now(1000, 0, RCL_ROS_TIME);
+  builtin_interfaces::msg::Duration lifetime;
+  lifetime.sec = std::numeric_limits<int32_t>::min();
+  lifetime.nanosec = 999999999;
+  EXPECT_EQ(0, mapviz_plugins::MarkerExpireTime(now, lifetime).nanoseconds());
+
+  lifetime.sec = std::numeric_limits<int32_t>::max();
+  const rclcpp::Time late(std::numeric_limits<int32_t>::max(), 0, RCL_ROS_TIME);
+  EXPECT_EQ(Forever(), mapviz_plugins::MarkerExpireTime(late, lifetime));
 }
 
 int main(int argc, char ** argv)

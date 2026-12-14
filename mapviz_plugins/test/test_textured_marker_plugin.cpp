@@ -27,11 +27,15 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 
 #include <cstdint>
+#include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
@@ -156,6 +160,19 @@ TEST_F(TexturedMarkerPluginTest, MarkerWithALifetimeExpires)
   RemoveExpired(now + rclcpp::Duration::from_seconds(7.0));
   EXPECT_FALSE(Has(1));
   // Without a lifetime, a marker stays.
+  EXPECT_TRUE(Has(2));
+}
+
+TEST_F(TexturedMarkerPluginTest, HandlesALifetimeFarFromZero)
+{
+  // Adding the lifetime to the time threw, which left a new marker with an
+  // expiry time in another clock, so every frame after that threw as well.
+  EXPECT_NO_THROW(Receive(Marker(1, std::numeric_limits<int32_t>::min())));
+  EXPECT_NO_THROW(RemoveExpired(Now()));
+  EXPECT_FALSE(Has(1));
+
+  EXPECT_NO_THROW(Receive(Marker(2, std::numeric_limits<int32_t>::max())));
+  EXPECT_NO_THROW(RemoveExpired(Now()));
   EXPECT_TRUE(Has(2));
 }
 
