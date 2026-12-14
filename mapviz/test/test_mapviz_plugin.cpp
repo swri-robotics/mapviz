@@ -38,6 +38,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <builtin_interfaces/msg/time.hpp>
 #include <mapviz/mapviz_plugin.hpp>
@@ -195,6 +196,52 @@ TEST(QosConfig, KeepsCurrentValuesForMissingKeys)
   plugin.LoadQosConfig(YAML::Load("topic: /fix\n"), loaded);
 
   ExpectSameQos(NonDefaultQos(), loaded);
+}
+
+TEST(QosConfig, IgnoresValuesThatAreNotSettings)
+{
+  // These were cast to the rmw enums as they were, and rcl then refused the
+  // subscription.
+  TestPlugin plugin;
+  const rmw_qos_profile_t before = NonDefaultQos();
+  for (const char * bad : {"-1", "3", "4", "99", "2147483647"}) {
+    SCOPED_TRACE(bad);
+    YAML::Node node;
+    node["qos_history"] = bad;
+    node["qos_reliability"] = bad;
+    node["qos_durability"] = bad;
+    node["qos_depth"] = "-5";
+    rmw_qos_profile_t qos = before;
+    plugin.LoadQosConfig(node, qos);
+    ExpectSameQos(before, qos);
+  }
+}
+
+/// A TestPlugin that keeps what it reports through PrintError().
+class ErrorRecordingPlugin : public TestPlugin
+{
+public:
+  void PrintError(const std::string & message) override {errors.push_back(message);}
+  std::vector<std::string> errors;
+};
+
+TEST(Subscribe, ReportsASubscriptionTheMiddlewareRefuses)
+{
+  ErrorRecordingPlugin plugin;
+  plugin.SetNode(*g_node);
+  rmw_qos_profile_t qos = rmw_qos_profile_default;
+  qos.reliability = RMW_QOS_POLICY_RELIABILITY_UNKNOWN;
+
+  // rcl's error used to escape, leaving the display without a subscription
+  // and without saying why.
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub;
+  EXPECT_NO_THROW(
+    plugin.Subscribe<std_msgs::msg::String>(
+      "/test_mapviz_plugin/refused", qos, sub, [](std_msgs::msg::String::ConstSharedPtr) {}));
+  EXPECT_FALSE(sub);
+  ASSERT_EQ(1u, plugin.errors.size());
+  EXPECT_EQ(0u, plugin.errors[0].rfind("Could not subscribe to /test_mapviz_plugin/refused", 0))
+    << plugin.errors[0];
 }
 
 TEST(Subscribe, AppliesEveryQosField)
