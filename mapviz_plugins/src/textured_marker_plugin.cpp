@@ -265,7 +265,19 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     } else if (marker.image.encoding == sensor_msgs::image_encodings::MONO8) {
       bpp = 1;
     } else {
+      // There is nothing to draw, so drop the marker's texture, along with
+      // any pixels still waiting for Draw() to upload.  This image used to
+      // empty the buffer and resize the texture while leaving an earlier
+      // image's pixels flagged for upload, and the upload then read the new
+      // size's worth of pixels from the empty buffer.
       RCLCPP_WARN(Logger(), "Unsupported encoding: %s", marker.image.encoding.c_str());
+      ReleaseTexture(markerData);
+      markerData.texture_.clear();
+      markerData.texture_width_ = 0;
+      markerData.texture_height_ = 0;
+      markerData.encoding_.clear();
+      markerData.texture_dirty_ = false;
+      return;
     }
 
     // The sizes are 32 bits, so work in size_t: height * width * bpp used to

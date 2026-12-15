@@ -310,6 +310,35 @@ TEST_F(TexturedMarkerPluginTest, ReadsRowsAtTheImageStep)
     (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), Data(1).texture_);
 }
 
+TEST_F(TexturedMarkerPluginTest, DropsTheTextureForAnUnsupportedEncoding)
+{
+  // The first image waits for Draw() to upload it when the second arrives.
+  Receive(Marker());
+  GiveTexture(1, 31);
+  Receive(Marker());
+  ASSERT_TRUE(Data(1).texture_dirty_);
+
+  TexturedMarker unsupported = Marker();
+  unsupported.image.encoding = "rgb8";
+  unsupported.image.width = 16;
+  unsupported.image.height = 32;
+  unsupported.image.step = 48;
+  unsupported.image.data = std::vector<uint8_t>(48 * 32, 7);
+  Receive(unsupported);
+
+  // Nothing is left for Draw() to upload, so it can't read 16 by 32 pixels
+  // from an empty buffer.
+  EXPECT_FALSE(Data(1).texture_dirty_);
+  EXPECT_TRUE(Data(1).texture_.empty());
+  EXPECT_EQ(-1, Data(1).texture_id_);
+  EXPECT_EQ((std::vector<GLuint>{31}), Released());
+
+  // A drawable image afterwards gets a texture again.
+  Receive(Marker());
+  EXPECT_TRUE(Data(1).texture_dirty_);
+  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), Data(1).texture_);
+}
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a
