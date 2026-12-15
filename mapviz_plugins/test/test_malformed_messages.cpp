@@ -186,8 +186,15 @@ protected:
 
   bool HasGrid() const {return static_cast<bool>(plugin_.grid_);}
 
-  /// The side of the shown grid's texture.
-  size_t TextureSize() const {return plugin_.texture_size_;}
+  /// The size of the shown grid's texture.
+  size_t TextureWidth() const {return plugin_.texture_width_;}
+  size_t TextureHeight() const {return plugin_.texture_height_;}
+
+  /// Bytes the grid's texture buffers take.
+  size_t BufferBytes() const
+  {
+    return plugin_.raw_buffer_.size() + plugin_.color_buffer_.size();
+  }
 
   /// Stands in for a GPU that takes textures up to @p size cells across.
   void SetMaxTextureSize(size_t size) {plugin_.max_texture_size_ = size;}
@@ -195,7 +202,7 @@ protected:
   /// The value of a cell as it will be drawn.
   int Cell(size_t col, size_t row) const
   {
-    return plugin_.raw_buffer_[col + row * plugin_.texture_size_];
+    return plugin_.raw_buffer_[col + row * plugin_.texture_width_];
   }
 
   OccupancyGridPlugin plugin_;
@@ -407,11 +414,46 @@ TEST_F(OccupancyGridPluginTest, KeepsTheLastGoodGridWhenAGridIsTooBig)
   Receive(Grid(4, 4));
   Receive(Grid(65, 1));
   ASSERT_TRUE(HasGrid());
-  EXPECT_EQ(4u, TextureSize());
+  EXPECT_EQ(4u, TextureWidth());
 
   // As large as the GPU takes is fine.
   Receive(Grid(64, 1));
-  EXPECT_EQ(64u, TextureSize());
+  EXPECT_EQ(64u, TextureWidth());
+}
+
+TEST_F(OccupancyGridPluginTest, FitsTheTextureToEachSideOfTheGrid)
+{
+  // The texture was square, so this 16 KiB grid took 16384 by 16384 cells of
+  // buffers, 1.25 GiB.
+  Receive(Grid(16384, 1));
+  ASSERT_TRUE(HasGrid());
+  EXPECT_EQ(16384u, TextureWidth());
+  EXPECT_EQ(2u, TextureHeight());
+  EXPECT_LE(BufferBytes(), 16384u * 2u * 5u);
+
+  Receive(Grid(3, 100));
+  EXPECT_EQ(4u, TextureWidth());
+  EXPECT_EQ(128u, TextureHeight());
+}
+
+TEST_F(OccupancyGridPluginTest, ClearsCellsTheLastGridLeft)
+{
+  auto wide = std::make_shared<OccupancyGrid>(*Grid(8, 2));
+  wide->data.assign(wide->data.size(), 100);
+  Receive(wide);
+  Receive(Grid(3, 3));
+  ASSERT_EQ(4u, TextureWidth());
+  ASSERT_EQ(4u, TextureHeight());
+
+  // Every cell of the texture outside the new grid is empty, not left from
+  // the wide one.
+  for (size_t row = 0; row < TextureHeight(); ++row) {
+    for (size_t col = 0; col < TextureWidth(); ++col) {
+      if (row >= 3 || col >= 3) {
+        EXPECT_EQ(0, Cell(col, row)) << col << ", " << row;
+      }
+    }
+  }
 }
 
 TEST_F(OccupancyGridPluginTest, AppliesAnUpdate)

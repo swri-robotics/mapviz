@@ -127,7 +127,9 @@ private:
   float texture_x_, texture_y_;
   std::vector<uchar> raw_buffer_;
   std::vector<uchar> color_buffer_;
-  size_t texture_size_;
+  /// The texture's size, a power of two each way, at least the grid's.
+  size_t texture_width_;
+  size_t texture_height_;
   /// The largest texture side the GPU takes; Initialize() asks it.  16384 is
   /// a common limit.
   size_t max_texture_size_ = 16384;
