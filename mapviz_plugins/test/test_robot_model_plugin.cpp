@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -56,6 +57,12 @@ protected:
   static void ParseUrdf(RobotModelPlugin & plugin, const std::string & xml)
   {
     plugin.parseUrdf(xml);
+  }
+
+  static std::pair<int, int> BakeTextureSize(
+    double width, double height, double scale, int max_size)
+  {
+    return RobotModelPlugin::BakeTextureSize(width, height, scale, max_size);
   }
 
   static std::vector<LinkGeometry> Geometries(const RobotModelPlugin & plugin)
@@ -276,6 +283,28 @@ TEST_F(RobotModelPluginTest, IgnoresXmlWithNoElement)
   ParseUrdf(plugin, "<!-- only a comment -->");
   ParseUrdf(plugin, kBoxUrdf);
   EXPECT_EQ(1u, Geometries(plugin).size());
+}
+
+TEST_F(RobotModelPluginTest, BakesAt1Point5PixelsPerScreenPixel)
+{
+  // 2 by 1 meters at 0.01 meters per pixel: 300 by 150, under the cap.
+  EXPECT_EQ(std::make_pair(300, 150), BakeTextureSize(2.0, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(150, 300), BakeTextureSize(1.0, 2.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 500), BakeTextureSize(2.0, 1.0, 0.001, 1000));
+}
+
+TEST_F(RobotModelPluginTest, BakeSizeOfAHugeModelStaysInRange)
+{
+  // A URDF can make a model of any size.  Converting sizes like these to int
+  // overflowed, which is undefined.
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(std::make_pair(1000, 1), BakeTextureSize(1e30, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1000), BakeTextureSize(1e30, 1e30, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1000), BakeTextureSize(inf, inf, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1), BakeTextureSize(inf, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1, 1), BakeTextureSize(nan, nan, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1, 1), BakeTextureSize(1e-30, 1e-30, 0.01, 1000));
 }
 
 TEST_F(RobotModelPluginTest, Model25dOfNothingIsEmpty)

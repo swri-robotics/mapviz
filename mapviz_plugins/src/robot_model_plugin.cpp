@@ -1283,6 +1283,35 @@ void RobotModelPlugin::Draw25d(double x, double y, double scale)
   PrintInfo("OK");
 }
 
+namespace
+{
+/// @p pixels as an int from 1 to @p max_pixels.  Converting a double that
+/// doesn't fit, or NaN, to int is undefined, so clamp it first.
+int ClampPixels(double pixels, int max_pixels)
+{
+  if (std::isnan(pixels)) {
+    return 1;
+  }
+  return static_cast<int>(std::clamp(pixels, 1.0, static_cast<double>(std::max(1, max_pixels))));
+}
+}  // namespace
+
+std::pair<int, int> RobotModelPlugin::BakeTextureSize(
+  double width, double height, double scale, int max_size)
+{
+  // A model of huge, infinite or NaN extent, as a URDF can describe, used to
+  // overflow the conversions to int.
+  const int longer = ClampPixels(std::max(width, height) / scale * 1.5, max_size);
+  // Equal sides are square even when they are infinite, where the ratio is NaN.
+  if (width == height) {
+    return {longer, longer};
+  }
+  if (width > height) {
+    return {longer, ClampPixels(longer * height / width, longer)};
+  }
+  return {ClampPixels(longer * width / height, longer), longer};
+}
+
 void RobotModelPlugin::rebakeRaster(
   const std::vector<LinkGeometry> & geoms, double scale, int canvas_max_dim,
   bool off_screen)
@@ -1331,19 +1360,8 @@ void RobotModelPlugin::rebakeRaster(
   // Texture size: scale to current zoom, capped at 1.5× canvas max dimension.
   const double bb_w = max_x - min_x;
   const double bb_h = max_y - min_y;
-  const double bb_long = std::max(bb_w, bb_h);
   const int max_tex = static_cast<int>(1.5 * canvas_max_dim);
-  const int tex_size = std::max(
-    1, std::min(
-      static_cast<int>(bb_long / scale * 1.5), max_tex));
-  int tex_w, tex_h;
-  if (bb_w >= bb_h) {
-    tex_w = tex_size;
-    tex_h = std::max(1, static_cast<int>(tex_size * bb_h / bb_w));
-  } else {
-    tex_h = tex_size;
-    tex_w = std::max(1, static_cast<int>(tex_size * bb_w / bb_h));
-  }
+  const auto [tex_w, tex_h] = BakeTextureSize(bb_w, bb_h, scale, max_tex);
 
   const double mb = static_cast<double>(tex_w) * tex_h * 4 / (1024.0 * 1024.0);
   const std::string model_name = geoms.empty() ? "?" : geoms.front().name;
@@ -1472,7 +1490,7 @@ void RobotModelPlugin::rebakeRaster(
   result.bbox_min_y = min_y; result.bbox_max_y = max_y;
   result.baked_scale = scale;
   result.was_offscreen = off_screen;
-  result.was_at_cap = (tex_size == max_tex);
+  result.was_at_cap = (std::max(tex_w, tex_h) == max_tex);
   result.ready = true;
   {
     std::lock_guard<std::mutex> lk(bake_result_mutex_);
