@@ -235,6 +235,45 @@ TEST_F(TexturedMarkerPluginTest, DropsAnImageWithTooLittleData)
   EXPECT_FALSE(Data(1).texture_dirty_);
 }
 
+TEST_F(TexturedMarkerPluginTest, DropsAnImageWhoseSizeOverflows)
+{
+  // 2 * 2^31 * 3 wrapped around to 0 in 32 bits, so the empty data passed
+  // the size check, and the width, negative as an int32_t, made a 1 by 1
+  // texture that rows 6 GiB long were then copied into.
+  TexturedMarker marker = Marker();
+  marker.image.width = 0x80000000u;
+  marker.image.height = 2;
+  marker.image.step = 0;
+  marker.image.data.clear();
+  Receive(marker);
+  EXPECT_FALSE(Data(1).texture_dirty_);
+  EXPECT_TRUE(Data(1).texture_.empty());
+}
+
+TEST_F(TexturedMarkerPluginTest, DropsAnImageWithAStepShorterThanARow)
+{
+  TexturedMarker marker = Marker();
+  marker.image.step = 2;
+  marker.image.data.resize(2);
+  Receive(marker);
+  EXPECT_FALSE(Data(1).texture_dirty_);
+}
+
+TEST_F(TexturedMarkerPluginTest, ReadsRowsAtTheImageStep)
+{
+  // Rows used to be read width * 3 bytes apart, whatever the step.
+  TexturedMarker marker = Marker();
+  marker.image.height = 2;
+  marker.image.step = 8;
+  marker.image.data = {1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0};
+  Receive(marker);
+
+  ASSERT_TRUE(Data(1).texture_dirty_);
+  ASSERT_EQ(2, Data(1).texture_size_);
+  EXPECT_EQ(
+    (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), Data(1).texture_);
+}
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a
