@@ -35,6 +35,7 @@
 #include <QObject>
 
 // C++ standard libraries
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -126,6 +127,10 @@ private:
 
     bool transformed{false};
   };
+
+  /// The largest image side drawn.  OpenGL implementations draw at least
+  /// this, and the power of two texture for it takes up to 256 MiB.
+  static constexpr size_t MAX_TEXTURE_SIZE = 8192;
 
   /// Queues @p marker's texture for Draw() to delete.
   void ReleaseTexture(MarkerData & marker);
