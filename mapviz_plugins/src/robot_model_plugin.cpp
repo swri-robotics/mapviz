@@ -112,6 +112,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -551,11 +552,15 @@ void traverseLink(
   // With a stack rather than recursion: a chain of a few thousand links used
   // to overflow the call stack.
   std::vector<std::pair<std::string, tf2::Transform>> pending{{root_name, root_T_root}};
+  // urdf accepts a joint that makes a link its own child, or its ancestor's
+  // parent.  Each link is added once, or such a cycle would be walked
+  // forever, adding its links' geometry until memory ran out.
+  std::unordered_set<std::string> visited;
   while (!pending.empty()) {
     const auto [link_name, root_T_link] = pending.back();
     pending.pop_back();
     const auto link = model.getLink(link_name);
-    if (!link) {
+    if (!link || !visited.insert(link_name).second) {
       continue;
     }
     addLinkGeometry(link, link_name, root_T_link, out);

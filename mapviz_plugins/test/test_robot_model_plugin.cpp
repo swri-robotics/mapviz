@@ -265,6 +265,30 @@ TEST_F(RobotModelPluginTest, KeepsParentsBeforeChildrenInJointOrder)
   EXPECT_EQ((std::vector<std::string>{"root", "a", "a1", "b", "b1"}), order);
 }
 
+TEST_F(RobotModelPluginTest, AddsEachLinkOnceWhenAJointMakesACycle)
+{
+  // urdf accepts a joint that makes a link its own child.  Walking the links
+  // went around that forever, adding the link's box each time until memory ran
+  // out.
+  const std::string box =
+    "<visual><geometry><box size='0.1 0.1 0.1'/></geometry></visual>";
+  const std::string xml =
+    "<robot name='cycle'>"
+    "<link name='root'>" + box + "</link>"
+    "<link name='body'>" + box + "</link>"
+    "<joint name='body_joint' type='fixed'><parent link='root'/><child link='body'/></joint>"
+    "<joint name='self' type='fixed'><parent link='body'/><child link='body'/></joint>"
+    "</robot>";
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, xml);
+
+  std::vector<std::string> names;
+  for (const auto & geometry : Geometries(plugin)) {
+    names.push_back(geometry.name);
+  }
+  EXPECT_EQ((std::vector<std::string>{"root", "body"}), names);
+}
+
 TEST_F(RobotModelPluginTest, IgnoresXmlWithNoElement)
 {
   // urdf::Model::initString() dereferenced a null root element for these.
