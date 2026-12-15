@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <thread>
@@ -255,6 +256,26 @@ TEST_F(RobotModelPluginTest, KeepsParentsBeforeChildrenInJointOrder)
     order.push_back(geometry.name);
   }
   EXPECT_EQ((std::vector<std::string>{"root", "a", "a1", "b", "b1"}), order);
+}
+
+TEST_F(RobotModelPluginTest, IgnoresXmlWithNoElement)
+{
+  // urdf::Model::initString() dereferenced a null root element for these.
+  for (const char * xml : {
+    "<!-- only a comment -->", "<?xml version=\"1.0\"?>",
+    "<?xml version=\"1.0\"?><!-- <robot name='r'/> -->"})
+  {
+    SCOPED_TRACE(xml);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, xml);
+    EXPECT_TRUE(Geometries(plugin).empty());
+  }
+
+  // Afterwards a real URDF still loads.
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, "<!-- only a comment -->");
+  ParseUrdf(plugin, kBoxUrdf);
+  EXPECT_EQ(1u, Geometries(plugin).size());
 }
 
 TEST_F(RobotModelPluginTest, Model25dOfNothingIsEmpty)

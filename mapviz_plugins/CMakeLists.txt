@@ -86,6 +86,10 @@ find_package(swri_route_util REQUIRED)
 find_package(swri_transform_util REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+# On Humble and Jazzy, tinyxml2_vendor supplies the module that finds TinyXML2;
+# newer distributions have only the system package's CMake config.
+find_package(tinyxml2_vendor QUIET)
+find_package(TinyXML2 REQUIRED)
 find_package(assimp REQUIRED)
 find_package(urdf REQUIRED)
 find_package(visualization_msgs REQUIRED)
@@ -347,6 +351,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     ${swri_image_util_TARGETS}
     ${swri_math_util_TARGETS}
     tf2_geometry_msgs::tf2_geometry_msgs
+    tinyxml2::tinyxml2
     ${urdf_TARGETS})
 
 ### Install the plugins ###
