@@ -607,12 +607,21 @@ std::string JointCycle(const tinyxml2::XMLElement & robot)
     }
   }
   // Every link has at most one parent now, so following parents from a link
-  // in a cycle comes back to it within as many steps as there are joints.
+  // either ends at a root or comes back around a cycle.  Each walk stops at a
+  // link an earlier walk went through, so every link is followed once: a long
+  // chain of links used to be followed from each of its links in turn.
+  std::unordered_map<std::string, size_t> walk_of;
+  size_t walk = 0;
   for (const auto & entry : parents) {
-    std::string link = entry.second;
-    for (size_t steps = 0; steps < parents.size(); ++steps) {
-      if (link == entry.first) {
-        return "the joints make a cycle through \"" + link + "\"";
+    ++walk;
+    std::string link = entry.first;
+    while (true) {
+      const auto [seen, first_time] = walk_of.emplace(link, walk);
+      if (!first_time) {
+        if (seen->second == walk) {
+          return "the joints make a cycle through \"" + link + "\"";
+        }
+        break;
       }
       const auto parent = parents.find(link);
       if (parent == parents.end()) {
