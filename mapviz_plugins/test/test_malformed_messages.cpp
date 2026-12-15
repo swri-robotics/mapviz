@@ -29,6 +29,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QComboBox>
+#include <QLabel>
 #include <QOpenGLWidget>
 #include <QString>
 #include <Qt>
@@ -47,8 +48,10 @@
 #include <utility>
 #include <vector>
 
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <map_msgs/msg/occupancy_grid_update.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -65,8 +68,10 @@
 #include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/laserscan_plugin.hpp>
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
+#include <mapviz_plugins/path_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "ui_path_config.h"  // NOLINT(build/include_subdir)
 #include "ui_pointcloud2_config.h"  // NOLINT(build/include_subdir)
 
 using map_msgs::msg::OccupancyGridUpdate;
@@ -357,11 +362,46 @@ protected:
 
   LaserScanPlugin plugin_;
 };
+
+class PathPluginTest : public ::testing::Test
+{
+protected:
+  void SetUp() override {plugin_.SetNode(*g_node);}
+
+  /// A path in @p frame_id of @p count poses, a meter apart.
+  static nav_msgs::msg::Path::ConstSharedPtr Path(const std::string & frame_id, size_t count)
+  {
+    auto path = std::make_shared<nav_msgs::msg::Path>();
+    path->header.frame_id = frame_id;
+    path->poses.resize(count);
+    for (size_t i = 0; i < count; i++) {
+      path->poses[i].pose.position.x = static_cast<double>(i);
+    }
+    return path;
+  }
+
+  void Receive(const nav_msgs::msg::Path::ConstSharedPtr & path) {plugin_.handlePath(path);}
+
+  /// The frame IDs of the points kept from the last path.
+  std::vector<std::string> KeptFrames() const
+  {
+    std::vector<std::string> frames;
+    for (const auto & point : plugin_.points()) {
+      frames.push_back(point.source_frame);
+    }
+    return frames;
+  }
+
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
+
+  PathPlugin plugin_;
+};
 }  // namespace mapviz_plugins
 
 using mapviz_plugins::DisparityPluginTest;
 using mapviz_plugins::LaserScanPluginTest;
 using mapviz_plugins::OccupancyGridPluginTest;
+using mapviz_plugins::PathPluginTest;
 using mapviz_plugins::PointCloud2PluginTest;
 
 TEST_F(OccupancyGridPluginTest, DrawsAGrid)
@@ -908,6 +948,37 @@ TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)
   Receive(scan);
 
   EXPECT_EQ((std::vector<float>{1.0f, 1000.0f}), KeptRanges());
+}
+
+TEST_F(PathPluginTest, KeepsTheFrameIdOfEachPose)
+{
+  Receive(Path("odom", 3));
+  EXPECT_EQ((std::vector<std::string>{"odom", "odom", "odom"}), KeptFrames());
+  EXPECT_EQ(std::string::npos, Status().find("characters long")) << Status();
+}
+
+TEST_F(PathPluginTest, TrimsAnUnusuallyLongFrameId)
+{
+  // Each pose kept its own copy of the frame ID, so a path of a few hundred
+  // kilobytes with a long frame ID took gigabytes.
+  const size_t max = mapviz_plugins::PathPlugin::MAX_FRAME_ID_LENGTH;
+  const std::string frame_id = std::string(max, 'f') + std::string(60000, 'x');
+  Receive(Path(frame_id, 3));
+
+  const std::vector<std::string> frames = KeptFrames();
+  ASSERT_EQ(3u, frames.size());
+  for (const auto & frame : frames) {
+    EXPECT_EQ(std::string(max, 'f'), frame);
+  }
+  EXPECT_NE(std::string::npos, Status().find("60256 characters long")) << Status();
+}
+
+TEST_F(PathPluginTest, KeepsAFrameIdOfTheMaximumLength)
+{
+  const std::string frame_id(mapviz_plugins::PathPlugin::MAX_FRAME_ID_LENGTH, 'f');
+  Receive(Path(frame_id, 2));
+  EXPECT_EQ((std::vector<std::string>{frame_id, frame_id}), KeptFrames());
+  EXPECT_EQ(std::string::npos, Status().find("characters long")) << Status();
 }
 
 namespace mapviz_plugins

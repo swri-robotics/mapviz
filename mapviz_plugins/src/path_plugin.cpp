@@ -134,10 +134,18 @@ void PathPlugin::handlePath(const nav_msgs::msg::Path::ConstSharedPtr path)
 
   ClearPoints();
 
+  std::string frame_id = path->header.frame_id;
+  if (frame_id.size() > MAX_FRAME_ID_LENGTH) {
+    PrintWarning(
+      "The path's frame ID is " + std::to_string(frame_id.size()) +
+      " characters long; using its first " + std::to_string(MAX_FRAME_ID_LENGTH));
+    frame_id.resize(MAX_FRAME_ID_LENGTH);
+  }
+
   for (unsigned int i = 0; i < path->poses.size(); i++) {
     StampedPoint stamped_point;
     stamped_point.stamp = MessageTime(path->header.stamp);
-    stamped_point.source_frame = path->header.frame_id;
+    stamped_point.source_frame = frame_id;
     stamped_point.point = tf2::Vector3(
       path->poses[i].pose.position.x,
       path->poses[i].pose.position.y, 0);
