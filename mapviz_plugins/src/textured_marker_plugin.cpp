@@ -292,22 +292,33 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       return;
     }
 
-    int32_t new_size = 1;
-    while (static_cast<size_t>(new_size) < std::max(width, height)) {
-      new_size = new_size << 1;
-    }
+    // Each side of the texture is a power of two on its own.  A square
+    // texture on the longer side made a long, thin image of a few kilobytes
+    // take hundreds of megabytes.
+    const auto power_of_two = [](size_t side) {
+        int32_t size = 1;
+        while (static_cast<size_t>(size) < side) {
+          size = size << 1;
+        }
+        return size;
+      };
+    const int32_t new_width = power_of_two(width);
+    const int32_t new_height = power_of_two(height);
 
-    if (new_size != markerData.texture_size_ || markerData.encoding_ != marker.image.encoding) {
+    if (new_width != markerData.texture_width_ || new_height != markerData.texture_height_ ||
+      markerData.encoding_ != marker.image.encoding)
+    {
       // Draw() makes a new texture of the new size.
       ReleaseTexture(markerData);
-      markerData.texture_size_ = new_size;
+      markerData.texture_width_ = new_width;
+      markerData.texture_height_ = new_height;
       markerData.encoding_ = marker.image.encoding;
       markerData.texture_.assign(
-        static_cast<size_t>(markerData.texture_size_) *
-        static_cast<size_t>(markerData.texture_size_) * bpp, 0);
+        static_cast<size_t>(markerData.texture_width_) *
+        static_cast<size_t>(markerData.texture_height_) * bpp, 0);
     }
 
-    // Copy the image into the top left of the square, power of two texture.
+    // Copy the image into the top left of the power of two texture.
     // OpenGL needs the canvas's context, which only Draw() has, so this only
     // fills in the pixels and leaves uploading them to Draw().
     if (bpp != 0) {
@@ -316,15 +327,15 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
           marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * step),
           row_bytes,
           markerData.texture_.begin() +
-          static_cast<std::ptrdiff_t>(row * static_cast<size_t>(markerData.texture_size_) * bpp));
+          static_cast<std::ptrdiff_t>(row * static_cast<size_t>(markerData.texture_width_) * bpp));
       }
       markerData.texture_dirty_ = true;
     }
 
     markerData.texture_x_ = static_cast<float>(marker.image.width) /
-      static_cast<float>(markerData.texture_size_);
+      static_cast<float>(markerData.texture_width_);
     markerData.texture_y_ = static_cast<float>(marker.image.height) /
-      static_cast<float>(markerData.texture_size_);
+      static_cast<float>(markerData.texture_height_);
   } else {
     auto ns = markers_.find(marker.ns);
     if (ns != markers_.end()) {
@@ -408,8 +419,8 @@ void TexturedMarkerPlugin::UploadTexture(MarkerData & marker)
     GL_TEXTURE_2D,
     0,
     internal_format,
-    marker.texture_size_,
-    marker.texture_size_,
+    marker.texture_width_,
+    marker.texture_height_,
     0,
     format,
     GL_UNSIGNED_BYTE,
