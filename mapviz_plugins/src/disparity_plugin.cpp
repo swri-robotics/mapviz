@@ -37,6 +37,7 @@
 #include <QSpinBox>
 #include <QWidget>
 
+#include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 
 // ROS libraries
@@ -248,6 +249,15 @@ void DisparityPlugin::handleDisparity(
 
   if (disparity->image.encoding != sensor_msgs::image_encodings::TYPE_32FC1) {
     PrintError("Invalid encoding");
+    has_image_ = false;
+    return;
+  }
+
+  // cv_bridge before 4.1.1 lets through an image whose sizes multiply past
+  // 32 bits, and the rows were then read past the end of its data.
+  const std::string size_error = CheckImageSize(disparity->image);
+  if (!size_error.empty()) {
+    PrintError(size_error);
     has_image_ = false;
     return;
   }

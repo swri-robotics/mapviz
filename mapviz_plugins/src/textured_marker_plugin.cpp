@@ -257,12 +257,6 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       markerData.transformed_quad_.push_back(transform * markerData.quad_[i]);
     }
 
-    int32_t max_dimension = std::max(marker.image.height, marker.image.width);
-    int32_t new_size = 1;
-    while (new_size < max_dimension) {
-      new_size = new_size << 1;
-    }
-
     size_t bpp = 0;
     if (marker.image.encoding == sensor_msgs::image_encodings::BGRA8) {
       bpp = 4;
@@ -274,14 +268,33 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       RCLCPP_WARN(Logger(), "Unsupported encoding: %s", marker.image.encoding.c_str());
     }
 
-    size_t expected = marker.image.height * marker.image.width * bpp;
-    if (bpp != 0 && marker.image.data.size() < expected) {
+    // The sizes are 32 bits, so work in size_t: height * width * bpp used to
+    // wrap around to a small number that the data passed for, and the rows
+    // were then copied far past the end of the texture.
+    const size_t width = marker.image.width;
+    const size_t height = marker.image.height;
+    if (width > MAX_TEXTURE_SIZE || height > MAX_TEXTURE_SIZE) {
       RCLCPP_ERROR(
         Logger(),
-        "TexturedMarker image had expected data size %li but only got %li. Dropping message.",
-        expected,
+        "TexturedMarker image is %zu by %zu; at most %zu by %zu can be drawn. Dropping message.",
+        width, height, MAX_TEXTURE_SIZE, MAX_TEXTURE_SIZE);
+      return;
+    }
+    const size_t row_bytes = width * bpp;
+    const size_t step = marker.image.step;
+    if (bpp != 0 && height > 0 && (step < row_bytes || marker.image.data.size() < step * height)) {
+      RCLCPP_ERROR(
+        Logger(),
+        "TexturedMarker image of %zu by %zu needs a step of at least %zu and %zu bytes of "
+        "data, but has a step of %zu and %zu bytes. Dropping message.",
+        width, height, row_bytes, std::max(step, row_bytes) * height, step,
         marker.image.data.size());
       return;
+    }
+
+    int32_t new_size = 1;
+    while (static_cast<size_t>(new_size) < std::max(width, height)) {
+      new_size = new_size << 1;
     }
 
     if (new_size != markerData.texture_size_ || markerData.encoding_ != marker.image.encoding) {
@@ -298,10 +311,9 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     // OpenGL needs the canvas's context, which only Draw() has, so this only
     // fills in the pixels and leaves uploading them to Draw().
     if (bpp != 0) {
-      const size_t row_bytes = marker.image.width * bpp;
-      for (size_t row = 0; row < marker.image.height; row++) {
+      for (size_t row = 0; row < height; row++) {
         std::copy_n(
-          marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * row_bytes),
+          marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * step),
           row_bytes,
           markerData.texture_.begin() +
           static_cast<std::ptrdiff_t>(row * static_cast<size_t>(markerData.texture_size_) * bpp));

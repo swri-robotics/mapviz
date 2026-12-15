@@ -43,11 +43,13 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <image_transport/image_transport.hpp>
 #include <mapviz/status_label.hpp>
+#include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include "opencv2/core/types_c.h"
 #include <opencv2/imgproc.hpp>
@@ -365,6 +367,14 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
     has_message_ = true;
   }
 
+  // cv_bridge before 4.1.1 lets through an image whose sizes multiply past
+  // 32 bits, and converting it read past the end of its data.
+  const std::string size_error = CheckImageSize(*image);
+  if (!size_error.empty()) {
+    PrintError(size_error);
+    return;
+  }
+
   cv_bridge::CvImagePtr converted;
   try {
     converted = cv_bridge::toCvCopy(image, sensor_msgs::image_encodings::BGR8);
@@ -375,6 +385,11 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
     // OpenCV can't convert every image cv_bridge accepts, such as a YUV 4:2:2
     // image an odd number of pixels wide.
     PrintError("Could not convert the image to BGR8: " + e.err);
+    return;
+  } catch (const std::runtime_error & e) {
+    // sensor_msgs::image_encodings throws this for an encoding it can't size,
+    // such as "64F" with no channel count, and cv_bridge lets it through.
+    PrintError(std::string("Could not convert the image to BGR8: ") + e.what());
     return;
   }
   // Scaling an empty image to the display throws; keep showing the last one.

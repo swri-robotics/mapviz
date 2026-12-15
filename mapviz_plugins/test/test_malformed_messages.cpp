@@ -65,6 +65,7 @@
 #include <tf2_ros/buffer.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
 #include <mapviz_plugins/image_plugin.hpp>
+#include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/laserscan_plugin.hpp>
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/path_plugin.hpp>
@@ -191,8 +192,15 @@ protected:
 
   bool HasGrid() const {return static_cast<bool>(plugin_.grid_);}
 
-  /// The side of the shown grid's texture.
-  size_t TextureSize() const {return plugin_.texture_size_;}
+  /// The size of the shown grid's texture.
+  size_t TextureWidth() const {return plugin_.texture_width_;}
+  size_t TextureHeight() const {return plugin_.texture_height_;}
+
+  /// Bytes the grid's texture buffers take.
+  size_t BufferBytes() const
+  {
+    return plugin_.raw_buffer_.size() + plugin_.color_buffer_.size();
+  }
 
   /// Stands in for a GPU that takes textures up to @p size cells across.
   void SetMaxTextureSize(size_t size) {plugin_.max_texture_size_ = size;}
@@ -200,7 +208,7 @@ protected:
   /// The value of a cell as it will be drawn.
   int Cell(size_t col, size_t row) const
   {
-    return plugin_.raw_buffer_[col + row * plugin_.texture_size_];
+    return plugin_.raw_buffer_[col + row * plugin_.texture_width_];
   }
 
   OccupancyGridPlugin plugin_;
@@ -447,11 +455,46 @@ TEST_F(OccupancyGridPluginTest, KeepsTheLastGoodGridWhenAGridIsTooBig)
   Receive(Grid(4, 4));
   Receive(Grid(65, 1));
   ASSERT_TRUE(HasGrid());
-  EXPECT_EQ(4u, TextureSize());
+  EXPECT_EQ(4u, TextureWidth());
 
   // As large as the GPU takes is fine.
   Receive(Grid(64, 1));
-  EXPECT_EQ(64u, TextureSize());
+  EXPECT_EQ(64u, TextureWidth());
+}
+
+TEST_F(OccupancyGridPluginTest, FitsTheTextureToEachSideOfTheGrid)
+{
+  // The texture was square, so this 16 KiB grid took 16384 by 16384 cells of
+  // buffers, 1.25 GiB.
+  Receive(Grid(16384, 1));
+  ASSERT_TRUE(HasGrid());
+  EXPECT_EQ(16384u, TextureWidth());
+  EXPECT_EQ(2u, TextureHeight());
+  EXPECT_LE(BufferBytes(), 16384u * 2u * 5u);
+
+  Receive(Grid(3, 100));
+  EXPECT_EQ(4u, TextureWidth());
+  EXPECT_EQ(128u, TextureHeight());
+}
+
+TEST_F(OccupancyGridPluginTest, ClearsCellsTheLastGridLeft)
+{
+  auto wide = std::make_shared<OccupancyGrid>(*Grid(8, 2));
+  wide->data.assign(wide->data.size(), 100);
+  Receive(wide);
+  Receive(Grid(3, 3));
+  ASSERT_EQ(4u, TextureWidth());
+  ASSERT_EQ(4u, TextureHeight());
+
+  // Every cell of the texture outside the new grid is empty, not left from
+  // the wide one.
+  for (size_t row = 0; row < TextureHeight(); ++row) {
+    for (size_t col = 0; col < TextureWidth(); ++col) {
+      if (row >= 3 || col >= 3) {
+        EXPECT_EQ(0, Cell(col, row)) << col << ", " << row;
+      }
+    }
+  }
 }
 
 TEST_F(OccupancyGridPluginTest, AppliesAnUpdate)
@@ -809,6 +852,20 @@ TEST_F(DisparityPluginTest, RejectsAnImageWithTooShortAStep)
   EXPECT_FALSE(HasImage());
 }
 
+TEST_F(DisparityPluginTest, RejectsAnImageWhoseSizeWrapsAround)
+{
+  // 2 rows of 0x80000004 bytes is 0x100000008 bytes, which wraps around to 8
+  // in 32 bits: cv_bridge before 4.1.1 took the 8 bytes of data for enough,
+  // and the second row was read 2 GiB past it.  (OpenCV wants the step of a
+  // float image to be a multiple of 4.)
+  auto disparity = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  disparity->image.height = 2;
+  disparity->image.step = 0x80000004u;
+
+  EXPECT_NO_THROW(Receive(disparity));
+  EXPECT_FALSE(HasImage());
+}
+
 TEST_F(DisparityPluginTest, RejectsAnEmptyImage)
 {
   // Scaling an empty disparity image to the display threw from cv::resize().
@@ -980,6 +1037,28 @@ TEST(ImagePlugin, ReportsAnImageOpenCvCannotConvert)
   EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
 }
 
+TEST(ImagePlugin, ReportsAnEncodingWithNoChannelCount)
+{
+  // image_encodings threw std::runtime_error for these, which cv_bridge didn't
+  // turn into its own exception, so it escaped the display.
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  for (const char * encoding : {"64F", "32S", "16U"}) {
+    SCOPED_TRACE(encoding);
+    plugin.errors.clear();
+    auto image = std::make_shared<sensor_msgs::msg::Image>();
+    image->encoding = encoding;
+    image->width = 2;
+    image->height = 2;
+    image->step = 16;
+    image->data.assign(32, 0);
+
+    EXPECT_NO_THROW(plugin.handleImage(image));
+    ASSERT_EQ(1u, plugin.errors.size());
+    EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
+  }
+}
+
 TEST(ImagePlugin, RejectsAnEmptyImage)
 {
   // An image with no pixels converted to an empty cv::Mat, and scaling that
@@ -999,6 +1078,69 @@ TEST(ImagePlugin, RejectsAnEmptyImage)
     ASSERT_EQ(1u, plugin.errors.size());
     EXPECT_EQ("The image is empty", plugin.errors[0]);
   }
+}
+
+TEST(ImagePlugin, RejectsAnImageWhoseSizeWrapsAround)
+{
+  // As for the disparity display: the second row was read 2 GiB past the
+  // image's 4 bytes of data.
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  auto image = std::make_shared<sensor_msgs::msg::Image>();
+  image->encoding = sensor_msgs::image_encodings::BGR8;
+  image->width = 1;
+  image->height = 2;
+  image->step = 0x80000002u;
+  image->data.assign(4, 128);
+
+  EXPECT_NO_THROW(plugin.handleImage(image));
+  ASSERT_EQ(1u, plugin.errors.size());
+  EXPECT_EQ(0u, plugin.errors[0].rfind("Image of 2 rows", 0)) << plugin.errors[0];
+}
+
+/// An image of @p width by @p height pixels of @p encoding, with rows of
+/// @p step bytes and @p data_bytes bytes of data.
+sensor_msgs::msg::Image SizedImage(
+  const std::string & encoding, uint32_t width, uint32_t height, uint32_t step,
+  size_t data_bytes)
+{
+  sensor_msgs::msg::Image image;
+  image.encoding = encoding;
+  image.width = width;
+  image.height = height;
+  image.step = step;
+  image.data.resize(data_bytes);
+  return image;
+}
+
+TEST(ImageSize, AcceptsAnImageWhoseDataHoldsItsRows)
+{
+  using sensor_msgs::image_encodings::BGR8;
+  using sensor_msgs::image_encodings::TYPE_32FC1;
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 24)));
+  // Rows may be padded, and the data may run on past the last one.
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 16, 40)));
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(TYPE_32FC1, 3, 1, 12, 12)));
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 0, 0, 0, 0)));
+  // An encoding with no known pixel size is left to cv_bridge.
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage("64F", 4, 2, 0, 0)));
+}
+
+TEST(ImageSize, RejectsAStepShorterThanARow)
+{
+  using sensor_msgs::image_encodings::BGR8;
+  using sensor_msgs::image_encodings::TYPE_32FC1;
+  EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 11, 24)));
+  // 0x40000000 pixels of 4 bytes is 0x100000000 bytes, which wraps around to
+  // 0 in 32 bits, so a step of 4 passed cv_bridge before 4.1.1.
+  EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(TYPE_32FC1, 0x40000000u, 1, 4, 4)));
+}
+
+TEST(ImageSize, RejectsTooLittleData)
+{
+  using sensor_msgs::image_encodings::BGR8;
+  EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 23)));
+  EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 1, 2, 0x80000002u, 4)));
 }
 
 int main(int argc, char ** argv)

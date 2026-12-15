@@ -44,7 +44,6 @@
 #include <Qt>
 
 // C++ standard libraries
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -169,7 +168,8 @@ OccupancyGridPlugin::OccupancyGridPlugin()
   texture_(nullptr),
   texture_x_(0.0),
   texture_y_(0.0),
-  texture_size_(0),
+  texture_width_(0),
+  texture_height_(0),
   map_palette_(makeMapPalette()),
   costmap_palette_(makeCostmapPalette())
 {
@@ -315,7 +315,7 @@ void OccupancyGridPlugin::colorSchemeUpdated(const QString &)
 
     for (size_t row = 0; row < height; row++) {
       for (size_t col = 0; col < width; col++) {
-        size_t index = (col + row * texture_size_);
+        size_t index = (col + row * texture_width_);
         uchar color = raw_buffer_[index];
         memcpy(&color_buffer_[index * CHANNELS], &palette[color * CHANNELS], CHANNELS);
       }
@@ -373,7 +373,7 @@ void OccupancyGridPlugin::updateTexture()
 
   texture_ = std::make_unique<QOpenGLTexture>(QOpenGLTexture::Target2D);
   texture_->setFormat(QOpenGLTexture::RGBA8_UNorm);
-  texture_->setSize(static_cast<int>(texture_size_), static_cast<int>(texture_size_));
+  texture_->setSize(static_cast<int>(texture_width_), static_cast<int>(texture_height_));
   texture_->allocateStorage(QOpenGLTexture::RGBA, QOpenGLTexture::UInt8);
   texture_->setMinificationFilter(QOpenGLTexture::Nearest);
   texture_->setMagnificationFilter(QOpenGLTexture::Nearest);
@@ -398,15 +398,20 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
     return;
   }
 
-  // The grid is drawn as one square texture with a power of two side.  One
-  // larger than the GPU takes can't be shown, and its buffers would need
-  // gigabytes.
-  const size_t max_dimension = std::max<size_t>(msg->info.width, msg->info.height);
-  size_t texture_size = 2;
-  while (texture_size < max_dimension) {
-    texture_size <<= 1;
-  }
-  if (texture_size > max_texture_size_) {
+  // The grid is drawn as one texture, a power of two each way.  One larger
+  // than the GPU takes can't be shown, and its buffers would need gigabytes.
+  // It used to be square, so a grid one cell high and 16384 wide, a 16 KiB
+  // message, took a 16384 by 16384 texture: 1.25 GiB of buffers.
+  const auto power_of_two = [](size_t cells) {
+      size_t size = 2;
+      while (size < cells) {
+        size <<= 1;
+      }
+      return size;
+    };
+  const size_t texture_width = power_of_two(msg->info.width);
+  const size_t texture_height = power_of_two(msg->info.height);
+  if (texture_width > max_texture_size_ || texture_height > max_texture_size_) {
     PrintError(
       "Grid is " + std::to_string(msg->info.width) + "x" + std::to_string(msg->info.height) +
       " cells, more than the " + std::to_string(max_texture_size_) +
@@ -424,26 +429,30 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
     PrintError("No transform between " + source_frame_ + " and " + target_frame_);
   }
 
-  texture_size_ = texture_size;
+  texture_width_ = texture_width;
+  texture_height_ = texture_height;
 
   const Palette & palette =
     (ui_.color_scheme->currentText() == "map") ? map_palette_ : costmap_palette_;
 
-  raw_buffer_.resize(texture_size_ * texture_size_, 0);
-  color_buffer_.resize(texture_size_ * texture_size_ * CHANNELS, 0);
+  // assign(), not resize(): a smaller texture than the last one has another
+  // stride, so no cell of the old grid may stay where the new one doesn't
+  // write.
+  raw_buffer_.assign(texture_width_ * texture_height_, 0);
+  color_buffer_.assign(texture_width_ * texture_height_ * CHANNELS, 0);
 
   for (size_t row = 0; row < height; row++) {
     for (size_t col = 0; col < width; col++) {
       size_t index_src = (col + row * width);
-      size_t index_dst = (col + row * texture_size_);
+      size_t index_dst = (col + row * texture_width_);
       uchar color = static_cast<uchar>( grid_->data[index_src] );
       raw_buffer_[index_dst] = color;
       memcpy(&color_buffer_[index_dst * CHANNELS], &palette[color * CHANNELS], CHANNELS);
     }
   }
 
-  texture_x_ = static_cast<float>(width) / static_cast<float>(texture_size_);
-  texture_y_ = static_cast<float>(height) / static_cast<float>(texture_size_);
+  texture_x_ = static_cast<float>(width) / static_cast<float>(texture_width_);
+  texture_y_ = static_cast<float>(height) / static_cast<float>(texture_height_);
 
   updateTexture();
   PrintInfo("Map received");
@@ -477,7 +486,7 @@ void OccupancyGridPlugin::handleGridUpdate(
     for (size_t row = 0; row < msg->height; row++) {
       for (size_t col = 0; col < msg->width; col++) {
         size_t index_src = (col + row * msg->width);
-        size_t index_dst = ( (col + msg->x) + (row + msg->y) * texture_size_);
+        size_t index_dst = ( (col + msg->x) + (row + msg->y) * texture_width_);
         uchar color = static_cast<uchar>( msg->data[index_src] );
         raw_buffer_[index_dst] = color;
         memcpy(&color_buffer_[index_dst * CHANNELS], &palette[color * CHANNELS], CHANNELS);

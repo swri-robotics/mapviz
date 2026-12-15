@@ -130,6 +130,12 @@ public:
   /// leaning shows the sides too.
   static Model25d BuildModel25d(const std::vector<LinkGeometry> & geoms);
 
+  /// The pixel size of the texture baked for a model @p width by @p height
+  /// meters across, at @p scale meters per pixel: 1.5 pixels per screen pixel
+  /// along the longer side, at most @p max_size, and at least 1 by 1.
+  static std::pair<int, int> BakeTextureSize(
+    double width, double height, double scale, int max_size);
+
   RobotModelPlugin();
   ~RobotModelPlugin() override;
 

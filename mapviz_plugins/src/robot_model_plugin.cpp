@@ -70,10 +70,12 @@
 #include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Transform.hpp>
+#include "tinyxml2.h"  // NOLINT(build/include_subdir)
 #include "urdf_model/color.h"
 #include "urdf_model/joint.h"
 #include "urdf_model/link.h"
 #include "urdf_model/pose.h"
+#include "urdf_model/types.h"
 #include "yaml-cpp/yaml.h"
 
 #ifdef MAPVIZ_HAVE_URDF_MODEL_HPP
@@ -325,16 +327,12 @@ tf2::Transform urdfPoseToTf2(const urdf::Pose & p)
     tf2::Vector3(p.position.x, p.position.y, p.position.z));
 }
 
-void traverseLink(
-  const urdf::Model & model, const std::string & link_name,
+/// Adds the visuals of @p link, at @p root_T_link, to @p out.
+void addLinkGeometry(
+  const urdf::LinkConstSharedPtr & link, const std::string & link_name,
   const tf2::Transform & root_T_link,
   std::vector<RobotModelPlugin::LinkGeometry> & out)
 {
-  const auto link = model.getLink(link_name);
-  if (!link) {
-    return;
-  }
-
   const size_t num_vis = link->visual_array.size();
   size_t vis_idx = 0;
   for (const auto & vis : link->visual_array) {
@@ -541,15 +539,36 @@ void traverseLink(
         break;
     }
   }
+}
 
-  for (const auto & joint : link->child_joints) {
-    if (!joint) {
+/// Adds the visuals of @p root_name's link and every link below it to @p out,
+/// parents before children.
+void traverseLink(
+  const urdf::Model & model, const std::string & root_name,
+  const tf2::Transform & root_T_root,
+  std::vector<RobotModelPlugin::LinkGeometry> & out)
+{
+  // With a stack rather than recursion: a chain of a few thousand links used
+  // to overflow the call stack.
+  std::vector<std::pair<std::string, tf2::Transform>> pending{{root_name, root_T_root}};
+  while (!pending.empty()) {
+    const auto [link_name, root_T_link] = pending.back();
+    pending.pop_back();
+    const auto link = model.getLink(link_name);
+    if (!link) {
       continue;
     }
-    traverseLink(
-      model, joint->child_link_name,
-      root_T_link * urdfPoseToTf2(joint->parent_to_joint_origin_transform),
-      out);
+    addLinkGeometry(link, link_name, root_T_link, out);
+
+    // Reversed, so the first child comes off the stack first, as it did when
+    // this recursed.
+    for (auto joint = link->child_joints.rbegin(); joint != link->child_joints.rend(); ++joint) {
+      if (*joint) {
+        pending.emplace_back(
+          (*joint)->child_link_name,
+          root_T_link * urdfPoseToTf2((*joint)->parent_to_joint_origin_transform));
+      }
+    }
   }
 }
 
@@ -893,6 +912,16 @@ void RobotModelPlugin::handleDescription(
 
 void RobotModelPlugin::parseUrdf(const std::string & xml)
 {
+  {
+    // urdf::Model::initString() crashes on XML with no element in it, such as
+    // only a comment: urdf's parser plugin uses the root element unchecked.
+    tinyxml2::XMLDocument document;
+    if (document.Parse(xml.c_str()) == tinyxml2::XML_SUCCESS && !document.RootElement()) {
+      PrintError("Failed to parse URDF: it has no elements");
+      return;
+    }
+  }
+
   urdf::Model model;
   if (!model.initString(xml)) {
     PrintError("Failed to parse URDF");
@@ -1254,6 +1283,35 @@ void RobotModelPlugin::Draw25d(double x, double y, double scale)
   PrintInfo("OK");
 }
 
+namespace
+{
+/// @p pixels as an int from 1 to @p max_pixels.  Converting a double that
+/// doesn't fit, or NaN, to int is undefined, so clamp it first.
+int ClampPixels(double pixels, int max_pixels)
+{
+  if (std::isnan(pixels)) {
+    return 1;
+  }
+  return static_cast<int>(std::clamp(pixels, 1.0, static_cast<double>(std::max(1, max_pixels))));
+}
+}  // namespace
+
+std::pair<int, int> RobotModelPlugin::BakeTextureSize(
+  double width, double height, double scale, int max_size)
+{
+  // A model of huge, infinite or NaN extent, as a URDF can describe, used to
+  // overflow the conversions to int.
+  const int longer = ClampPixels(std::max(width, height) / scale * 1.5, max_size);
+  // Equal sides are square even when they are infinite, where the ratio is NaN.
+  if (width == height) {
+    return {longer, longer};
+  }
+  if (width > height) {
+    return {longer, ClampPixels(longer * height / width, longer)};
+  }
+  return {ClampPixels(longer * width / height, longer), longer};
+}
+
 void RobotModelPlugin::rebakeRaster(
   const std::vector<LinkGeometry> & geoms, double scale, int canvas_max_dim,
   bool off_screen)
@@ -1302,19 +1360,8 @@ void RobotModelPlugin::rebakeRaster(
   // Texture size: scale to current zoom, capped at 1.5× canvas max dimension.
   const double bb_w = max_x - min_x;
   const double bb_h = max_y - min_y;
-  const double bb_long = std::max(bb_w, bb_h);
   const int max_tex = static_cast<int>(1.5 * canvas_max_dim);
-  const int tex_size = std::max(
-    1, std::min(
-      static_cast<int>(bb_long / scale * 1.5), max_tex));
-  int tex_w, tex_h;
-  if (bb_w >= bb_h) {
-    tex_w = tex_size;
-    tex_h = std::max(1, static_cast<int>(tex_size * bb_h / bb_w));
-  } else {
-    tex_h = tex_size;
-    tex_w = std::max(1, static_cast<int>(tex_size * bb_w / bb_h));
-  }
+  const auto [tex_w, tex_h] = BakeTextureSize(bb_w, bb_h, scale, max_tex);
 
   const double mb = static_cast<double>(tex_w) * tex_h * 4 / (1024.0 * 1024.0);
   const std::string model_name = geoms.empty() ? "?" : geoms.front().name;
@@ -1443,7 +1490,7 @@ void RobotModelPlugin::rebakeRaster(
   result.bbox_min_y = min_y; result.bbox_max_y = max_y;
   result.baked_scale = scale;
   result.was_offscreen = off_screen;
-  result.was_at_cap = (tex_size == max_tex);
+  result.was_at_cap = (std::max(tex_w, tex_h) == max_tex);
   result.ready = true;
   {
     std::lock_guard<std::mutex> lk(bake_result_mutex_);
