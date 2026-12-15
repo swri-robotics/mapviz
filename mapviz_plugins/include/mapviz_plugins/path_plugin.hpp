@@ -33,6 +33,7 @@
 #include <QObject>
 
 // C++ standard libraries
+#include <cstddef>
 #include <string>
 
 // ROS libraries
@@ -50,7 +51,15 @@ class PathPlugin : public mapviz_plugins::PointDrawingPlugin
 {
   Q_OBJECT
 
+  /// Paths arrive through a subscription, so the unit test fixture is a
+  /// friend that can hand them over directly and read back the points kept.
+  friend class PathPluginTest;
+
 public:
+  /// Each pose keeps its own copy of the path's frame ID, so a long frame ID
+  /// on a long path took gigabytes.  Frame IDs are trimmed to this length.
+  static constexpr size_t MAX_FRAME_ID_LENGTH = 256;
+
   PathPlugin();
   ~PathPlugin() override = default;
 
