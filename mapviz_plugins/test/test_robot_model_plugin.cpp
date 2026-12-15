@@ -38,6 +38,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <mapviz_plugins/robot_model_plugin.hpp>
@@ -199,6 +200,61 @@ TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
   EXPECT_DOUBLE_EQ(3.0, model.max_z);
   // The plain face's blue is shaded by its brightness.
   EXPECT_EQ(128, model.vertices[3].rgba[2]);
+}
+
+/// A URDF of links named @p names, each with a small box, joined by fixed
+/// joints given as (parent, child) pairs.
+std::string ChainUrdf(
+  const std::vector<std::string> & names,
+  const std::vector<std::pair<std::string, std::string>> & joints)
+{
+  std::string xml = "<robot name='chain'>";
+  for (const auto & name : names) {
+    xml += "<link name='" + name +
+      "'><visual><geometry><box size='0.1 0.1 0.1'/></geometry></visual></link>";
+  }
+  for (const auto & [parent, child] : joints) {
+    xml += "<joint name='" + child + "_joint' type='fixed'><parent link='" + parent +
+      "'/><child link='" + child + "'/><origin xyz='0.01 0 0'/></joint>";
+  }
+  return xml + "</robot>";
+}
+
+TEST_F(RobotModelPluginTest, HandlesALongChainOfLinks)
+{
+  // Walking the links recursed once per link, and a chain of a few thousand
+  // overflowed the stack.
+  constexpr size_t kLinks = 30000;
+  std::vector<std::string> names;
+  std::vector<std::pair<std::string, std::string>> joints;
+  for (size_t i = 0; i < kLinks; ++i) {
+    names.push_back("link_" + std::to_string(i));
+    if (i > 0) {
+      joints.emplace_back(names[i - 1], names[i]);
+    }
+  }
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, ChainUrdf(names, joints));
+
+  const auto geometries = Geometries(plugin);
+  ASSERT_EQ(kLinks, geometries.size());
+  EXPECT_EQ("link_0", geometries.front().name);
+  EXPECT_EQ("link_29999", geometries.back().name);
+}
+
+TEST_F(RobotModelPluginTest, KeepsParentsBeforeChildrenInJointOrder)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(
+    plugin, ChainUrdf(
+      {"root", "a", "a1", "b", "b1"},
+      {{"root", "a"}, {"a", "a1"}, {"root", "b"}, {"b", "b1"}}));
+
+  std::vector<std::string> order;
+  for (const auto & geometry : Geometries(plugin)) {
+    order.push_back(geometry.name);
+  }
+  EXPECT_EQ((std::vector<std::string>{"root", "a", "a1", "b", "b1"}), order);
 }
 
 TEST_F(RobotModelPluginTest, Model25dOfNothingIsEmpty)

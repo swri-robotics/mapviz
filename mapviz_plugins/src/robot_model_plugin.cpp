@@ -74,6 +74,7 @@
 #include "urdf_model/joint.h"
 #include "urdf_model/link.h"
 #include "urdf_model/pose.h"
+#include "urdf_model/types.h"
 #include "yaml-cpp/yaml.h"
 
 #ifdef MAPVIZ_HAVE_URDF_MODEL_HPP
@@ -325,16 +326,12 @@ tf2::Transform urdfPoseToTf2(const urdf::Pose & p)
     tf2::Vector3(p.position.x, p.position.y, p.position.z));
 }
 
-void traverseLink(
-  const urdf::Model & model, const std::string & link_name,
+/// Adds the visuals of @p link, at @p root_T_link, to @p out.
+void addLinkGeometry(
+  const urdf::LinkConstSharedPtr & link, const std::string & link_name,
   const tf2::Transform & root_T_link,
   std::vector<RobotModelPlugin::LinkGeometry> & out)
 {
-  const auto link = model.getLink(link_name);
-  if (!link) {
-    return;
-  }
-
   const size_t num_vis = link->visual_array.size();
   size_t vis_idx = 0;
   for (const auto & vis : link->visual_array) {
@@ -541,15 +538,36 @@ void traverseLink(
         break;
     }
   }
+}
 
-  for (const auto & joint : link->child_joints) {
-    if (!joint) {
+/// Adds the visuals of @p root_name's link and every link below it to @p out,
+/// parents before children.
+void traverseLink(
+  const urdf::Model & model, const std::string & root_name,
+  const tf2::Transform & root_T_root,
+  std::vector<RobotModelPlugin::LinkGeometry> & out)
+{
+  // With a stack rather than recursion: a chain of a few thousand links used
+  // to overflow the call stack.
+  std::vector<std::pair<std::string, tf2::Transform>> pending{{root_name, root_T_root}};
+  while (!pending.empty()) {
+    const auto [link_name, root_T_link] = pending.back();
+    pending.pop_back();
+    const auto link = model.getLink(link_name);
+    if (!link) {
       continue;
     }
-    traverseLink(
-      model, joint->child_link_name,
-      root_T_link * urdfPoseToTf2(joint->parent_to_joint_origin_transform),
-      out);
+    addLinkGeometry(link, link_name, root_T_link, out);
+
+    // Reversed, so the first child comes off the stack first, as it did when
+    // this recursed.
+    for (auto joint = link->child_joints.rbegin(); joint != link->child_joints.rend(); ++joint) {
+      if (*joint) {
+        pending.emplace_back(
+          (*joint)->child_link_name,
+          root_T_link * urdfPoseToTf2((*joint)->parent_to_joint_origin_transform));
+      }
+    }
   }
 }
 
