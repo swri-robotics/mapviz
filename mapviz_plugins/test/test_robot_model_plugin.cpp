@@ -35,9 +35,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <mapviz_plugins/robot_model_plugin.hpp>
@@ -54,6 +57,12 @@ protected:
   static void ParseUrdf(RobotModelPlugin & plugin, const std::string & xml)
   {
     plugin.parseUrdf(xml);
+  }
+
+  static std::pair<int, int> BakeTextureSize(
+    double width, double height, double scale, int max_size)
+  {
+    return RobotModelPlugin::BakeTextureSize(width, height, scale, max_size);
   }
 
   static std::vector<LinkGeometry> Geometries(const RobotModelPlugin & plugin)
@@ -199,6 +208,103 @@ TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
   EXPECT_DOUBLE_EQ(3.0, model.max_z);
   // The plain face's blue is shaded by its brightness.
   EXPECT_EQ(128, model.vertices[3].rgba[2]);
+}
+
+/// A URDF of links named @p names, each with a small box, joined by fixed
+/// joints given as (parent, child) pairs.
+std::string ChainUrdf(
+  const std::vector<std::string> & names,
+  const std::vector<std::pair<std::string, std::string>> & joints)
+{
+  std::string xml = "<robot name='chain'>";
+  for (const auto & name : names) {
+    xml += "<link name='" + name +
+      "'><visual><geometry><box size='0.1 0.1 0.1'/></geometry></visual></link>";
+  }
+  for (const auto & [parent, child] : joints) {
+    xml += "<joint name='" + child + "_joint' type='fixed'><parent link='" + parent +
+      "'/><child link='" + child + "'/><origin xyz='0.01 0 0'/></joint>";
+  }
+  return xml + "</robot>";
+}
+
+TEST_F(RobotModelPluginTest, HandlesALongChainOfLinks)
+{
+  // Walking the links recursed once per link, and a chain of a few thousand
+  // overflowed the stack.
+  constexpr size_t kLinks = 30000;
+  std::vector<std::string> names;
+  std::vector<std::pair<std::string, std::string>> joints;
+  for (size_t i = 0; i < kLinks; ++i) {
+    names.push_back("link_" + std::to_string(i));
+    if (i > 0) {
+      joints.emplace_back(names[i - 1], names[i]);
+    }
+  }
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, ChainUrdf(names, joints));
+
+  const auto geometries = Geometries(plugin);
+  ASSERT_EQ(kLinks, geometries.size());
+  EXPECT_EQ("link_0", geometries.front().name);
+  EXPECT_EQ("link_29999", geometries.back().name);
+}
+
+TEST_F(RobotModelPluginTest, KeepsParentsBeforeChildrenInJointOrder)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(
+    plugin, ChainUrdf(
+      {"root", "a", "a1", "b", "b1"},
+      {{"root", "a"}, {"a", "a1"}, {"root", "b"}, {"b", "b1"}}));
+
+  std::vector<std::string> order;
+  for (const auto & geometry : Geometries(plugin)) {
+    order.push_back(geometry.name);
+  }
+  EXPECT_EQ((std::vector<std::string>{"root", "a", "a1", "b", "b1"}), order);
+}
+
+TEST_F(RobotModelPluginTest, IgnoresXmlWithNoElement)
+{
+  // urdf::Model::initString() dereferenced a null root element for these.
+  for (const char * xml : {
+    "<!-- only a comment -->", "<?xml version=\"1.0\"?>",
+    "<?xml version=\"1.0\"?><!-- <robot name='r'/> -->"})
+  {
+    SCOPED_TRACE(xml);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, xml);
+    EXPECT_TRUE(Geometries(plugin).empty());
+  }
+
+  // Afterwards a real URDF still loads.
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, "<!-- only a comment -->");
+  ParseUrdf(plugin, kBoxUrdf);
+  EXPECT_EQ(1u, Geometries(plugin).size());
+}
+
+TEST_F(RobotModelPluginTest, BakesAt1Point5PixelsPerScreenPixel)
+{
+  // 2 by 1 meters at 0.01 meters per pixel: 300 by 150, under the cap.
+  EXPECT_EQ(std::make_pair(300, 150), BakeTextureSize(2.0, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(150, 300), BakeTextureSize(1.0, 2.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 500), BakeTextureSize(2.0, 1.0, 0.001, 1000));
+}
+
+TEST_F(RobotModelPluginTest, BakeSizeOfAHugeModelStaysInRange)
+{
+  // A URDF can make a model of any size.  Converting sizes like these to int
+  // overflowed, which is undefined.
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(std::make_pair(1000, 1), BakeTextureSize(1e30, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1000), BakeTextureSize(1e30, 1e30, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1000), BakeTextureSize(inf, inf, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1000, 1), BakeTextureSize(inf, 1.0, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1, 1), BakeTextureSize(nan, nan, 0.01, 1000));
+  EXPECT_EQ(std::make_pair(1, 1), BakeTextureSize(1e-30, 1e-30, 0.01, 1000));
 }
 
 TEST_F(RobotModelPluginTest, Model25dOfNothingIsEmpty)
