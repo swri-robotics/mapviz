@@ -280,11 +280,12 @@ TEST_F(RobotModelPluginTest, RejectsJointsThatDoNotFormATree)
              "'/><child link='" + child + "'/></joint>";
     };
   const std::string root_to_a = joint("root_a", "root", "a");
-  for (const std::string & joints : {
-      root_to_a + joint("self", "a", "a"),
-      joint("a_b", "a", "b") + joint("b_a", "b", "a"),
-      root_to_a + joint("root_b", "root", "b") + joint("b_a", "b", "a")})
-  {
+  const std::vector<std::string> not_trees = {
+    root_to_a + joint("self", "a", "a"),
+    joint("a_b", "a", "b") + joint("b_a", "b", "a"),
+    root_to_a + joint("root_b", "root", "b") + joint("b_a", "b", "a"),
+  };
+  for (const auto & joints : not_trees) {
     SCOPED_TRACE(joints);
     mapviz_plugins::RobotModelPlugin plugin;
     ParseUrdf(plugin, "<robot name='r'>" + links + joints + "</robot>");
