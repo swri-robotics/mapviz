@@ -93,6 +93,37 @@ std::vector<std::string> LoadDisplays(
   const rclcpp::Logger & logger);
 
 /**
+ * Reads the setting @p key of a config as a @p T.
+ *
+ * A missing setting gives nothing.  So does one that can't be read as a
+ * @p T, such as a word where a number belongs or a number too big for a
+ * float; it is logged, and the caller goes on to the config's other settings
+ * instead of dropping the rest of the config.
+ *
+ * @param[in] config The config's settings.
+ * @param[in] key    The setting to read.
+ * @param[in] logger Where a setting that can't be read is logged.
+ * @return The setting's value, if it is there and can be read.
+ */
+template<typename T>
+std::optional<T> ReadSetting(
+  const YAML::Node & config,
+  const std::string & key,
+  const rclcpp::Logger & logger)
+{
+  const YAML::Node value = config[key];
+  if (!value) {
+    return std::nullopt;
+  }
+  try {
+    return value.as<T>();
+  } catch (const YAML::Exception & e) {
+    RCLCPP_ERROR(logger, "Ignoring the config's %s: %s", key.c_str(), e.what());
+    return std::nullopt;
+  }
+}
+
+/**
  * Reads a config file.
  *
  * An empty file is an empty config.  A file that is missing, can't be read,

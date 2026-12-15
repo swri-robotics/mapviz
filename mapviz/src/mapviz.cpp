@@ -903,126 +903,102 @@ void Mapviz::Open(const std::string & filename)
 
     ClearDisplays();
 
-    if (doc["capture_directory"]) {
-      capture_directory_ = doc["capture_directory"].as<std::string>();
+    // Each setting is read on its own: one that can't be read is logged and
+    // skipped, and the rest of the config, displays included, still loads.
+    const rclcpp::Logger logger = node_->get_logger();
+
+    if (const auto directory = ReadSetting<std::string>(doc, "capture_directory", logger)) {
+      capture_directory_ = *directory;
     }
 
-    if (doc["fixed_frame"]) {
-      std::string fixed_frame = doc["fixed_frame"].as<std::string>();
-      ui_.fixedframe->setEditText(fixed_frame.c_str());
+    if (const auto fixed_frame = ReadSetting<std::string>(doc, "fixed_frame", logger)) {
+      ui_.fixedframe->setEditText(fixed_frame->c_str());
     }
 
-    if (doc["target_frame"]) {
-      std::string target_frame = doc["target_frame"].as<std::string>();
-      ui_.targetframe->setEditText(target_frame.c_str());
+    if (const auto target_frame = ReadSetting<std::string>(doc, "target_frame", logger)) {
+      ui_.targetframe->setEditText(target_frame->c_str());
     }
 
-    if (doc["fix_orientation"]) {
-      bool fix_orientation = doc["fix_orientation"].as<bool>();
-      ui_.actionFix_Orientation->setChecked(fix_orientation);
+    if (const auto fix_orientation = ReadSetting<bool>(doc, "fix_orientation", logger)) {
+      ui_.actionFix_Orientation->setChecked(*fix_orientation);
     }
 
-    if (doc["rotate_90"]) {
-      bool rotate_90 = doc["rotate_90"].as<bool>();
-      ui_.actionRotate_90->setChecked(rotate_90);
+    if (const auto rotate_90 = ReadSetting<bool>(doc, "rotate_90", logger)) {
+      ui_.actionRotate_90->setChecked(*rotate_90);
     }
 
-    if (doc["enable_antialiasing"]) {
-      bool enable_antialiasing = doc["enable_antialiasing"].as<bool>();
-      ui_.actionEnable_Antialiasing->setChecked(enable_antialiasing);
+    if (const auto antialiasing = ReadSetting<bool>(doc, "enable_antialiasing", logger)) {
+      ui_.actionEnable_Antialiasing->setChecked(*antialiasing);
     }
 
-    if (doc["show_displays"]) {
-      bool show_displays = doc["show_displays"].as<bool>();
-      ui_.actionConfig_Dock->setChecked(show_displays);
+    if (const auto show_displays = ReadSetting<bool>(doc, "show_displays", logger)) {
+      ui_.actionConfig_Dock->setChecked(*show_displays);
     }
 
-    if (doc["show_capture_tools"]) {
-      bool show_capture_tools = doc["show_capture_tools"].as<bool>();
-      ui_.actionShow_Capture_Tools->setChecked(show_capture_tools);
+    if (const auto show_capture_tools = ReadSetting<bool>(doc, "show_capture_tools", logger)) {
+      ui_.actionShow_Capture_Tools->setChecked(*show_capture_tools);
     }
 
-    if (doc["show_status_bar"]) {
-      bool show_status_bar = doc["show_status_bar"].as<bool>();
-      ui_.actionShow_Status_Bar->setChecked(show_status_bar);
+    if (const auto show_status_bar = ReadSetting<bool>(doc, "show_status_bar", logger)) {
+      ui_.actionShow_Status_Bar->setChecked(*show_status_bar);
     }
 
-    if (doc["panel_width"]) {
-      int panel_width = doc["panel_width"].as<int>();
-      if (panel_width >= CONFIG_PANEL_PINNED_WIDTH) {
-        pinned_panel_width_ = panel_width;
-        resizeDocks({ui_.configdock}, {panel_width}, Qt::Horizontal);
+    if (const auto panel_width = ReadSetting<int>(doc, "panel_width", logger)) {
+      if (*panel_width >= CONFIG_PANEL_PINNED_WIDTH) {
+        pinned_panel_width_ = *panel_width;
+        resizeDocks({ui_.configdock}, {*panel_width}, Qt::Horizontal);
         ui_.configdock->setMinimumWidth(PinnedPanelMinimumWidth());
       }
     }
 
-    if (doc["window_width"]) {
-      int window_width = doc["window_width"].as<int>();
-      resize(window_width, height());
+    if (const auto window_width = ReadSetting<int>(doc, "window_width", logger)) {
+      resize(*window_width, height());
     }
 
-    if (doc["window_height"]) {
-      int window_height = doc["window_height"].as<int>();
-      resize(width(), window_height);
+    if (const auto window_height = ReadSetting<int>(doc, "window_height", logger)) {
+      resize(width(), *window_height);
     }
 
-    if (doc["min_view_scale"]) {
-      double scale = doc["min_view_scale"].as<double>();
-      ui_.min_view_scale->setValue(scale);
+    if (const auto scale = ReadSetting<double>(doc, "min_view_scale", logger)) {
+      ui_.min_view_scale->setValue(*scale);
     }
 
-    if (doc["max_view_scale"]) {
-      double scale = doc["max_view_scale"].as<double>();
-      ui_.max_view_scale->setValue(scale);
+    if (const auto scale = ReadSetting<double>(doc, "max_view_scale", logger)) {
+      ui_.max_view_scale->setValue(*scale);
     }
 
-    if (doc["view_scale"]) {
-      float scale = doc["view_scale"].as<float>();
-      canvas_->SetViewScale(scale);
+    if (const auto scale = ReadSetting<float>(doc, "view_scale", logger)) {
+      canvas_->SetViewScale(*scale);
     }
 
-    if (doc["offset_x"]) {
-      float x = doc["offset_x"].as<float>();
-      canvas_->SetOffsetX(x);
+    if (const auto x = ReadSetting<float>(doc, "offset_x", logger)) {
+      canvas_->SetOffsetX(*x);
     }
 
-    if (doc["offset_y"]) {
-      float y = doc["offset_y"].as<float>();
-      canvas_->SetOffsetY(y);
+    if (const auto y = ReadSetting<float>(doc, "offset_y", logger)) {
+      canvas_->SetOffsetY(*y);
     }
 
-    if (doc["force_720p"]) {
-      bool force_720p = doc["force_720p"].as<bool>();
-
-      if (force_720p) {
-        ui_.actionForce_720p->setChecked(true);
-      }
+    if (ReadSetting<bool>(doc, "force_720p", logger).value_or(false)) {
+      ui_.actionForce_720p->setChecked(true);
     }
 
-    if (doc["force_480p"]) {
-      bool force_480p = doc["force_480p"].as<bool>();
-
-      if (force_480p) {
-        ui_.actionForce_480p->setChecked(true);
-      }
+    if (ReadSetting<bool>(doc, "force_480p", logger).value_or(false)) {
+      ui_.actionForce_480p->setChecked(true);
     }
 
-    if (doc[IMAGE_TRANSPORT_PARAM]) {
-      std::string image_transport = doc[IMAGE_TRANSPORT_PARAM].as<std::string>();
-
-      node_->set_parameter({IMAGE_TRANSPORT_PARAM, image_transport});
+    const auto image_transport = ReadSetting<std::string>(doc, IMAGE_TRANSPORT_PARAM, logger);
+    if (image_transport) {
+      node_->set_parameter({IMAGE_TRANSPORT_PARAM, *image_transport});
     }
 
-    bool use_latest_transforms = true;
-    if (doc["use_latest_transforms"]) {
-      use_latest_transforms = doc["use_latest_transforms"].as<bool>();
-    }
+    const bool use_latest_transforms =
+      ReadSetting<bool>(doc, "use_latest_transforms", logger).value_or(true);
     ui_.uselatesttransforms->setChecked(use_latest_transforms);
     canvas_->ToggleUseLatestTransforms(use_latest_transforms);
 
-    if (doc["background"]) {
-      std::string color = doc["background"].as<std::string>();
-      background_ = QColor(color.c_str());
+    if (const auto color = ReadSetting<std::string>(doc, "background", logger)) {
+      background_ = QColor(color->c_str());
       ui_.bg_color->setColor(background_);
       canvas_->SetBackground(background_);
     }

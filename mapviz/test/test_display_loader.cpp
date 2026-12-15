@@ -44,6 +44,7 @@ using mapviz::CopyDisplay;
 using mapviz::DisplaySpec;
 using mapviz::LoadConfigFile;
 using mapviz::LoadDisplays;
+using mapviz::ReadSetting;
 using mapviz::TryLoadDisplay;
 
 namespace
@@ -423,4 +424,35 @@ TEST(CopyDisplay, ReportsSettingsThatCannotBeWritten)
   EXPECT_THROW(
     CopyDisplay(OdometryDisplay(), [](YAML::Emitter & out) {out << YAML::BeginSeq;}),
     YAML::Exception);
+}
+
+TEST(ReadSetting, ReadsASetting)
+{
+  const YAML::Node config = YAML::Load("view_scale: 0.15\nfixed_frame: map\nrotate_90: true\n");
+  EXPECT_EQ(std::optional<float>(0.15f), ReadSetting<float>(config, "view_scale", kLogger));
+  EXPECT_EQ(
+    std::optional<std::string>("map"), ReadSetting<std::string>(config, "fixed_frame", kLogger));
+  EXPECT_EQ(std::optional<bool>(true), ReadSetting<bool>(config, "rotate_90", kLogger));
+}
+
+TEST(ReadSetting, GivesNothingForAMissingSetting)
+{
+  const YAML::Node config = YAML::Load("fixed_frame: map\n");
+  EXPECT_FALSE(ReadSetting<float>(config, "view_scale", kLogger));
+}
+
+TEST(ReadSetting, GivesNothingForASettingThatCannotBeRead)
+{
+  // A view scale too big for a float, or a NaN written the way YAML doesn't
+  // spell it, made the whole config stop loading at that setting, displays
+  // and all.
+  const YAML::Node config = YAML::Load(
+    "big: 1e300\nnan: nan\nword: wide\nmaybe: perhaps\nlist: [1, 2]\n");
+  EXPECT_FALSE(ReadSetting<float>(config, "big", kLogger));
+  EXPECT_FALSE(ReadSetting<float>(config, "nan", kLogger));
+  EXPECT_FALSE(ReadSetting<int>(config, "word", kLogger));
+  EXPECT_FALSE(ReadSetting<bool>(config, "maybe", kLogger));
+  EXPECT_FALSE(ReadSetting<double>(config, "list", kLogger));
+  // A double holds what a float can't.
+  EXPECT_EQ(std::optional<double>(1e300), ReadSetting<double>(config, "big", kLogger));
 }
