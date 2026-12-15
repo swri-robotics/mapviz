@@ -210,6 +210,15 @@ TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
   EXPECT_EQ(128, model.vertices[3].rgba[2]);
 }
 
+/// A fixed URDF joint named @p name from link @p parent to link @p child.
+std::string FixedJoint(
+  const std::string & name, const std::string & parent, const std::string & child)
+{
+  std::string xml = "<joint name='" + name + "' type='fixed'>";
+  xml += "<parent link='" + parent + "'/><child link='" + child + "'/></joint>";
+  return xml;
+}
+
 /// A URDF of links named @p names, each with a small box, joined by fixed
 /// joints given as (parent, child) pairs.
 std::string ChainUrdf(
@@ -274,17 +283,13 @@ TEST_F(RobotModelPluginTest, RejectsJointsThatDoNotFormATree)
   const std::string links =
     "<link name='root'>" + box + "</link><link name='a'>" + box + "</link>"
     "<link name='b'>" + box + "</link>";
-  const auto joint = [](const std::string & name, const std::string & parent,
-      const std::string & child) {
-      return "<joint name='" + name + "' type='fixed'><parent link='" + parent +
-             "'/><child link='" + child + "'/></joint>";
-    };
-  const std::string root_to_a = joint("root_a", "root", "a");
-  for (const std::string & joints : {
-      root_to_a + joint("self", "a", "a"),
-      joint("a_b", "a", "b") + joint("b_a", "b", "a"),
-      root_to_a + joint("root_b", "root", "b") + joint("b_a", "b", "a")})
-  {
+  const std::string root_to_a = FixedJoint("root_a", "root", "a");
+  const std::vector<std::string> not_trees = {
+    root_to_a + FixedJoint("self", "a", "a"),
+    FixedJoint("a_b", "a", "b") + FixedJoint("b_a", "b", "a"),
+    root_to_a + FixedJoint("root_b", "root", "b") + FixedJoint("b_a", "b", "a"),
+  };
+  for (const auto & joints : not_trees) {
     SCOPED_TRACE(joints);
     mapviz_plugins::RobotModelPlugin plugin;
     ParseUrdf(plugin, "<robot name='r'>" + links + joints + "</robot>");
@@ -294,7 +299,7 @@ TEST_F(RobotModelPluginTest, RejectsJointsThatDoNotFormATree)
   // A tree of the same links loads.
   mapviz_plugins::RobotModelPlugin plugin;
   ParseUrdf(
-    plugin, "<robot name='r'>" + links + root_to_a + joint("a_b", "a", "b") + "</robot>");
+    plugin, "<robot name='r'>" + links + root_to_a + FixedJoint("a_b", "a", "b") + "</robot>");
   std::vector<std::string> names;
   for (const auto & geometry : Geometries(plugin)) {
     names.push_back(geometry.name);
