@@ -43,6 +43,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -375,6 +376,11 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
     // OpenCV can't convert every image cv_bridge accepts, such as a YUV 4:2:2
     // image an odd number of pixels wide.
     PrintError("Could not convert the image to BGR8: " + e.err);
+    return;
+  } catch (const std::runtime_error & e) {
+    // sensor_msgs::image_encodings throws this for an encoding it can't size,
+    // such as "64F" with no channel count, and cv_bridge lets it through.
+    PrintError(std::string("Could not convert the image to BGR8: ") + e.what());
     return;
   }
   // Scaling an empty image to the display throws; keep showing the last one.

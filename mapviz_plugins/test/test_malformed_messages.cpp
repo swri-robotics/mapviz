@@ -909,6 +909,28 @@ TEST(ImagePlugin, ReportsAnImageOpenCvCannotConvert)
   EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
 }
 
+TEST(ImagePlugin, ReportsAnEncodingWithNoChannelCount)
+{
+  // image_encodings threw std::runtime_error for these, which cv_bridge didn't
+  // turn into its own exception, so it escaped the display.
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  for (const char * encoding : {"64F", "32S", "16U"}) {
+    SCOPED_TRACE(encoding);
+    plugin.errors.clear();
+    auto image = std::make_shared<sensor_msgs::msg::Image>();
+    image->encoding = encoding;
+    image->width = 2;
+    image->height = 2;
+    image->step = 16;
+    image->data.assign(32, 0);
+
+    EXPECT_NO_THROW(plugin.handleImage(image));
+    ASSERT_EQ(1u, plugin.errors.size());
+    EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
+  }
+}
+
 TEST(ImagePlugin, RejectsAnEmptyImage)
 {
   // An image with no pixels converted to an empty cv::Mat, and scaling that
