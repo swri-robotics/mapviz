@@ -49,6 +49,7 @@
 
 #include <image_transport/image_transport.hpp>
 #include <mapviz/status_label.hpp>
+#include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include "opencv2/core/types_c.h"
 #include <opencv2/imgproc.hpp>
@@ -364,6 +365,14 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
   if (!has_message_) {
     initialized_ = true;
     has_message_ = true;
+  }
+
+  // cv_bridge before 4.1.1 lets through an image whose sizes multiply past
+  // 32 bits, and converting it read past the end of its data.
+  const std::string size_error = CheckImageSize(*image);
+  if (!size_error.empty()) {
+    PrintError(size_error);
+    return;
   }
 
   cv_bridge::CvImagePtr converted;
