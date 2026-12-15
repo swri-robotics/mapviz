@@ -133,12 +133,12 @@ TEST_F(TexturedMarkerPluginTest, KeepsTheImageForDrawToUpload)
   auto & data = Data(1);
   EXPECT_EQ(-1, data.texture_id_);
   EXPECT_TRUE(data.texture_dirty_);
-  // The 2 by 1 image fills the top half of a 2 by 2 texture.
-  EXPECT_EQ(2, data.texture_size_);
-  EXPECT_EQ(
-    (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0}), data.texture_);
+  // The 2 by 1 image fills a 2 by 1 texture.
+  EXPECT_EQ(2, data.texture_width_);
+  EXPECT_EQ(1, data.texture_height_);
+  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), data.texture_);
   EXPECT_FLOAT_EQ(1.0f, data.texture_x_);
-  EXPECT_FLOAT_EQ(0.5f, data.texture_y_);
+  EXPECT_FLOAT_EQ(1.0f, data.texture_y_);
 }
 
 TEST_F(TexturedMarkerPluginTest, MarkerWithALifetimeExpires)
@@ -224,7 +224,42 @@ TEST_F(TexturedMarkerPluginTest, LargerImageGetsANewTexture)
   EXPECT_EQ((std::vector<GLuint>{31}), Released());
   EXPECT_EQ(-1, Data(1).texture_id_);
   EXPECT_TRUE(Data(1).texture_dirty_);
-  EXPECT_EQ(4, Data(1).texture_size_);
+  EXPECT_EQ(4, Data(1).texture_width_);
+  EXPECT_EQ(1, Data(1).texture_height_);
+}
+
+TEST_F(TexturedMarkerPluginTest, FitsTheTextureToEachSideOfTheImage)
+{
+  // The texture was square, a power of two on the image's longer side, so
+  // this 12 KiB image took a 192 MiB texture.
+  TexturedMarker marker = Marker();
+  marker.image.width = 4097;
+  marker.image.step = 3 * 4097;
+  marker.image.data = std::vector<uint8_t>(marker.image.step, 7);
+  Receive(marker);
+
+  ASSERT_TRUE(Data(1).texture_dirty_);
+  EXPECT_EQ(8192, Data(1).texture_width_);
+  EXPECT_EQ(1, Data(1).texture_height_);
+  EXPECT_EQ(8192u * 3u, Data(1).texture_.size());
+  EXPECT_FLOAT_EQ(4097.0f / 8192.0f, Data(1).texture_x_);
+  EXPECT_FLOAT_EQ(1.0f, Data(1).texture_y_);
+}
+
+TEST_F(TexturedMarkerPluginTest, TallerImageGetsANewTexture)
+{
+  Receive(Marker());
+  GiveTexture(1, 31);
+
+  TexturedMarker taller = Marker();
+  taller.image.height = 3;
+  taller.image.data = std::vector<uint8_t>(18, 7);
+  Receive(taller);
+
+  EXPECT_EQ((std::vector<GLuint>{31}), Released());
+  EXPECT_EQ(2, Data(1).texture_width_);
+  EXPECT_EQ(4, Data(1).texture_height_);
+  EXPECT_FLOAT_EQ(0.75f, Data(1).texture_y_);
 }
 
 TEST_F(TexturedMarkerPluginTest, DropsAnImageWithTooLittleData)
@@ -269,7 +304,8 @@ TEST_F(TexturedMarkerPluginTest, ReadsRowsAtTheImageStep)
   Receive(marker);
 
   ASSERT_TRUE(Data(1).texture_dirty_);
-  ASSERT_EQ(2, Data(1).texture_size_);
+  ASSERT_EQ(2, Data(1).texture_width_);
+  ASSERT_EQ(2, Data(1).texture_height_);
   EXPECT_EQ(
     (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), Data(1).texture_);
 }

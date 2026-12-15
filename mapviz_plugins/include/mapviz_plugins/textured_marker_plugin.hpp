@@ -112,7 +112,10 @@ private:
     std::vector<uint8_t> texture_;
     /// The OpenGL texture, or -1 before Draw() makes one.
     int32_t texture_id_{-1};
-    int32_t texture_size_{0};
+    /// The texture's sides, each the power of two that holds that side of
+    /// the image.
+    int32_t texture_width_{0};
+    int32_t texture_height_{0};
     float texture_x_{0.0f};
     float texture_y_{0.0f};
     /// texture_ has pixels Draw() hasn't uploaded yet.
@@ -129,7 +132,8 @@ private:
   };
 
   /// The largest image side drawn.  OpenGL implementations draw at least
-  /// this, and the power of two texture for it takes up to 256 MiB.
+  /// this, and the power of two texture for an image this big on both sides
+  /// takes up to 256 MiB.
   static constexpr size_t MAX_TEXTURE_SIZE = 8192;
 
   /// Queues @p marker's texture for Draw() to delete.
