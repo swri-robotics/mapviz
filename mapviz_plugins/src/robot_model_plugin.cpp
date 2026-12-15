@@ -70,6 +70,7 @@
 #include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Transform.hpp>
+#include "tinyxml2.h"  // NOLINT(build/include_subdir)
 #include "urdf_model/color.h"
 #include "urdf_model/joint.h"
 #include "urdf_model/link.h"
@@ -911,6 +912,16 @@ void RobotModelPlugin::handleDescription(
 
 void RobotModelPlugin::parseUrdf(const std::string & xml)
 {
+  {
+    // urdf::Model::initString() crashes on XML with no element in it, such as
+    // only a comment: urdf's parser plugin uses the root element unchecked.
+    tinyxml2::XMLDocument document;
+    if (document.Parse(xml.c_str()) == tinyxml2::XML_SUCCESS && !document.RootElement()) {
+      PrintError("Failed to parse URDF: it has no elements");
+      return;
+    }
+  }
+
   urdf::Model model;
   if (!model.initString(xml)) {
     PrintError("Failed to parse URDF");
