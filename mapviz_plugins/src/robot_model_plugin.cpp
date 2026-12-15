@@ -105,6 +105,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -112,6 +114,8 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -551,11 +555,15 @@ void traverseLink(
   // With a stack rather than recursion: a chain of a few thousand links used
   // to overflow the call stack.
   std::vector<std::pair<std::string, tf2::Transform>> pending{{root_name, root_T_root}};
+  // urdf accepts a joint that makes a link its own child, or its ancestor's
+  // parent.  Each link is added once, or such a cycle would be walked
+  // forever, adding its links' geometry until memory ran out.
+  std::unordered_set<std::string> visited;
   while (!pending.empty()) {
     const auto [link_name, root_T_link] = pending.back();
     pending.pop_back();
     const auto link = model.getLink(link_name);
-    if (!link) {
+    if (!link || !visited.insert(link_name).second) {
       continue;
     }
     addLinkGeometry(link, link_name, root_T_link, out);
@@ -570,6 +578,50 @@ void traverseLink(
       }
     }
   }
+}
+
+/// Describes why the joints of URDF @p robot don't form a tree, or returns
+/// an empty string if they do.
+///
+/// urdf accepts joints that don't form a tree, such as one that makes a link
+/// its own child.  It links a cycle like that with shared pointers that never
+/// free it, and walking the model's links went around it forever.
+std::string JointCycle(const tinyxml2::XMLElement & robot)
+{
+  std::unordered_map<std::string, std::string> parents;
+  for (const tinyxml2::XMLElement * joint = robot.FirstChildElement("joint"); joint;
+    joint = joint->NextSiblingElement("joint"))
+  {
+    const tinyxml2::XMLElement * parent = joint->FirstChildElement("parent");
+    const tinyxml2::XMLElement * child = joint->FirstChildElement("child");
+    const char * parent_link = parent ? parent->Attribute("link") : nullptr;
+    const char * child_link = child ? child->Attribute("link") : nullptr;
+    if (!parent_link || !child_link) {
+      continue;  // urdf reports these itself.
+    }
+    if (std::strcmp(parent_link, child_link) == 0) {
+      return std::string("a joint makes \"") + child_link + "\" its own child";
+    }
+    if (!parents.emplace(child_link, parent_link).second) {
+      return std::string("\"") + child_link + "\" is the child of more than one joint";
+    }
+  }
+  // Every link has at most one parent now, so following parents from a link
+  // in a cycle comes back to it within as many steps as there are joints.
+  for (const auto & entry : parents) {
+    std::string link = entry.second;
+    for (size_t steps = 0; steps < parents.size(); ++steps) {
+      if (link == entry.first) {
+        return "the joints make a cycle through \"" + link + "\"";
+      }
+      const auto parent = parents.find(link);
+      if (parent == parents.end()) {
+        break;
+      }
+      link = parent->second;
+    }
+  }
+  return "";
 }
 
 /// Uploads a URDF texture into the current context's share group, once.
@@ -916,9 +968,17 @@ void RobotModelPlugin::parseUrdf(const std::string & xml)
     // urdf::Model::initString() crashes on XML with no element in it, such as
     // only a comment: urdf's parser plugin uses the root element unchecked.
     tinyxml2::XMLDocument document;
-    if (document.Parse(xml.c_str()) == tinyxml2::XML_SUCCESS && !document.RootElement()) {
-      PrintError("Failed to parse URDF: it has no elements");
-      return;
+    if (document.Parse(xml.c_str()) == tinyxml2::XML_SUCCESS) {
+      const tinyxml2::XMLElement * robot = document.RootElement();
+      if (!robot) {
+        PrintError("Failed to parse URDF: it has no elements");
+        return;
+      }
+      const std::string cycle = JointCycle(*robot);
+      if (!cycle.empty()) {
+        PrintError("Failed to parse URDF: " + cycle);
+        return;
+      }
     }
   }
 

@@ -265,6 +265,43 @@ TEST_F(RobotModelPluginTest, KeepsParentsBeforeChildrenInJointOrder)
   EXPECT_EQ((std::vector<std::string>{"root", "a", "a1", "b", "b1"}), order);
 }
 
+TEST_F(RobotModelPluginTest, RejectsJointsThatDoNotFormATree)
+{
+  // urdf accepts these.  Walking the links went around a cycle forever,
+  // adding its boxes until memory ran out, and urdf never frees the cycle.
+  const std::string box =
+    "<visual><geometry><box size='0.1 0.1 0.1'/></geometry></visual>";
+  const std::string links =
+    "<link name='root'>" + box + "</link><link name='a'>" + box + "</link>"
+    "<link name='b'>" + box + "</link>";
+  const auto joint = [](const std::string & name, const std::string & parent,
+      const std::string & child) {
+      return "<joint name='" + name + "' type='fixed'><parent link='" + parent +
+             "'/><child link='" + child + "'/></joint>";
+    };
+  const std::string root_to_a = joint("root_a", "root", "a");
+  for (const std::string & joints : {
+      root_to_a + joint("self", "a", "a"),
+      joint("a_b", "a", "b") + joint("b_a", "b", "a"),
+      root_to_a + joint("root_b", "root", "b") + joint("b_a", "b", "a")})
+  {
+    SCOPED_TRACE(joints);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, "<robot name='r'>" + links + joints + "</robot>");
+    EXPECT_TRUE(Geometries(plugin).empty());
+  }
+
+  // A tree of the same links loads.
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(
+    plugin, "<robot name='r'>" + links + root_to_a + joint("a_b", "a", "b") + "</robot>");
+  std::vector<std::string> names;
+  for (const auto & geometry : Geometries(plugin)) {
+    names.push_back(geometry.name);
+  }
+  EXPECT_EQ((std::vector<std::string>{"root", "a", "b"}), names);
+}
+
 TEST_F(RobotModelPluginTest, IgnoresXmlWithNoElement)
 {
   // urdf::Model::initString() dereferenced a null root element for these.
