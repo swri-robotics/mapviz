@@ -151,6 +151,33 @@ TEST(StatusText, DropsOneTrailingPeriod)
   EXPECT_EQ("", mapviz::StatusText(""));
 }
 
+TEST(StatusText, ShortensAMessageQuotingAHugeFrameId)
+{
+  // A frame ID from a message can be megabytes, and status messages quote
+  // them, in the label and in the log.
+  const std::string frame(2000000, 'x');
+  const std::string text = mapviz::StatusText("No transform between " + frame + " and map.");
+  EXPECT_LT(text.size(), 600u);
+  EXPECT_EQ(0u, text.rfind("No transform between xxx", 0));
+  EXPECT_NE(std::string::npos, text.find("(2000030 bytes)"));
+  EXPECT_EQ(
+    std::string(mapviz::kMaxStatusLength, 'a'),
+    mapviz::ShortStatus(std::string(mapviz::kMaxStatusLength, 'a')));
+}
+
+TEST(StatusText, CutsALongMessageBetweenCharacters)
+{
+  // Two-byte characters straddling the cut aren't split.
+  std::string message;
+  for (int i = 0; i < 400; ++i) {
+    message += "\xc3\xa9";
+  }
+  const std::string text = mapviz::ShortStatus(message);
+  const std::string kept = text.substr(0, text.find("..."));
+  EXPECT_EQ(0u, kept.size() % 2);
+  EXPECT_EQ(QString::fromStdString(kept), QString(static_cast<int>(kept.size() / 2), QChar(0xe9)));
+}
+
 TEST(StatusText, PluginStatusLabelsDropTheTrailingPeriod)
 {
   Theme::Apply(ThemeMode::Light);
