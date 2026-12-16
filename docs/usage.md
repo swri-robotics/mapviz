@@ -81,6 +81,15 @@ Mapviz advertises the `add_mapviz_display` service (`mapviz_interfaces/srv/AddMa
 | `visible` | `bool` | Whether the display starts enabled. |
 | `properties` | `marti_common_msgs/KeyValue[]` | Plugin-specific configuration key/value pairs matching the keys saved in `.mvc` files. |
 
+The `remove_mapviz_display` service (`mapviz_interfaces/srv/RemoveMapvizDisplay`) removes displays.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `name` | `string` | Name of the display to remove. Every display with this name is removed. |
+| `type` | `string` | Plugin type of the display to remove, or empty to remove displays of any type. |
+
+It succeeds if at least one display was removed.
+
 ## Interface, Shortcuts, and Capture Tools
 
 ### Keyboard Shortcuts

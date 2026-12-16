@@ -1,0 +1,10 @@
+# Removes mapviz displays.
+
+string   name      # The name of the display to remove.  Every display with
+                   # this name is removed.
+string   type      # The plugin type.  Empty removes displays of any type.
+
+---
+
+bool     success   # True if a display was removed.
+string   message   # Informational, e.g. for error messages.

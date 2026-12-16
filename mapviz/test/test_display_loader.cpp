@@ -42,6 +42,7 @@
 
 using mapviz::CopyDisplay;
 using mapviz::DisplaySpec;
+using mapviz::IsRequestedDisplay;
 using mapviz::LoadConfigFile;
 using mapviz::LoadDisplays;
 using mapviz::ReadSetting;
@@ -225,6 +226,19 @@ TEST(TryLoadDisplay, ReportsAServicePropertyOfTheWrongType)
 
   ASSERT_TRUE(failure);
   EXPECT_EQ(0u, failure->rfind("failed with a YAML error: ", 0)) << *failure;
+}
+
+TEST(IsRequestedDisplay, MatchesTheNameAndType)
+{
+  EXPECT_TRUE(IsRequestedDisplay("gps", "mapviz_plugins/gps", "gps", "mapviz_plugins/gps"));
+  EXPECT_FALSE(IsRequestedDisplay("gps", "mapviz_plugins/gps", "GPS", "mapviz_plugins/gps"));
+  EXPECT_FALSE(IsRequestedDisplay("gps", "mapviz_plugins/gps", "gps", "mapviz_plugins/odometry"));
+}
+
+TEST(IsRequestedDisplay, MatchesAnyTypeWhenTheRequestNamesNone)
+{
+  EXPECT_TRUE(IsRequestedDisplay("gps", "mapviz_plugins/gps", "gps", ""));
+  EXPECT_FALSE(IsRequestedDisplay("gps", "mapviz_plugins/gps", "", ""));
 }
 
 TEST(DisplayLoader, FillsInMissingSettings)

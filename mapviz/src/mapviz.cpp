@@ -587,7 +587,7 @@ void Mapviz::Initialize()
     canvas_->SetFixedFrame(ui_.fixedframe->currentText().toStdString());
     canvas_->SetTargetFrame(ui_.targetframe->currentText().toStdString());
 
-    // This service creates and configures widgets, so it must be handled on
+    // These services create and destroy widgets, so they must be handled on
     // the GUI thread; the GUI callback group is spun there by SpinOnce().
     add_display_srv_ = node_->create_service<mapviz_interfaces::srv::AddMapvizDisplay>(
       "add_mapviz_display",
@@ -601,6 +601,19 @@ void Mapviz::Initialize()
       rclcpp::ServicesQoS(),
 #else
       // Humble takes rmw_qos_profile_t
+      rmw_qos_profile_services_default,
+#endif
+      gui_callback_group_);
+    remove_display_srv_ = node_->create_service<mapviz_interfaces::srv::RemoveMapvizDisplay>(
+      "remove_mapviz_display",
+      std::bind(
+        &Mapviz::RemoveDisplays,
+        this,
+        std::placeholders::_1,
+        std::placeholders::_2),
+#if RCLCPP_VERSION_MAJOR >= 17
+      rclcpp::ServicesQoS(),
+#else
       rmw_qos_profile_services_default,
 #endif
       gui_callback_group_);
@@ -1314,6 +1327,38 @@ void Mapviz::AddDisplay(
     plugin->DrawIcon();
   }
   respond(failure);
+}
+
+void Mapviz::RemoveDisplays(
+  const mapviz_interfaces::srv::RemoveMapvizDisplay::Request::SharedPtr req,
+  mapviz_interfaces::srv::RemoveMapvizDisplay::Response::SharedPtr resp)
+{
+  // Find them all first, since removing a display deletes its list item.
+  std::vector<QListWidgetItem *> requested;
+  for (int i = 0; i < ui_.configs->count(); i++) {
+    QListWidgetItem * item = ui_.configs->item(i);
+    auto display = plugins_.find(item);
+    if (display != plugins_.end() && display->second &&
+      IsRequestedDisplay(display->second->Name(), display->second->Type(), req->name, req->type))
+    {
+      requested.push_back(item);
+    }
+  }
+
+  for (QListWidgetItem * item : requested) {
+    RemoveDisplay(item);
+  }
+
+  resp->success = !requested.empty();
+  if (requested.empty()) {
+    resp->message = "No display named \"" + req->name + "\"";
+    if (!req->type.empty()) {
+      resp->message += " of type " + req->type;
+    }
+    RCLCPP_WARN(node_->get_logger(), "%s to remove", resp->message.c_str());
+  } else {
+    resp->message = "Removed " + std::to_string(requested.size()) + " display(s)";
+  }
 }
 
 void Mapviz::Hover(double x, double y, double scale)

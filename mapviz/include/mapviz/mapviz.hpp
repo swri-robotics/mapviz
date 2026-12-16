@@ -66,6 +66,7 @@
 
 #include "swri_transform_util/transform_manager.h"
 #include <mapviz_interfaces/srv/add_mapviz_display.hpp>  // Service
+#include <mapviz_interfaces/srv/remove_mapviz_display.hpp>  // Service
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/video_writer.hpp>
@@ -181,6 +182,11 @@ protected:
     const mapviz_interfaces::srv::AddMapvizDisplay::Request::SharedPtr req,
     mapviz_interfaces::srv::AddMapvizDisplay::Response::SharedPtr resp);
 
+  // Handles the remove_mapviz_display service.
+  void RemoveDisplays(
+    const mapviz_interfaces::srv::RemoveMapvizDisplay::Request::SharedPtr req,
+    mapviz_interfaces::srv::RemoveMapvizDisplay::Response::SharedPtr resp);
+
   void ClearDisplays();
   void AdjustWindowSize();
 
@@ -245,8 +251,8 @@ protected:
 
   std::shared_ptr<rclcpp::Node> node_;
 
-  // Spins only gui_callback_group_ (currently the add_mapviz_display
-  // service, which manipulates widgets); pumped from a QTimer on the GUI
+  // Spins only gui_callback_group_ (currently the add_mapviz_display and
+  // remove_mapviz_display services, which manipulate widgets); pumped from a QTimer on the GUI
   // thread via SpinOnce().
   rclcpp::executors::SingleThreadedExecutor executor_;
   rclcpp::CallbackGroup::SharedPtr gui_callback_group_;
@@ -265,6 +271,7 @@ protected:
   void StopSpinThread();
 
   rclcpp::Service<mapviz_interfaces::srv::AddMapvizDisplay>::SharedPtr add_display_srv_;
+  rclcpp::Service<mapviz_interfaces::srv::RemoveMapvizDisplay>::SharedPtr remove_display_srv_;
   std::shared_ptr<tf2_ros::Buffer> tf_buf_;
   std::shared_ptr<tf2_ros::TransformListener> tf_;
   swri_transform_util::TransformManagerPtr tf_manager_;

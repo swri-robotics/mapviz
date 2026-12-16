@@ -89,6 +89,15 @@ std::optional<std::string> TryLoadDisplay(const std::function<void()> & load)
   }
 }
 
+bool IsRequestedDisplay(
+  const std::string & name,
+  const std::string & type,
+  const std::string & wanted_name,
+  const std::string & wanted_type)
+{
+  return name == wanted_name && (wanted_type.empty() || type == wanted_type);
+}
+
 std::vector<std::string> LoadDisplays(
   const YAML::Node & displays,
   const LoadDisplayFunction & load_display,
