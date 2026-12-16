@@ -53,6 +53,7 @@
 #include <builtin_interfaces/msg/time.hpp>
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/transform_manager.h"
+#include "swri_transform_util/transform_util.h"
 #include <rclcpp/rclcpp.hpp>
 #include <tf2/transform_datatypes.hpp>
 #include <tf2_ros/buffer.hpp>
@@ -260,12 +261,7 @@ public:
       time = tf2::TimePoint(std::chrono::nanoseconds(stamp.nanoseconds()));
     }
 
-    if (tf_manager_->GetTransform(
-        target_frame_,
-        source,
-        time,
-        transform))
-    {
+    if (GetTransformWithoutWaiting(source, time, transform)) {
       return true;
     } else if (time != tf2::TimePointZero) {
       rclcpp::Duration elapsed = now - stamp;
@@ -273,18 +269,43 @@ public:
       if (elapsed.seconds() < 0.1) {
         // If the stamped transform failed because it is too recent, find the
         // most recent transform in the cache instead.
-        if (tf_manager_->GetTransform(
-            target_frame_,
-            source,
-            tf2::TimePointZero,
-            transform))
-        {
+        if (GetTransformWithoutWaiting(source, tf2::TimePointZero, transform)) {
           return true;
         }
       }
     }
 
     return false;
+  }
+
+  /**
+   * tf_manager_->GetTransform() from source to target_frame_, except that it
+   * fails at once when both frames are in TF but TF can't transform between
+   * them yet.  TransformManager waits 100 ms for such a transform, and this
+   * runs on the GUI thread, often once per marker or point: a MarkerArray of
+   * 200 markers in a frame not yet connected to the fixed frame froze the
+   * GUI for 20 s.  A transform that arrives later is picked up by the next
+   * message or the next frame drawn.  Frames that aren't in TF, such as
+   * wgs84, go through TransformManager's own transformers, which don't wait
+   * for a missing frame.
+   */
+  bool GetTransformWithoutWaiting(
+    const std::string & source,
+    const tf2::TimePoint & time,
+    swri_transform_util::Transform & transform)
+  {
+    const std::string target_id = swri_transform_util::NormalizeFrameId(target_frame_);
+    const std::string source_id = swri_transform_util::NormalizeFrameId(source);
+    if (tf_buf_ && target_id != source_id &&
+      tf_buf_->_frameExists(target_id) && tf_buf_->_frameExists(source_id))
+    {
+      std::string error;
+      if (!tf_buf_->canTransform(target_id, source_id, time, &error)) {
+        return false;
+      }
+    }
+
+    return tf_manager_->GetTransform(target_frame_, source, time, transform);
   }
 
   /**
