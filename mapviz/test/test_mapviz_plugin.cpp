@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <yaml-cpp/yaml.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -41,6 +42,7 @@
 #include <vector>
 
 #include <builtin_interfaces/msg/time.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -271,6 +273,72 @@ TEST(GetTransform, HandlesTheLatestStampAMessageCanHave)
   bool found = true;
   EXPECT_NO_THROW(found = plugin.GetTransform("base_link", latest, transform, false));
   EXPECT_FALSE(found);
+}
+
+/// A TestPlugin with the TF buffer that Mapviz gives its plugins, which,
+/// like Mapviz's, says it is filled by a thread of its own, so lookups with
+/// a timeout wait for it.
+class BufferedPlugin : public TestPlugin
+{
+public:
+  BufferedPlugin()
+  : buffer(std::make_shared<tf2_ros::Buffer>(g_node->get_clock()))
+  {
+    buffer->setUsingDedicatedThread(true);
+    SetNode(*g_node);
+    tf_buf_ = buffer;
+    tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(g_node, buffer);
+    initialized_ = true;
+    SetTargetFrame("map");
+  }
+
+  void AddTransform(const std::string & parent, const std::string & child)
+  {
+    geometry_msgs::msg::TransformStamped tf;
+    tf.header.frame_id = parent;
+    tf.child_frame_id = child;
+    tf.transform.rotation.w = 1.0;
+    buffer->setTransform(tf, "test_mapviz_plugin", true);
+  }
+
+  std::shared_ptr<tf2_ros::Buffer> buffer;
+};
+
+TEST(GetTransform, DoesNotWaitForFramesTfCannotConnect)
+{
+  // TransformManager waited 100 ms for each lookup between two frames TF
+  // has but can't connect yet, on the GUI thread: a MarkerArray of 200
+  // markers in such a frame froze the GUI for 20 s.
+  BufferedPlugin plugin;
+  plugin.AddTransform("map", "world");
+  plugin.AddTransform("odom", "base_link");
+
+  const int lookups = 20;
+  swri_transform_util::Transform transform;
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < lookups; ++i) {
+    EXPECT_FALSE(plugin.GetTransform("base_link", g_node->now(), transform));
+    EXPECT_FALSE(plugin.GetTransform("base_link", g_node->now(), transform, false));
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  // Waiting took 8 s: 100 ms a lookup, and a stamped lookup that fails
+  // looks the latest transform up as well.
+  EXPECT_LT(elapsed, std::chrono::seconds(1));
+
+  // Once the frames are connected, the same lookups succeed.
+  plugin.AddTransform("map", "odom");
+  EXPECT_TRUE(plugin.GetTransform("base_link", g_node->now(), transform));
+  EXPECT_TRUE(plugin.GetTransform("/base_link", g_node->now(), transform));
+}
+
+TEST(GetTransform, LeavesOtherLookupsToTheTransformManager)
+{
+  // A frame to itself, and frames TF doesn't have, are TransformManager's to
+  // answer, as before.
+  BufferedPlugin plugin;
+  swri_transform_util::Transform transform;
+  EXPECT_TRUE(plugin.GetTransform("map", g_node->now(), transform));
+  EXPECT_FALSE(plugin.GetTransform("not_a_frame", g_node->now(), transform));
 }
 
 TEST(Subscribe, AppliesEveryQosField)
