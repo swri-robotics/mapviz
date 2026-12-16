@@ -29,16 +29,19 @@
 #include <QApplication>
 #include <QColor>
 #include <QImage>
+#include <QLabel>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QRgb>
+#include <QString>
 #include <QTransform>
 #include <Qt>
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <string>
@@ -56,12 +59,29 @@
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <visualization_msgs/msg/marker.hpp>
+#include "ui_marker_config.h"  // NOLINT(build/include_subdir)
 
 using visualization_msgs::msg::Marker;
 
 namespace
 {
 rclcpp::Node::SharedPtr g_node;
+
+size_t g_logged_lines = 0;
+size_t g_logged_bytes = 0;
+
+/// An rcutils log output handler that only counts what it is given.
+void CountLog(
+  const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+  const char * format, va_list * args)
+{
+  va_list copy;
+  va_copy(copy, *args);
+  const int size = std::vsnprintf(nullptr, 0, format, copy);
+  va_end(copy);
+  g_logged_lines++;
+  g_logged_bytes += size > 0 ? static_cast<size_t>(size) : 0;
+}
 
 /// A marker in the map frame, which is also the display's target frame, so
 /// it needs no transform.
@@ -151,6 +171,10 @@ protected:
   }
 
   void TransformMarkers() {plugin_.Transform();}
+
+  void PrintError(const std::string & message) {plugin_.PrintError(message);}
+  void PrintInfo(const std::string & message) {plugin_.PrintInfo(message);}
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
 
   void SetNamespaceVisible(const std::string & ns, bool visible)
   {
@@ -321,6 +345,32 @@ TEST_F(MarkerPluginTest, DrawsAnArrowAgainOnceItHasPoints)
   Receive(marker);
   TransformMarkers();
   EXPECT_EQ(1u, Points(marker).size());
+}
+
+TEST_F(MarkerPluginTest, LogsAStatusThatAlternatesEveryFrameSparingly)
+{
+  // One marker in a frame with a fuzzed ID of megabytes and another that
+  // draws switched the status between an error quoting the frame and "OK"
+  // every frame; each switch logged the whole message, 13 MB a second.
+  const std::string frame(100000, 'x');
+  g_logged_lines = 0;
+  g_logged_bytes = 0;
+  const rcutils_logging_output_handler_t previous = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(CountLog);
+  for (int i = 0; i < 100; ++i) {
+    PrintError("No transform between " + frame + " and map");
+    PrintInfo("OK");
+  }
+  rcutils_logging_set_output_handler(previous);
+  EXPECT_EQ(2u, g_logged_lines);
+  EXPECT_LT(g_logged_bytes, 1000u);
+  EXPECT_EQ("OK", Status());
+
+  // Another message is still logged.
+  rcutils_logging_set_output_handler(CountLog);
+  PrintError("No transform between base_link and map");
+  rcutils_logging_set_output_handler(previous);
+  EXPECT_EQ(3u, g_logged_lines);
 }
 
 TEST_F(MarkerPluginTest, HandlesALifetimeFarFromZero)

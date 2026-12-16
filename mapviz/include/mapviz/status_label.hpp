@@ -35,6 +35,7 @@
 #include <QPalette>
 #include <QVariant>
 
+#include <cstddef>
 #include <string>
 
 namespace mapviz
@@ -68,18 +69,41 @@ inline QColor StatusColor(StatusLevel level, bool dark_background)
   }
 }
 
+/// The longest status message, in bytes, that is shown or logged whole.
+constexpr size_t kMaxStatusLength = 500;
+
+/**
+ * ``message``, cut to kMaxStatusLength bytes with its length noted when it is
+ * longer.  Status messages quote frame IDs and topics from messages, and a
+ * fuzzed frame ID of megabytes made every log line megabytes long.  The cut
+ * is at a UTF-8 character boundary.
+ */
+inline std::string ShortStatus(const std::string & message)
+{
+  if (message.size() <= kMaxStatusLength) {
+    return message;
+  }
+  size_t end = kMaxStatusLength;
+  while (end > 0 && (static_cast<unsigned char>(message[end]) & 0xC0) == 0x80) {
+    end--;
+  }
+  return message.substr(0, end) + "... (" + std::to_string(message.size()) + " bytes)";
+}
+
 /**
  * The text to show in a status label for a message: status text is a short
  * phrase, so a single trailing period is dropped.  An ellipsis ("Sending
- * route...") is kept, since it signals that something is in progress.
+ * route...") is kept, since it signals that something is in progress.  A
+ * long message is shortened first; see ShortStatus().
  */
 inline std::string StatusText(const std::string & message)
 {
-  const size_t size = message.size();
-  if (size > 0 && message[size - 1] == '.' && (size < 2 || message[size - 2] != '.')) {
-    return message.substr(0, size - 1);
+  std::string text = ShortStatus(message);
+  const size_t size = text.size();
+  if (size > 0 && text[size - 1] == '.' && (size < 2 || text[size - 2] != '.')) {
+    text.pop_back();
   }
-  return message;
+  return text;
 }
 
 /**

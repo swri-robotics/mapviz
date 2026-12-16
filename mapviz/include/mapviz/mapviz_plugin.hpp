@@ -43,6 +43,8 @@
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -716,6 +718,7 @@ private:
   // ROS spin thread, so the label text can't be read there for comparison.
   std::mutex status_mutex_;
   std::string last_status_msg_;
+  std::map<std::string, std::chrono::steady_clock::time_point> logged_status_;
 
   // Returns true the first time each unique message is seen; used so the
   // status label and log are only updated when the message changes.
@@ -728,6 +731,30 @@ private:
     last_status_msg_ = message;
     return true;
   }
+
+  // Returns false for a status message logged within the last ten seconds.
+  // A display whose status alternates between two messages, such as an
+  // error for one marker and "OK" for the next, changes status every frame,
+  // and logged two lines a frame.
+  bool ShouldLogStatus(const std::string & message)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const auto interval = std::chrono::seconds(10);
+    std::lock_guard<std::mutex> lock(status_mutex_);
+    auto found = logged_status_.find(message);
+    if (found != logged_status_.end() && now - found->second < interval) {
+      return false;
+    }
+    if (logged_status_.size() >= 32) {
+      for (auto it = logged_status_.begin(); it != logged_status_.end(); ) {
+        it = now - it->second < interval ? std::next(it) : logged_status_.erase(it);
+      }
+    }
+    if (logged_status_.size() < 32) {
+      logged_status_[message] = now;
+    }
+    return true;
+  }
 };
 typedef std::shared_ptr<MapvizPlugin> MapvizPluginPtr;
 
@@ -738,18 +765,21 @@ typedef std::shared_ptr<MapvizPlugin> MapvizPluginPtr;
 // label's thread with a queued invocation when necessary.  The label is used
 // as the invocation context so pending updates are dropped if it is deleted.
 inline void MapvizPlugin::PrintErrorHelper(
-  QLabel * status_label, const std::string & message,
+  QLabel * status_label, const std::string & full_message,
   double throttle)
 {
+  const std::string message = ShortStatus(full_message);
   if (!StatusMessageChanged(message)) {
     return;
   }
 
-  auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
-  if (throttle > 0.0) {
-    RCLCPP_ERROR(logger, "Error: %s", message.c_str());
-  } else {
-    RCLCPP_ERROR(logger, "%s", message.c_str());
+  if (ShouldLogStatus(message)) {
+    auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
+    if (throttle > 0.0) {
+      RCLCPP_ERROR(logger, "Error: %s", message.c_str());
+    } else {
+      RCLCPP_ERROR(logger, "%s", message.c_str());
+    }
   }
   auto update_label = [status_label, message]() {
       SetStatusLevel(status_label, StatusLevel::Error);
@@ -763,18 +793,21 @@ inline void MapvizPlugin::PrintErrorHelper(
 }
 
 inline void MapvizPlugin::PrintInfoHelper(
-  QLabel * status_label, const std::string & message,
+  QLabel * status_label, const std::string & full_message,
   double throttle)
 {
+  const std::string message = ShortStatus(full_message);
   if (!StatusMessageChanged(message)) {
     return;
   }
 
-  auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
-  if (throttle > 0.0) {
-    RCLCPP_INFO(logger, "%s", message.c_str());
-  } else {
-    RCLCPP_INFO(logger, "%s", message.c_str());
+  if (ShouldLogStatus(message)) {
+    auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
+    if (throttle > 0.0) {
+      RCLCPP_INFO(logger, "%s", message.c_str());
+    } else {
+      RCLCPP_INFO(logger, "%s", message.c_str());
+    }
   }
   auto update_label = [status_label, message]() {
       SetStatusLevel(status_label, StatusLevel::Info);
@@ -788,18 +821,21 @@ inline void MapvizPlugin::PrintInfoHelper(
 }
 
 inline void MapvizPlugin::PrintWarningHelper(
-  QLabel * status_label, const std::string & message,
+  QLabel * status_label, const std::string & full_message,
   double throttle)
 {
+  const std::string message = ShortStatus(full_message);
   if (!StatusMessageChanged(message)) {
     return;
   }
 
-  auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
-  if (throttle > 0.0) {
-    RCLCPP_WARN(logger, "%s", message.c_str());
-  } else {
-    RCLCPP_WARN(logger, "%s", message.c_str());
+  if (ShouldLogStatus(message)) {
+    auto logger = node_ ? node_->get_logger() : rclcpp::get_logger("mapviz");
+    if (throttle > 0.0) {
+      RCLCPP_WARN(logger, "%s", message.c_str());
+    } else {
+      RCLCPP_WARN(logger, "%s", message.c_str());
+    }
   }
   auto update_label = [status_label, message]() {
       SetStatusLevel(status_label, StatusLevel::Warning);
