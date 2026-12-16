@@ -74,6 +74,21 @@ using SaveDisplayConfigFunction = std::function<void (YAML::Emitter & emitter)>;
 std::optional<std::string> TryLoadDisplay(const std::function<void()> & load);
 
 /**
+ * Whether a remove_mapviz_display request asks for a display.
+ *
+ * @param[in] name        The display's name.
+ * @param[in] type        The display's plugin type.
+ * @param[in] wanted_name The name the request asks for.
+ * @param[in] wanted_type The plugin type the request asks for, or empty for
+ *                        any type.
+ */
+bool IsRequestedDisplay(
+  const std::string & name,
+  const std::string & type,
+  const std::string & wanted_name,
+  const std::string & wanted_type);
+
+/**
  * Loads every entry of a config file's "displays" list with @p load_display.
  *
  * Each display is loaded on its own: whatever one of them throws is logged
