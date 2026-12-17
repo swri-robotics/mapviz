@@ -95,6 +95,7 @@
 #include <mapviz_plugins/speedometer_plugin.hpp>
 #include <mapviz_plugins/string_plugin.hpp>
 #include <mapviz_plugins/textured_marker_plugin.hpp>
+#include <mapviz_plugins/tf_frame_plugin.hpp>
 #include "ui_measuring_config.h"  // NOLINT(build/include_subdir)
 #include <mapviz/mapviz_plugin.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
@@ -451,6 +452,69 @@ TEST(SpeedometerConfig, ClampsOutOfRangeMaxSpeed)
   EXPECT_DOUBLE_EQ(
     0.1,
     SaveAfterLoading(plugin, "max_speed: -5\n")["max_speed"].as<double>());
+}
+
+TEST(DisparityConfig, RejectsSizesAndOffsetsThatAreNotInts)
+{
+  // These were read as doubles and converted to int, which is undefined
+  // outside int's range and in practice gave the widget's minimum.
+  for (const char * key : {"offset_x", "offset_y", "width", "height"}) {
+    for (const char * value : {"1e308", "-1e308", ".inf", ".nan", "2147483648", "12.5"}) {
+      SCOPED_TRACE(std::string(key) + ": " + value);
+      mapviz_plugins::DisparityPlugin plugin;
+      plugin.SetNode(*g_node);
+      EXPECT_THROW(
+        plugin.LoadConfigPlugin(YAML::Load(std::string(key) + ": " + value), ""),
+        YAML::BadConversion);
+    }
+  }
+}
+
+TEST(DisparityConfig, ClampsSizesAndOffsetsToTheWidgetsRange)
+{
+  mapviz_plugins::DisparityPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  YAML::Node saved = SaveAfterLoading(
+    plugin, "offset_x: 2147483647\noffset_y: -5\nwidth: 2147483647\nheight: 120\n");
+
+  EXPECT_EQ(2000, saved["offset_x"].as<int>());
+  EXPECT_EQ(0, saved["offset_y"].as<int>());
+  EXPECT_EQ(2000, saved["width"].as<int>());
+  EXPECT_EQ(120, saved["height"].as<int>());
+}
+
+template<typename PluginType>
+void ExpectBufferSizeReadAsAnInt()
+{
+  for (const char * value : {"1e308", "-1e308", ".nan", "2147483648", "12.5"}) {
+    SCOPED_TRACE(value);
+    PluginType plugin;
+    plugin.SetNode(*g_node);
+    EXPECT_THROW(
+      plugin.LoadConfigPlugin(YAML::Load(std::string("buffer_size: ") + value), ""),
+      YAML::BadConversion);
+  }
+
+  // The buffer keeps the size the widget shows, not the one in the config.
+  PluginType plugin;
+  plugin.SetNode(*g_node);
+  const YAML::Node huge = SaveAfterLoading(plugin, "buffer_size: 2147483647\n");
+  EXPECT_EQ(99999999, huge["buffer_size"].as<int>());
+  const YAML::Node negative = SaveAfterLoading(plugin, "buffer_size: -5\n");
+  EXPECT_EQ(0, negative["buffer_size"].as<int>());
+  const YAML::Node normal = SaveAfterLoading(plugin, "buffer_size: 250\n");
+  EXPECT_EQ(250, normal["buffer_size"].as<int>());
+}
+
+TEST(GpsConfig, ReadsTheBufferSizeAsAnInt)
+{
+  ExpectBufferSizeReadAsAnInt<mapviz_plugins::GpsPlugin>();
+}
+
+TEST(TfFrameConfig, ReadsTheBufferSizeAsAnInt)
+{
+  ExpectBufferSizeReadAsAnInt<mapviz_plugins::TfFramePlugin>();
 }
 
 TEST(LaserScanConfig, SavesValueLimitsInAnyLocale)

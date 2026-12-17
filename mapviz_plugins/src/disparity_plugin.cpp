@@ -490,22 +490,22 @@ void DisparityPlugin::LoadConfig(const YAML::Node & node, const std::string & /*
   if (node["offset_x"]) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offsetx->setValue(static_cast<int>(node["offset_x"].as<double>()));
+    ui_.offsetx->setValue(node["offset_x"].as<int>());
     offset_x_ = ui_.offsetx->value();
   }
 
   if (node["offset_y"]) {
-    ui_.offsety->setValue(static_cast<int>(node["offset_y"].as<double>()));
+    ui_.offsety->setValue(node["offset_y"].as<int>());
     offset_y_ = ui_.offsety->value();
   }
 
   if (node["width"]) {
-    ui_.width->setValue(static_cast<int>(node["width"].as<double>()));
+    ui_.width->setValue(node["width"].as<int>());
     width_ = ui_.width->value();
   }
 
   if (node["height"]) {
-    ui_.height->setValue(static_cast<int>(node["height"].as<double>()));
+    ui_.height->setValue(node["height"].as<int>());
     height_ = ui_.height->value();
   }
 }
