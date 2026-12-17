@@ -201,6 +201,8 @@ private:
   std::unordered_map<std::string, bool, MarkerNsHash> marker_visible_;
 
   void processMarker(const visualization_msgs::msg::Marker & marker);
+  /// Take which namespaces are drawn from the checks in the namespace list.
+  void ReadNamespaceVisibility();
   /// Whether markers in namespace @p ns are drawn.
   bool NamespaceVisible(const std::string & ns) const;
   /// The outline of an ellipse @p diameter_x by @p diameter_y around
