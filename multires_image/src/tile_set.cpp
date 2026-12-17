@@ -121,6 +121,12 @@ bool TileSet::Load()
     return false;
   }
 
+  // An image without pixels has no tiles, and drawing reads the first tile
+  // of the top layer.  A width or height past int's range is negative here.
+  if (m_width <= 0 || m_height <= 0) {
+    return false;
+  }
+
   // Each layer halves the resolution of the one below it, up to the first
   // layer that fits in a single tile.  An image no bigger than a tile has only
   // the full-resolution layer.

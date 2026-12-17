@@ -33,6 +33,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_set_layer.hpp>
@@ -148,6 +149,18 @@ TEST(TileSet, FailsWhenTheTileSizeIsZero)
   bool loaded = true;
   auto tile_set = Load(on_disk, loaded);
   EXPECT_FALSE(loaded);
+}
+
+TEST(TileSet, FailsWhenTheImageHasNoPixels)
+{
+  // It used to load with no tiles, and drawing it read a tile that wasn't
+  // there.
+  for (const auto & [width, height] : {std::pair{0, 0}, std::pair{1024, 0}, std::pair{0, 1024}}) {
+    const TileSetOnDisk on_disk(width, height);
+    bool loaded = true;
+    auto tile_set = Load(on_disk, loaded);
+    EXPECT_FALSE(loaded) << width << " by " << height;
+  }
 }
 
 TEST(TileSet, GeographicProjectionIsTheWgs84Frame)
