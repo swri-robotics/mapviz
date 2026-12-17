@@ -225,9 +225,9 @@ void TfFramePlugin::LoadConfig(
   }
 
   if (node["buffer_size"]) {
-    auto buffer_size = node["buffer_size"].as<double>();
-    ui_.buffersize->setValue(buffer_size);
-    BufferSizeChanged(buffer_size);
+    // The widget clamps the value to its range; use what it holds.
+    ui_.buffersize->setValue(node["buffer_size"].as<int>());
+    BufferSizeChanged(ui_.buffersize->value());
   }
 
   if (node["static_arrow_sizes"]) {
