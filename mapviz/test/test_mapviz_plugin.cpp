@@ -331,6 +331,30 @@ TEST(GetTransform, DoesNotWaitForFramesTfCannotConnect)
   EXPECT_TRUE(plugin.GetTransform("/base_link", g_node->now(), transform));
 }
 
+TEST(GetTransform, QuicklyGivesUpOnFramesInALoop)
+{
+  // When the source frame was in a TF loop, tf2 wrote every frame it had
+  // into an error message that GetTransform() never read, once per lookup:
+  // a MarkerArray in such a frame froze the GUI.
+  BufferedPlugin plugin;
+  plugin.AddTransform("map", "world");
+  for (int i = 0; i < 200000; ++i) {
+    plugin.AddTransform("world", "frame_" + std::to_string(i));
+  }
+  plugin.AddTransform("loop_a", "loop_b");
+  plugin.AddTransform("loop_b", "loop_a");
+
+  // Without the fix, these lookups took about 8 s; with it, under 0.5 s.
+  const int lookups = 100;
+  swri_transform_util::Transform transform;
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < lookups; ++i) {
+    EXPECT_FALSE(plugin.GetTransform("loop_a", g_node->now(), transform));
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_LT(elapsed, std::chrono::seconds(2));
+}
+
 TEST(GetTransform, LeavesOtherLookupsToTheTransformManager)
 {
   // A frame to itself, and frames TF doesn't have, are TransformManager's to
