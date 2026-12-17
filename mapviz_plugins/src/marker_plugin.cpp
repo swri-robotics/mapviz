@@ -29,6 +29,8 @@
 #include <mapviz_plugins/marker_plugin.hpp>
 
 #include <QBrush>
+#include <QByteArray>
+#include <QChar>
 #include <QCheckBox>
 #include <QColor>
 #include <QFont>
@@ -82,6 +84,25 @@ namespace
 {
 const char * const kMarkerType = "visualization_msgs/msg/Marker";
 const char * const kMarkerArrayType = "visualization_msgs/msg/MarkerArray";
+
+// The most characters of a namespace that the namespace list shows.  Laying
+// the list out shapes the whole text of every item, and a namespace can be
+// megabytes long: a few such namespaces froze the GUI.
+constexpr int kMaxShownNamespaceLength = 100;
+
+QString ShownNamespace(const std::string & ns)
+{
+  QString shown = QString::fromStdString(ns);
+  if (shown.size() > kMaxShownNamespaceLength) {
+    int length = kMaxShownNamespaceLength;
+    if (shown.at(length - 1).isHighSurrogate()) {
+      length--;
+    }
+    shown.truncate(length);
+    shown += QChar(0x2026);  // an ellipsis
+  }
+  return shown;
+}
 }  // namespace
 
 MarkerPlugin::MarkerPlugin()
@@ -268,8 +289,10 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
     markerData.source_frame = marker.header.frame_id;
 
     if (marker_visible_.emplace(marker.ns, true).second) {
-      QString name_string(marker.ns.c_str());
-      auto * item = new QListWidgetItem(name_string, ui_.nsList);
+      auto * item = new QListWidgetItem(ShownNamespace(marker.ns), ui_.nsList);
+      // The namespace itself, which the shown text may only begin, or may
+      // not spell at all when it isn't UTF-8.
+      item->setData(Qt::UserRole, QByteArray::fromStdString(marker.ns));
       item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
       item->setCheckState(Qt::Unchecked);
       item->setCheckState(Qt::Checked);
@@ -540,13 +563,7 @@ void MarkerPlugin::Draw(double /*x*/, double /*y*/, double scale)
       return std::max(1.0f, pixels);
     };
 
-  for (int i = 0; i < ui_.nsList->count(); i++) {
-    if (ui_.nsList->item(i)->checkState() == Qt::Checked) {
-      marker_visible_[ui_.nsList->item(i)->text().toStdString()] = true;
-    } else {
-      marker_visible_[ui_.nsList->item(i)->text().toStdString()] = false;
-    }
-  }
+  ReadNamespaceVisibility();
 
   rclcpp::Time now = Now();
 
@@ -751,6 +768,15 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
   }
 
   painter->restore();
+}
+
+void MarkerPlugin::ReadNamespaceVisibility()
+{
+  for (int i = 0; i < ui_.nsList->count(); i++) {
+    const QListWidgetItem * item = ui_.nsList->item(i);
+    marker_visible_[item->data(Qt::UserRole).toByteArray().toStdString()] =
+      item->checkState() == Qt::Checked;
+  }
 }
 
 bool MarkerPlugin::NamespaceVisible(const std::string & ns) const
