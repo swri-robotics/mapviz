@@ -290,6 +290,10 @@ public:
    * message or the next frame drawn.  Frames that aren't in TF, such as
    * wgs84, go through TransformManager's own transformers, which don't wait
    * for a missing frame.
+   *
+   * canTransform() gets no error string: when the frames are in a loop, tf2
+   * writes every frame it has into it, which, with thousands of frames and a
+   * MarkerArray in a frame of the loop, froze the GUI.
    */
   bool GetTransformWithoutWaiting(
     const std::string & source,
@@ -301,8 +305,7 @@ public:
     if (tf_buf_ && target_id != source_id &&
       tf_buf_->_frameExists(target_id) && tf_buf_->_frameExists(source_id))
     {
-      std::string error;
-      if (!tf_buf_->canTransform(target_id, source_id, time, &error)) {
+      if (!tf_buf_->canTransform(target_id, source_id, time, nullptr)) {
         return false;
       }
     }
