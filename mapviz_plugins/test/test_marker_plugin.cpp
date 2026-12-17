@@ -30,6 +30,8 @@
 #include <QColor>
 #include <QImage>
 #include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QRgb>
@@ -181,6 +183,15 @@ protected:
     plugin_.marker_visible_[ns] = visible;
   }
 
+  QListWidget * NamespaceList() {return plugin_.ui_.nsList;}
+
+  /// Uncheck the namespace list's first item and apply it, as Draw() does.
+  void UncheckFirstNamespace()
+  {
+    plugin_.ui_.nsList->item(0)->setCheckState(Qt::Unchecked);
+    plugin_.ReadNamespaceVisibility();
+  }
+
   /// How many pixels Paint() colors in a blank 200 by 200 image, with the
   /// map's origin in the middle.
   int PaintedPixels()
@@ -308,6 +319,47 @@ TEST_F(MarkerPluginTest, TextIsHiddenWithItsNamespace)
 
   SetNamespaceVisible("labels", true);
   EXPECT_GT(PaintedPixels(), 0);
+}
+
+TEST_F(MarkerPluginTest, ShortensALongNamespaceInTheList)
+{
+  // The list showed the whole namespace, and laying out a few namespaces
+  // a megabyte long froze the GUI.
+  Receive(MapMarker(Marker::CUBE, std::string(1 << 20, 'x')));
+
+  ASSERT_EQ(1, NamespaceList()->count());
+  const QString shown = NamespaceList()->item(0)->text();
+  EXPECT_LE(shown.size(), 101);
+  EXPECT_TRUE(shown.startsWith(QString(100, QChar('x'))));
+  EXPECT_TRUE(shown.endsWith(QChar(0x2026)));
+
+  Receive(MapMarker(Marker::CUBE, "short"));
+  ASSERT_EQ(2, NamespaceList()->count());
+  EXPECT_EQ(QString("short"), NamespaceList()->item(1)->text());
+}
+
+TEST_F(MarkerPluginTest, HidesALongNamespaceFromTheList)
+{
+  Marker marker = MapMarker(Marker::TEXT_VIEW_FACING, std::string(1 << 20, 'x'));
+  marker.text = "Hello";
+  Receive(marker);
+  ASSERT_GT(PaintedPixels(), 0);
+
+  UncheckFirstNamespace();
+  EXPECT_EQ(0, PaintedPixels());
+}
+
+TEST_F(MarkerPluginTest, HidesANamespaceThatIsNotUtf8FromTheList)
+{
+  // The list's text was turned back into the namespace, which doesn't give
+  // back bytes that aren't UTF-8, so such a namespace couldn't be hidden.
+  Marker marker = MapMarker(Marker::TEXT_VIEW_FACING, "labels\xff");
+  marker.text = "Hello";
+  Receive(marker);
+  ASSERT_GT(PaintedPixels(), 0);
+
+  UncheckFirstNamespace();
+  EXPECT_EQ(0, PaintedPixels());
 }
 
 TEST_F(MarkerPluginTest, SkipsAnArrowWithoutPoints)
