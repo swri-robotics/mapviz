@@ -60,9 +60,10 @@ public:
   TileSetOnDisk(int width, int height, int geo_tile_size = kTileSize)
   {
     // An image no bigger than a tile has only the full-resolution layer.
-    const int layers = std::max(
-      1,
-      static_cast<int>(std::ceil(std::log2(std::max(width, height) / double{kTileSize}))) + 1);
+    int layers = 1;
+    for (int pixels = std::max(width, height); pixels > kTileSize; pixels = (pixels + 1) / 2) {
+      layers++;
+    }
     QImage tile(kTileSize, kTileSize, QImage::Format_RGB32);
     tile.fill(Qt::gray);
 
