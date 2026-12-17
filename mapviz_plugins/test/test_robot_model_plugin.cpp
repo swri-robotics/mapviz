@@ -35,14 +35,19 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include <mapviz_plugins/ply_header.hpp>
 #include <mapviz_plugins/robot_model_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 
@@ -367,6 +372,98 @@ TEST_F(RobotModelPluginTest, Render25dIsOffByDefault)
   const YAML::Node saved = YAML::Load(emitter.c_str());
   ASSERT_TRUE(saved["render_25d"]);
   EXPECT_FALSE(saved["render_25d"].as<bool>());
+}
+
+namespace
+{
+const char kHugeVertexCountPly[] =
+  "ply\nformat ascii 1.0\nelement vertex 4294967295\n"
+  "property float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+
+const char kTrianglePly[] =
+  "ply\nformat ascii 1.0\nelement vertex 3\n"
+  "property float x\nproperty float y\nproperty float z\n"
+  "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+  "0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
+
+bool PlyFits(const std::string & data)
+{
+  std::istringstream in(data);
+  return mapviz_plugins::PlyCountsFitFile(in, data.size());
+}
+
+std::string WriteMesh(const std::string & name, const std::string & data)
+{
+  const std::string path = testing::TempDir() + name;
+  std::ofstream(path, std::ios::binary) << data;
+  return path;
+}
+
+std::string MeshUrdf(const std::string & path)
+{
+  return
+    "<robot name='mesh'><link name='base_link'><visual><geometry>"
+    "<mesh filename='file://" + path + "'/>"
+    "</geometry></visual></link></robot>";
+}
+}  // namespace
+
+TEST(PlyCountsFitFile, RejectsMoreElementsThanTheFileHolds)
+{
+  // Assimp allocated 4294967295 vertices for this 115 byte file and filled
+  // 48 GB of memory.
+  EXPECT_FALSE(PlyFits(kHugeVertexCountPly));
+  // Each count fits in the six bytes of data, but together they do not.
+  EXPECT_FALSE(
+    PlyFits(
+      "ply\nformat ascii 1.0\nelement vertex 6\nproperty float x\n"
+      "element face 6\nproperty list uchar int vertex_indices\nend_header\n0\n0\n0\n"));
+  // A count too long for any integer type.
+  EXPECT_FALSE(
+    PlyFits(
+      "ply\nformat binary_little_endian 1.0\n"
+      "element vertex 99999999999999999999999999\nproperty float x\nend_header\n"));
+  // Assimp also reads an upper case magic number.
+  EXPECT_FALSE(PlyFits("PLY\nformat ascii 1.0\nelement edge 1000\nproperty float x\nend_header\n"));
+}
+
+TEST(PlyCountsFitFile, AcceptsCountsTheFileCanHold)
+{
+  EXPECT_TRUE(PlyFits(kTrianglePly));
+  std::string crlf = kTrianglePly;
+  for (size_t i = crlf.find('\n'); i != std::string::npos; i = crlf.find('\n', i + 2)) {
+    crlf.insert(i, "\r");
+  }
+  EXPECT_TRUE(PlyFits(crlf));
+  // One binary vertex of three floats.
+  std::string binary =
+    "ply\nformat binary_little_endian 1.0\nelement vertex 1\n"
+    "property float x\nproperty float y\nproperty float z\nend_header\n";
+  binary.append(12, '\0');
+  EXPECT_TRUE(PlyFits(binary));
+  // No elements, and no newline after the header.
+  EXPECT_TRUE(PlyFits("ply\nformat ascii 1.0\nend_header"));
+}
+
+TEST(PlyCountsFitFile, LeavesOtherFilesToAssimp)
+{
+  EXPECT_TRUE(PlyFits(""));
+  EXPECT_TRUE(PlyFits("solid stl\nendsolid stl\n"));
+  // A header that never ends.
+  EXPECT_TRUE(PlyFits("ply\nformat ascii 1.0\nelement vertex 4294967295\n"));
+}
+
+TEST_F(RobotModelPluginTest, SkipsAPlyMeshThatDeclaresTooManyVertices)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, MeshUrdf(WriteMesh("robot_model_huge.ply", kHugeVertexCountPly)));
+  EXPECT_TRUE(Geometries(plugin).empty());
+
+  // A PLY mesh whose counts fit still loads.
+  ParseUrdf(plugin, MeshUrdf(WriteMesh("robot_model_triangle.ply", kTrianglePly)));
+  const auto geometries = Geometries(plugin);
+  ASSERT_EQ(1u, geometries.size());
+  EXPECT_EQ(1u, geometries[0].mesh_faces.size());
 }
 
 int main(int argc, char ** argv)

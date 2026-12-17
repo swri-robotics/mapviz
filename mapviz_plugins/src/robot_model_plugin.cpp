@@ -60,6 +60,7 @@
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz/widgets.hpp>
+#include <mapviz_plugins/ply_header.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -113,6 +114,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -179,6 +181,18 @@ LoadedMesh loadMesh(
 {
   const std::string path = resolveUri(filename);
   if (path.empty()) {return {};}
+  {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(path, error);
+    std::ifstream file(path, std::ios::binary);
+    if (!error && file && !PlyCountsFitFile(file, size)) {
+      RCLCPP_WARN(
+        rclcpp::get_logger("robot_model_plugin"),
+        "Mesh '%s' declares more PLY elements than the file holds, will not be rendered.",
+        filename.c_str());
+      return {};
+    }
+  }
 
   Assimp::Importer importer;
   // Strip any per-face normals that came from the file so GenSmoothNormals
