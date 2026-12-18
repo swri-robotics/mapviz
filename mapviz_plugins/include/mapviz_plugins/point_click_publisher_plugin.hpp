@@ -87,6 +87,10 @@ protected Q_SLOTS:
   void updateFrames();
 
 private:
+  /// The frame list is filled from a timer, so the unit tests use a friend
+  /// that can call updateFrames() directly and read back the list.
+  friend class PointClickPublisherPluginTest;
+
   Ui::point_click_publisher_config ui_{};
   mapviz::ConfigWidgetHolder config_widget_;
 
