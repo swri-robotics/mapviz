@@ -225,7 +225,7 @@ bool DrawPolygonPlugin::handleMousePress(QMouseEvent * event)
   QPointF point = mapviz::MouseEventPosition(event);
   stu::Transform transform;
   std::string frame = ui_.frame->text().toStdString();
-  if (tf_manager_->GetTransform(target_frame_, frame, transform)) {
+  if (GetTransformWithoutWaiting(target_frame_, frame, transform)) {
     for (size_t i = 0; i < vertices_.size(); i++) {
       tf2::Vector3 vertex = vertices_[i];
       vertex = transform * vertex;
@@ -268,7 +268,7 @@ bool DrawPolygonPlugin::handleMouseRelease(QMouseEvent * event)
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < vertices_.size()) {
     QPointF point = mapviz::MouseEventPosition(event);
     stu::Transform transform;
-    if (tf_manager_->GetTransform(frame, target_frame_, transform)) {
+    if (GetTransformWithoutWaiting(frame, target_frame_, transform)) {
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
@@ -300,7 +300,7 @@ bool DrawPolygonPlugin::handleMouseRelease(QMouseEvent * event)
       stu::Transform transform;
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
 
-      if (tf_manager_->GetTransform(frame, target_frame_, transform)) {
+      if (GetTransformWithoutWaiting(frame, target_frame_, transform)) {
         position = transform * position;
         vertices_.push_back(position);
         transformed_vertices_.resize(vertices_.size());
@@ -324,7 +324,7 @@ bool DrawPolygonPlugin::handleMouseMove(QMouseEvent * event)
     QPointF point = mapviz::MouseEventPosition(event);
     stu::Transform transform;
     std::string frame = ui_.frame->text().toStdString();
-    if (tf_manager_->GetTransform(frame, target_frame_, transform)) {
+    if (GetTransformWithoutWaiting(frame, target_frame_, transform)) {
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
@@ -341,7 +341,7 @@ void DrawPolygonPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   stu::Transform transform;
   std::string frame = ui_.frame->text().toStdString();
-  if (!tf_manager_->GetTransform(target_frame_, frame, transform)) {
+  if (!GetTransformWithoutWaiting(target_frame_, frame, transform)) {
     return;
   }
 

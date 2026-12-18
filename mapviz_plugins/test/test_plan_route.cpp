@@ -47,10 +47,13 @@
 #include <vector>
 
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <marti_nav_msgs/msg/route.hpp>
 #include <marti_nav_msgs/srv/plan_route.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <mapviz_plugins/plan_route_plugin.hpp>
+#include "swri_transform_util/transform_manager.h"
+#include <tf2_ros/buffer.hpp>
 #include "ui_plan_route_config.h"  // NOLINT(build/include_subdir)
 #include <marti_nav_msgs/msg/route_point.hpp>
 // IWYU pragma: no_include <compare>
@@ -134,6 +137,15 @@ bool WaitFor(const std::function<bool()> & condition)
   }
   return true;
 }
+
+void AddTransform(tf2_ros::Buffer & buffer, const std::string & parent, const std::string & child)
+{
+  geometry_msgs::msg::TransformStamped transform;
+  transform.header.frame_id = parent;
+  transform.child_frame_id = child;
+  transform.transform.rotation.w = 1.0;
+  buffer.setTransform(transform, "test_plan_route", true);
+}
 }  // namespace
 
 namespace mapviz_plugins
@@ -193,6 +205,18 @@ protected:
   bool HasPreview() const {return static_cast<bool>(plugin_.route_preview_);}
 
   void Clear() {plugin_.Clear();}
+
+  /// Hands over a TF buffer and fixes the map frame, as Initialize() and
+  /// SetTargetFrame() would; both need more than this test has.
+  void UseTf(const std::shared_ptr<tf2_ros::Buffer> & buffer)
+  {
+    plugin_.tf_buf_ = buffer;
+    plugin_.tf_manager_ =
+      std::make_shared<swri_transform_util::TransformManager>(g_node, buffer);
+    plugin_.target_frame_ = "map";
+  }
+
+  void Draw() {plugin_.Draw(0.0, 0.0, 1.0);}
 
   /// Waits until the plugin has handled @p count service responses.
   ::testing::AssertionResult WaitForResponses(int count)
@@ -456,6 +480,26 @@ TEST_F(PlanRoutePluginTest, ReportsARejectedRouteTopic)
   EXPECT_NO_THROW(Publish());
 
   EXPECT_EQ(0u, Status().rfind("Invalid topic name", 0)) << "status: " << Status();
+}
+
+TEST_F(PlanRoutePluginTest, DoesNotWaitForAWgs84FrameTfCannotConnect)
+{
+  // Plan Route looks wgs84 up in every frame it draws and on every click.
+  // When TF had a frame named wgs84 that it couldn't connect to the fixed
+  // frame, each lookup waited 100 ms on the GUI thread.  Like Mapviz's, the
+  // buffer says a thread of its own fills it, so lookups wait for it.
+  auto buffer = std::make_shared<tf2_ros::Buffer>(g_node->get_clock());
+  buffer->setUsingDedicatedThread(true);
+  AddTransform(*buffer, "map", "world");
+  AddTransform(*buffer, "gps_root", "wgs84");
+  UseTf(buffer);
+
+  // Without the fix, these took 2 s.
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < 20; ++i) {
+    Draw();
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
 }
 
 int main(int argc, char ** argv)
