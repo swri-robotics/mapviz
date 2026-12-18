@@ -1048,7 +1048,7 @@ void TileMapPlugin::Draw(double x, double y, double scale)
   const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
 
   swri_transform_util::Transform to_wgs84;
-  if (tf_manager_->GetTransform(source_frame_, target_frame_, to_wgs84)) {
+  if (GetTransformWithoutWaiting(source_frame_, target_frame_, to_wgs84)) {
     tf2::Vector3 center(x, y, 0);
     center = to_wgs84 * center;
 
@@ -1254,7 +1254,7 @@ void TileMapPlugin::Paint(QPainter * painter, double, double, double)
 void TileMapPlugin::Transform()
 {
   swri_transform_util::Transform to_target;
-  if (tf_manager_->GetTransform(target_frame_, source_frame_, to_target)) {
+  if (GetTransformWithoutWaiting(target_frame_, source_frame_, to_target)) {
     tile_map_.SetTransform(to_target);
     map_25d_.SetTransform(to_target);
     contours_.SetTransform(to_target);

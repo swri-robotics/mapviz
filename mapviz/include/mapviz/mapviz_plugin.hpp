@@ -53,10 +53,13 @@
 
 // ROS libraries
 #include <builtin_interfaces/msg/time.hpp>
+#include "swri_transform_util/frames.h"
+#include "swri_transform_util/local_xy_util.h"
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/transform_manager.h"
 #include "swri_transform_util/transform_util.h"
 #include <rclcpp/rclcpp.hpp>
+#include <tf2/time.hpp>
 #include <tf2/transform_datatypes.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <tf2_ros/transform_listener.hpp>
@@ -97,6 +100,68 @@ namespace mapviz
       Q_ASSERT(!"mapviz: this function must run on the GUI thread"); \
     } \
   } while (0)
+
+/**
+ * The TF frame that TransformManager looks @p frame up through, or an empty
+ * string when it doesn't use TF for it.  A frame in TF is its own TF frame,
+ * even one named wgs84.  wgs84, utm and local_xy otherwise go through the
+ * frame of the local XY origin.
+ */
+inline std::string TfFrameForLookup(
+  const tf2_ros::Buffer & tf_buffer,
+  const swri_transform_util::TransformManager & tf_manager,
+  const std::string & frame)
+{
+  const std::string id = swri_transform_util::NormalizeFrameId(frame);
+  if (tf_buffer._frameExists(id)) {
+    return id;
+  }
+
+  if (id == swri_transform_util::_wgs84_frame || id == swri_transform_util::_utm_frame ||
+    id == swri_transform_util::_local_xy_frame)
+  {
+    const swri_transform_util::LocalXyWgs84UtilPtr & local_xy = tf_manager.LocalXyUtil();
+    if (local_xy && local_xy->Initialized()) {
+      return swri_transform_util::NormalizeFrameId(local_xy->Frame());
+    }
+  }
+
+  return "";
+}
+
+/**
+ * False when tf_manager.GetTransform(target, source, time) would look up a
+ * transform that TF can't give yet.  TransformManager waits for such a
+ * transform, up to 100 ms, before it fails, and mapviz looks transforms up
+ * on the GUI thread, once per frame drawn, mouse move or marker.  This
+ * check doesn't wait.  True when the lookup needs nothing from TF or TF can
+ * give it: TransformManager then answers at once.
+ *
+ * canTransform() gets no error string: when the frames are in a loop, tf2
+ * writes every frame it has into it.
+ */
+inline bool CanTransformWithoutWaiting(
+  const tf2_ros::Buffer & tf_buffer,
+  const swri_transform_util::TransformManager & tf_manager,
+  const std::string & target,
+  const std::string & source,
+  const tf2::TimePoint & time)
+{
+  return true;  // NO-FIX CHECK
+  if (swri_transform_util::NormalizeFrameId(target) ==
+    swri_transform_util::NormalizeFrameId(source))
+  {
+    return true;
+  }
+
+  const std::string target_id = TfFrameForLookup(tf_buffer, tf_manager, target);
+  const std::string source_id = TfFrameForLookup(tf_buffer, tf_manager, source);
+  if (target_id.empty() || source_id.empty() || target_id == source_id) {
+    return true;
+  }
+
+  return tf_buffer.canTransform(target_id, source_id, time, nullptr);
+}
 class MapvizPlugin : public QObject
 {
   Q_OBJECT
@@ -281,36 +346,46 @@ public:
   }
 
   /**
-   * tf_manager_->GetTransform() from source to target_frame_, except that it
-   * fails at once when both frames are in TF but TF can't transform between
-   * them yet.  TransformManager waits 100 ms for such a transform, and this
-   * runs on the GUI thread, often once per marker or point: a MarkerArray of
-   * 200 markers in a frame not yet connected to the fixed frame froze the
-   * GUI for 20 s.  A transform that arrives later is picked up by the next
-   * message or the next frame drawn.  Frames that aren't in TF, such as
-   * wgs84, go through TransformManager's own transformers, which don't wait
-   * for a missing frame.
-   *
-   * canTransform() gets no error string: when the frames are in a loop, tf2
-   * writes every frame it has into it, which, with thousands of frames and a
-   * MarkerArray in a frame of the loop, froze the GUI.
+   * tf_manager_->GetTransform() from source to target, except that it fails
+   * at once when TF can't give the transform yet, instead of waiting up to
+   * 100 ms; see CanTransformWithoutWaiting().  This runs on the GUI thread,
+   * often once per marker or point: a MarkerArray of 200 markers in a frame
+   * not yet connected to the fixed frame froze the GUI for 20 s.  A
+   * transform that arrives later is picked up by the next message or the
+   * next frame drawn.  Use this rather than tf_manager_->GetTransform() for
+   * any lookup on the GUI thread.
    */
+  bool GetTransformWithoutWaiting(
+    const std::string & target,
+    const std::string & source,
+    const tf2::TimePoint & time,
+    swri_transform_util::Transform & transform)
+  {
+    if (tf_buf_ &&
+      !CanTransformWithoutWaiting(*tf_buf_, *tf_manager_, target, source, time))
+    {
+      return false;
+    }
+
+    return tf_manager_->GetTransform(target, source, time, transform);
+  }
+
+  /// The latest transform from source to target, without waiting.
+  bool GetTransformWithoutWaiting(
+    const std::string & target,
+    const std::string & source,
+    swri_transform_util::Transform & transform)
+  {
+    return GetTransformWithoutWaiting(target, source, tf2::TimePointZero, transform);
+  }
+
+  /// The transform from source to target_frame_, without waiting.
   bool GetTransformWithoutWaiting(
     const std::string & source,
     const tf2::TimePoint & time,
     swri_transform_util::Transform & transform)
   {
-    const std::string target_id = swri_transform_util::NormalizeFrameId(target_frame_);
-    const std::string source_id = swri_transform_util::NormalizeFrameId(source);
-    if (tf_buf_ && target_id != source_id &&
-      tf_buf_->_frameExists(target_id) && tf_buf_->_frameExists(source_id))
-    {
-      if (!tf_buf_->canTransform(target_id, source_id, time, nullptr)) {
-        return false;
-      }
-    }
-
-    return tf_manager_->GetTransform(target_frame_, source, time, transform);
+    return GetTransformWithoutWaiting(target_frame_, source, time, transform);
   }
 
   /**

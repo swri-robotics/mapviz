@@ -352,7 +352,7 @@ bool PlanRoutePlugin::handleMousePress(QMouseEvent * event)
 
   QPointF point = mapviz::MouseEventPosition(event);
   stu::Transform transform;
-  if (tf_manager_->GetTransform(target_frame_, stu::_wgs84_frame, transform)) {
+  if (GetTransformWithoutWaiting(target_frame_, stu::_wgs84_frame, transform)) {
     for (size_t i = 0; i < waypoints_.size(); i++) {
       tf2::Vector3 waypoint(
         waypoints_[i].position.x,
@@ -398,7 +398,7 @@ bool PlanRoutePlugin::handleMouseRelease(QMouseEvent * event)
   QPointF point = mapviz::MouseEventPosition(event);
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < waypoints_.size()) {
     stu::Transform transform;
-    if (tf_manager_->GetTransform(stu::_wgs84_frame, target_frame_, transform)) {
+    if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
@@ -422,7 +422,7 @@ bool PlanRoutePlugin::handleMouseRelease(QMouseEvent * event)
 
       stu::Transform transform;
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-      if (tf_manager_->GetTransform(stu::_wgs84_frame, target_frame_, transform)) {
+      if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
         position = transform * position;
 
         geometry_msgs::msg::Pose pose;
@@ -443,7 +443,7 @@ bool PlanRoutePlugin::handleMouseMove(QMouseEvent * event)
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < waypoints_.size()) {
     QPointF point = mapviz::MouseEventPosition(event);
     stu::Transform transform;
-    if (tf_manager_->GetTransform(stu::_wgs84_frame, target_frame_, transform)) {
+    if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
@@ -460,7 +460,7 @@ bool PlanRoutePlugin::handleMouseMove(QMouseEvent * event)
 void PlanRoutePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   stu::Transform transform;
-  if (tf_manager_->GetTransform(target_frame_, stu::_wgs84_frame, transform)) {
+  if (GetTransformWithoutWaiting(target_frame_, stu::_wgs84_frame, transform)) {
     if (!failed_service_) {
       if (route_preview_) {
         sru::Route route = *route_preview_;
@@ -506,7 +506,7 @@ void PlanRoutePlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
   painter->setFont(QFont("DejaVu Sans Mono", 7));
 
   stu::Transform transform;
-  if (tf_manager_->GetTransform(target_frame_, stu::_wgs84_frame, transform)) {
+  if (GetTransformWithoutWaiting(target_frame_, stu::_wgs84_frame, transform)) {
     for (size_t i = 0; i < waypoints_.size(); i++) {
       tf2::Vector3 point(waypoints_[i].position.x, waypoints_[i].position.y, 0);
       point = transform * point;

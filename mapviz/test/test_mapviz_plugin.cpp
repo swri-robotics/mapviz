@@ -42,6 +42,7 @@
 #include <vector>
 
 #include <builtin_interfaces/msg/time.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -301,6 +302,8 @@ public:
     buffer->setTransform(tf, "test_mapviz_plugin", true);
   }
 
+  swri_transform_util::TransformManagerPtr tf_manager() const {return tf_manager_;}
+
   std::shared_ptr<tf2_ros::Buffer> buffer;
 };
 
@@ -363,6 +366,71 @@ TEST(GetTransform, LeavesOtherLookupsToTheTransformManager)
   swri_transform_util::Transform transform;
   EXPECT_TRUE(plugin.GetTransform("map", g_node->now(), transform));
   EXPECT_FALSE(plugin.GetTransform("not_a_frame", g_node->now(), transform));
+}
+
+TEST(GetTransform, DoesNotWaitForAFrameNamedWgs84ThatTfCannotConnect)
+{
+  // A frame named wgs84 that is in TF is looked up in TF.  Plugins that
+  // went to the TransformManager directly, such as Plan Route, waited 100 ms
+  // for each such lookup on the GUI thread.
+  BufferedPlugin plugin;
+  plugin.AddTransform("map", "world");
+  plugin.AddTransform("gps_root", "wgs84");
+
+  const int lookups = 20;
+  swri_transform_util::Transform transform;
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < lookups; ++i) {
+    EXPECT_FALSE(plugin.GetTransformWithoutWaiting("map", "wgs84", transform));
+    EXPECT_FALSE(plugin.GetTransformWithoutWaiting("wgs84", "map", transform));
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+
+  plugin.AddTransform("world", "gps_root");
+  EXPECT_TRUE(plugin.GetTransformWithoutWaiting("map", "wgs84", transform));
+  EXPECT_TRUE(plugin.GetTransformWithoutWaiting("map", "map", transform));
+}
+
+TEST(GetTransform, DoesNotWaitForWgs84WhenTfCannotReachTheLocalXyOrigin)
+{
+  // A frame that isn't in TF, such as wgs84, is looked up through the frame
+  // of the local XY origin, and TransformManager waited for TF to connect
+  // that frame each time.
+  BufferedPlugin plugin;
+  plugin.AddTransform("map", "world");
+  plugin.AddTransform("origin_root", "origin");
+
+  rclcpp::QoS latched(1);
+  latched.transient_local();
+  auto origin_publisher =
+    g_node->create_publisher<geometry_msgs::msg::PoseStamped>("/local_xy_origin", latched);
+  geometry_msgs::msg::PoseStamped origin;
+  origin.header.frame_id = "origin";
+  origin.pose.position.x = -97.0;
+  origin.pose.position.y = 29.0;
+  origin.pose.orientation.w = 1.0;
+  origin_publisher->publish(origin);
+  const auto & local_xy = plugin.tf_manager()->LocalXyUtil();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!local_xy->Initialized() && std::chrono::steady_clock::now() < deadline) {
+    rclcpp::spin_some(g_node);
+  }
+  origin_publisher.reset();
+  ASSERT_TRUE(local_xy->Initialized());
+
+  // Without the fix, these lookups took about 2 s.
+  const int lookups = 50;
+  swri_transform_util::Transform transform;
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < lookups; ++i) {
+    EXPECT_FALSE(plugin.GetTransform("wgs84", g_node->now(), transform));
+    EXPECT_FALSE(plugin.GetTransformWithoutWaiting("wgs84", "map", transform));
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(500));
+
+  plugin.AddTransform("world", "origin_root");
+  EXPECT_TRUE(plugin.GetTransformWithoutWaiting("map", "wgs84", transform));
+  EXPECT_TRUE(plugin.GetTransformWithoutWaiting("wgs84", "map", transform));
 }
 
 TEST(Subscribe, AppliesEveryQosField)

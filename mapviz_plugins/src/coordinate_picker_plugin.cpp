@@ -146,7 +146,7 @@ void CoordinatePickerPlugin::PointClicked(const QPointF & clicked)
   // fixed frame, we get it in the `target_frame_` frame.
   //
   // Then we translate from that frame into *our* target frame, `frame`.
-  if (tf_manager_->GetTransform(frame, target_frame_, transform)) {
+  if (GetTransformWithoutWaiting(frame, target_frame_, transform)) {
     RCLCPP_DEBUG(
       Logger(),
       "Transforming from fixed frame '%s' to (plugin) target frame '%s'",

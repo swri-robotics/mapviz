@@ -127,6 +127,7 @@
 #include <opencv2/core.hpp>
 #include <pluginlib/exceptions.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tf2/time.hpp>
 
 namespace mapviz
 {
@@ -1402,6 +1403,10 @@ void Mapviz::Hover(double x, double y, double scale)
       tf_manager_->SupportsTransform(
         swri_transform_util::_wgs84_frame,
         fixed_frame) &&
+      // This runs on every mouse move, so it mustn't wait for TF.
+      CanTransformWithoutWaiting(
+        *tf_buf_, *tf_manager_, swri_transform_util::_wgs84_frame, fixed_frame,
+        tf2::TimePointZero) &&
       tf_manager_->GetTransform(
         swri_transform_util::_wgs84_frame,
         fixed_frame,

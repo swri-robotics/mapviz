@@ -136,7 +136,7 @@ void PointClickPublisherPlugin::pointClicked(const QPointF & point)
   if (target_frame_ != output_frame) {
     swri_transform_util::Transform tf;
     tf2::Vector3 tfPoint(transformed.x(), transformed.y(), 0.0);
-    if (tf_manager_->GetTransform(output_frame, target_frame_, tf)) {
+    if (GetTransformWithoutWaiting(output_frame, target_frame_, tf)) {
       tfPoint = tf * tfPoint;
     } else {
       std::stringstream error;
