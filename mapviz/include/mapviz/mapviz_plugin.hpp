@@ -147,7 +147,6 @@ inline bool CanTransformWithoutWaiting(
   const std::string & source,
   const tf2::TimePoint & time)
 {
-  return true;  // NO-FIX CHECK
   if (swri_transform_util::NormalizeFrameId(target) ==
     swri_transform_util::NormalizeFrameId(source))
   {
