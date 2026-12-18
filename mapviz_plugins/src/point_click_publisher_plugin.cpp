@@ -31,10 +31,11 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QOpenGLWidget>
+#include <QString>
+#include <QStringList>
 #include <QWidget>
 
 // C++ Standard Libraries
-#include <cstddef>
 #include <functional>
 #include <memory>
 #include <sstream>
@@ -222,14 +223,23 @@ void PointClickPublisherPlugin::updateFrames()
     frames.push_back(swri_transform_util::_wgs84_frame);
   }
 
-  if (ui_.outputframe->count() >= 0 &&
-    static_cast<size_t>(ui_.outputframe->count()) == frames.size())
-  {
+  // Keep the chosen frame in the list even when TF does not know it, so
+  // that it stays selected.  It has to be part of the comparison below:
+  // otherwise the list never matches TF's frames and is rebuilt every second.
+  const QString current_output = ui_.outputframe->currentText();
+  QStringList items;
+  items.reserve(static_cast<int>(frames.size()) + 1);
+  for (const auto & frame : frames) {
+    items.append(QString::fromStdString(frame));
+  }
+  if (!current_output.isEmpty() && !items.contains(current_output)) {
+    items.append(current_output);
+  }
+
+  if (ui_.outputframe->count() == items.size()) {
     bool changed = false;
-    for (size_t i = 0; i < frames.size(); i++) {
-      if (frames[i] != ui_.outputframe->itemText(static_cast<int>(i)).toStdString()) {
-        changed = true;
-      }
+    for (int i = 0; i < items.size() && !changed; i++) {
+      changed = items[i] != ui_.outputframe->itemText(i);
     }
 
     if (!changed) {
@@ -237,21 +247,12 @@ void PointClickPublisherPlugin::updateFrames()
     }
   }
 
-  std::string current_output = ui_.outputframe->currentText().toStdString();
-
   ui_.outputframe->clear();
-  for (auto & frame : frames) {
-    ui_.outputframe->addItem(frame.c_str());
-  }
+  // All at once: adding thousands of frames one at a time is slow.
+  ui_.outputframe->addItems(items);
 
-  if (!current_output.empty()) {
-    int index = ui_.outputframe->findText(current_output.c_str());
-    if (index < 0) {
-      ui_.outputframe->addItem(current_output.c_str());
-    }
-
-    index = ui_.outputframe->findText(current_output.c_str());
-    ui_.outputframe->setCurrentIndex(index);
+  if (!current_output.isEmpty()) {
+    ui_.outputframe->setCurrentIndex(ui_.outputframe->findText(current_output));
   }
 }
 }   // namespace mapviz_plugins
