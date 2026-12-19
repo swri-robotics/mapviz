@@ -545,6 +545,13 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
   scan.transformed = false;
 
   for (const auto & field : msg->fields) {
+    if (fieldSize(field.datatype) == 0) {
+      static rclcpp::Clock log_clock(RCL_STEADY_TIME);
+      RCLCPP_WARN_THROTTLE(
+        rclcpp::get_logger("mapviz"), log_clock, 1000,
+        "Point cloud field '%s' has unknown data type %d; reading it as 0",
+        mapviz::ShortStatus(field.name).c_str(), field.datatype);
+    }
     FieldInfo input;
     input.offset = field.offset;
     input.datatype = field.datatype;
@@ -657,7 +664,7 @@ void PointCloud2Plugin::handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Pl
 float PointCloud2Plugin::PointFeature(const uint8_t * data, const FieldInfo & feature_info)
 {
   // Static: runs on the ROS spin thread as part of DecodeScan(); must not
-  // touch plugin state, so it logs through the free "mapviz" logger.
+  // touch plugin state.
   switch (feature_info.datatype) {
     case 1:
       return ReadField<int8_t>(data + feature_info.offset);
@@ -676,9 +683,7 @@ float PointCloud2Plugin::PointFeature(const uint8_t * data, const FieldInfo & fe
     case 8:
       return static_cast<float>(ReadField<double>(data + feature_info.offset));
     default:
-      RCLCPP_WARN(
-        rclcpp::get_logger("mapviz"),
-        "Unknown data type in point: %d", feature_info.datatype);
+      // DecodeScan() warns about the field once, not for each point.
       return 0.0;
   }
 }
