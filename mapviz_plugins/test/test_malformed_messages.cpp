@@ -36,6 +36,8 @@
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
+#include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -84,6 +86,16 @@ using stereo_msgs::msg::DisparityImage;
 namespace
 {
 rclcpp::Node::SharedPtr g_node;
+
+size_t g_logged_lines = 0;
+
+/// An rcutils log output handler that only counts what it is given.
+void CountLog(
+  const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+  const char *, va_list *)
+{
+  g_logged_lines++;
+}
 
 OccupancyGrid::ConstSharedPtr Grid(uint32_t width, uint32_t height, size_t data_size)
 {
@@ -787,6 +799,26 @@ TEST_F(PointCloud2PluginTest, DropsACloudWithAFieldThatRunsOffThePoint)
   cloud->fields[3].offset = 14;
 
   EXPECT_TRUE(Dropped(Decode(cloud)));
+}
+
+TEST_F(PointCloud2PluginTest, WarnsOnceAboutAFieldOfUnknownType)
+{
+  // Every point of the cloud used to log the warning.
+  auto cloud = Cloud(1000);
+  cloud->fields[3].datatype = 0;
+
+  g_logged_lines = 0;
+  const rcutils_logging_output_handler_t previous = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(CountLog);
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  rcutils_logging_set_output_handler(previous);
+
+  EXPECT_EQ(1u, g_logged_lines);
+  ASSERT_EQ(1000u, scan.points.size());
+  EXPECT_FLOAT_EQ(999.0f, scan.points[999].point.x());
+  ASSERT_EQ(4u, scan.points[999].features.size());
+  // Features are in the order of their names, so the intensity is first.
+  EXPECT_FLOAT_EQ(0.0f, scan.points[999].features[0]);
 }
 
 TEST_F(DisparityPluginTest, RejectsAnEmptyRange)
