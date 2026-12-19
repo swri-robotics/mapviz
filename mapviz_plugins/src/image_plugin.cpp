@@ -47,6 +47,7 @@
 #include <string>
 #include <vector>
 
+#include <image_transport/exception.hpp>
 #include <image_transport/image_transport.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz_plugins/image_size.hpp>
@@ -305,15 +306,15 @@ void ImagePlugin::connectCallback(const std::string & topic, const rmw_qos_profi
     image_sub_.shutdown();
 
     if (!topic_.empty()) {
+      // "default" is the transport ImageTransport::subscribe() would pick:
+      // the node's image_transport parameter, which Mapviz sets from its
+      // Default Image Transport menu.  Name it explicitly, since subscribe()
+      // only takes a queue depth and applies its own QoS.
+      std::string transport = transport_;
+      if (transport == "default") {
+        NodeUnsafe()->get_parameter_or<std::string>("image_transport", transport, "raw");
+      }
       try {
-        // "default" is the transport ImageTransport::subscribe() would pick:
-        // the node's image_transport parameter, which Mapviz sets from its
-        // Default Image Transport menu.  Name it explicitly, since subscribe()
-        // only takes a queue depth and applies its own QoS.
-        std::string transport = transport_;
-        if (transport == "default") {
-          NodeUnsafe()->get_parameter_or<std::string>("image_transport", transport, "raw");
-        }
         RCLCPP_DEBUG(
           Logger(), "Setting transport to %s on %s.",
           transport.c_str(), NodeUnsafe()->get_fully_qualified_name());
@@ -348,6 +349,11 @@ void ImagePlugin::connectCallback(const std::string & topic, const rmw_qos_profi
         // an invalid name as an RCLError instead.
         image_sub_ = image_transport::Subscriber();
         PrintError("Unable to subscribe to \"" + topic_ + "\": " + e.message);
+      } catch (const image_transport::TransportLoadException &) {
+        // The transport, from this display or from the image_transport
+        // parameter, is not installed.
+        image_sub_ = image_transport::Subscriber();
+        PrintError("Image transport \"" + transport + "\" is not available");
       }
     }
   }

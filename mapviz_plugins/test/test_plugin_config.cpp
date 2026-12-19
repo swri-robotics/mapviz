@@ -1105,6 +1105,24 @@ TEST(InvalidNames, DrawPolygonDoesNotPublishToARejectedTopic)
   }
 }
 
+TEST(ImageTransport, ReportsATransportThatIsNotInstalled)
+{
+  // A config saved where a transport plugin was installed can name one that
+  // isn't installed here.
+  ErrorCapture<mapviz_plugins::ImagePlugin> plugin;
+  plugin.SetNode(*g_node);
+
+  EXPECT_NO_THROW(
+    plugin.LoadConfigPlugin(
+      YAML::Load(
+        "topic: /test_image_transport/camera\n"
+        "image_transport: not_installed\n"),
+      ""));
+
+  ASSERT_FALSE(plugin.errors.empty());
+  EXPECT_EQ(plugin.errors.back(), "Image transport \"not_installed\" is not available");
+}
+
 TEST(RouteTopics, SubscribesToThePositionTopicWithoutARouteTopic)
 {
   mapviz_plugins::RoutePlugin plugin;
