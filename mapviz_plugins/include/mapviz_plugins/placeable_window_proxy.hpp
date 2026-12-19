@@ -71,6 +71,21 @@ public:
 
   QRect rect() const;
 
+  /// The smallest side a resize leaves the window with, in pixels.
+  static constexpr int kMinSide = 10;
+  /// The largest side, and the farthest a corner may be from the canvas's
+  /// origin, in pixels: past anything a screen shows, and far enough from
+  /// INT_MAX that QRect's arithmetic can't overflow.
+  static constexpr int kMaxExtent = 1 << 16;
+
+  /**
+   * The window's rectangle from a saved place and size, each moved into
+   * range: a side to [kMinSide, kMaxExtent], a corner to within kMaxExtent
+   * of the origin.  A config can hold any int, and the drawing code negates
+   * and divides by the size.
+   */
+  static QRect RectFromConfig(int x, int y, int width, int height);
+
 Q_SIGNALS:
   void rectChanged(const QRect &);
 
