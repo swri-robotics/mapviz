@@ -27,11 +27,14 @@
 // *****************************************************************************
 
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <yaml-cpp/yaml.h>
 
+#include <csignal>
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +49,7 @@ using mapviz::IsRequestedDisplay;
 using mapviz::LoadConfigFile;
 using mapviz::LoadDisplays;
 using mapviz::ReadSetting;
+using mapviz::SaveConfigFile;
 using mapviz::TryLoadDisplay;
 
 namespace
@@ -359,6 +363,46 @@ TEST(ConfigFile, ReportsAFileThatIsNotAMapOfSettings)
   const ConfigFile file("- mapviz_plugins/grid\n- mapviz_plugins/path\n");
 
   EXPECT_FALSE(LoadConfigFile(file.Path(), kLogger));
+}
+
+std::string Contents(const std::string & path)
+{
+  std::ifstream file(path);
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+TEST(ConfigFile, SavesOverAnOlderConfig)
+{
+  const ConfigFile file("fixed_frame: odom\ntarget_frame: base_link\n");
+
+  EXPECT_TRUE(SaveConfigFile(file.Path(), "fixed_frame: map", kLogger));
+  EXPECT_EQ("fixed_frame: map", Contents(file.Path()));
+}
+
+TEST(ConfigFile, ReportsAFolderThatIsNotThere)
+{
+  EXPECT_FALSE(
+    SaveConfigFile(::testing::TempDir() + "no_such_folder/config.mvc", "a: b", kLogger));
+}
+
+TEST(ConfigFile, KeepsTheOldConfigWhenTheNewOneDoesNotFit)
+{
+  // Saving to a full disk used to leave the start of the new config, or
+  // nothing, in place of the old one.  A limit on the size of files makes
+  // writing fail the same way.
+  const ConfigFile file("fixed_frame: odom\n");
+  rlimit limit{};
+  ASSERT_EQ(0, getrlimit(RLIMIT_FSIZE, &limit));
+  const rlimit small{100, limit.rlim_max};
+  auto * const handler = std::signal(SIGXFSZ, SIG_IGN);
+  ASSERT_EQ(0, setrlimit(RLIMIT_FSIZE, &small));
+  const bool saved =
+    SaveConfigFile(file.Path(), "fixed_frame: " + std::string(100000, 'x'), kLogger);
+  setrlimit(RLIMIT_FSIZE, &limit);
+  std::signal(SIGXFSZ, handler);
+
+  EXPECT_FALSE(saved);
+  EXPECT_EQ("fixed_frame: odom\n", Contents(file.Path()));
 }
 
 DisplaySpec OdometryDisplay()

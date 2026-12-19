@@ -36,7 +36,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <fstream>
 #include <filesystem>
 #include <initializer_list>
 #include <map>
@@ -1053,12 +1052,6 @@ void Mapviz::Open(const std::string & filename)
 
 void Mapviz::Save(const std::string & filename)
 {
-  std::ofstream fout(filename.c_str());
-  if (fout.fail()) {
-    RCLCPP_ERROR(node_->get_logger(), "Failed to open file: %s", filename.c_str());
-    return;
-  }
-
   std::filesystem::path filepath(filename);
   std::string config_path = filepath.parent_path().string();
 
@@ -1140,8 +1133,7 @@ void Mapviz::Save(const std::string & filename)
 
   out << YAML::EndMap;
 
-  fout << out.c_str();
-  fout.close();
+  SaveConfigFile(filename, out.c_str(), node_->get_logger());
 }
 
 void Mapviz::AutoSave()

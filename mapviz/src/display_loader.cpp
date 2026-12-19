@@ -28,7 +28,9 @@
 
 #include <mapviz/display_loader.hpp>
 
+#include <QIODevice>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QString>
 #include <Qt>
 #include <QWidget>
@@ -151,6 +153,28 @@ std::optional<YAML::Node> LoadConfigFile(
     return std::nullopt;
   }
   return config;
+}
+
+bool SaveConfigFile(
+  const std::string & filename,
+  const std::string & config,
+  const rclcpp::Logger & logger)
+{
+  QSaveFile file(QString::fromStdString(filename));
+  // A file that can be written in a folder that can't has to be written in
+  // place.
+  file.setDirectWriteFallback(true);
+  const auto size = static_cast<qint64>(config.size());
+  if (
+    !file.open(QIODevice::WriteOnly) || file.write(config.data(), size) != size ||
+    !file.commit())
+  {
+    RCLCPP_ERROR(
+      logger, "Could not save the config file %s: %s", filename.c_str(),
+      file.errorString().toStdString().c_str());
+    return false;
+  }
+  return true;
 }
 
 DisplaySpec CopyDisplay(
