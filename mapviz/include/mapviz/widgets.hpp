@@ -41,9 +41,18 @@
 #include <QDropEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QCursor>
+#include <QDrag>
+#include <QMimeData>
+#include <QModelIndexList>
+#include <QPersistentModelIndex>
+#include <QPoint>
+#include <QRect>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace mapviz
 {
@@ -67,13 +76,89 @@ Q_SIGNALS:
   void ItemsMoved();
 
 protected:
+  // QListWidget's own drag and drop moves the rows that are selected when the
+  // drop lands.  When none are, as after a display is removed or a config is
+  // loaded during the drag, it inserts copies of the dragged rows instead, and
+  // a copy has no display behind it.  It can also delete the selected rows
+  // once the drag ends.  So the list runs the drag itself: the drop moves the
+  // rows that were dragged, and nothing is inserted or deleted.
+  void startDrag(Qt::DropActions supported_actions) override
+  {
+    const QModelIndexList indexes = selectedIndexes();
+    if (indexes.isEmpty() || !(supported_actions & Qt::MoveAction)) {
+      return;
+    }
+    QMimeData * data = model()->mimeData(indexes);
+    if (data == nullptr) {
+      return;
+    }
+
+    dragged_rows_.assign(indexes.begin(), indexes.end());
+    auto * drag = new QDrag(this);
+    drag->setMimeData(data);
+    const QRect rect = visualRect(indexes.front());
+    drag->setPixmap(viewport()->grab(rect));
+    drag->setHotSpot(viewport()->mapFromGlobal(QCursor::pos()) - rect.topLeft());
+    drag->exec(Qt::MoveAction, Qt::MoveAction);
+    dragged_rows_.clear();
+  }
+
   void dropEvent(QDropEvent * event) override
   {
-    QListWidget::dropEvent(event);
-
+#if QT_VERSION >= 0x060000
+    MoveDraggedRows(DropRow(event->position().toPoint()));
+#else
+    MoveDraggedRows(DropRow(event->pos()));
+#endif
     UpdateIndices();
 
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+    stopAutoScroll();
+    setState(NoState);
+    viewport()->update();
+
     Q_EMIT ItemsMoved();
+  }
+
+  // The rows being dragged, kept from the start of the drag so that the drop
+  // moves them even if the selection changes meanwhile.  A row that is removed
+  // during the drag becomes invalid here.
+  std::vector<QPersistentModelIndex> dragged_rows_;
+
+private:
+  int DropRow(const QPoint & position) const
+  {
+    const QModelIndex index = indexAt(position);
+    if (!index.isValid()) {
+      return count();
+    }
+    const QRect rect = visualRect(index);
+    return position.y() < rect.center().y() ? index.row() : index.row() + 1;
+  }
+
+  void MoveDraggedRows(int row)
+  {
+    std::vector<QPersistentModelIndex> rows;
+    for (const QPersistentModelIndex & index : dragged_rows_) {
+      if (index.isValid() && index.model() == model()) {
+        rows.push_back(index);
+      }
+    }
+    std::sort(
+      rows.begin(), rows.end(),
+      [](const QPersistentModelIndex & a, const QPersistentModelIndex & b) {
+        return a.row() < b.row();
+      });
+
+    // Keep the moved rows together and in their order.
+    row = std::clamp(row, 0, count());
+    for (const QPersistentModelIndex & index : rows) {
+      if (row != index.row() && row != index.row() + 1) {
+        model()->moveRow(QModelIndex(), index.row(), QModelIndex(), row);
+      }
+      row = index.row() + 1;
+    }
   }
 };
 
