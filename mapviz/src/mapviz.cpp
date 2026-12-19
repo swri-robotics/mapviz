@@ -965,12 +965,16 @@ void Mapviz::Open(const std::string & filename)
       }
     }
 
+    // A window takes memory for every pixel, so a size from a damaged config
+    // could take all there is.  The desktop covers every monitor.
+    const QSize desktop = screen()->virtualSize();
+
     if (const auto window_width = ReadSetting<int>(doc, "window_width", logger)) {
-      resize(*window_width, height());
+      resize(std::min(*window_width, desktop.width()), height());
     }
 
     if (const auto window_height = ReadSetting<int>(doc, "window_height", logger)) {
-      resize(width(), *window_height);
+      resize(width(), std::min(*window_height, desktop.height()));
     }
 
     if (const auto scale = ReadSetting<double>(doc, "min_view_scale", logger)) {
