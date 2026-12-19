@@ -349,6 +349,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_config_item ${PROJECT_NAME}_core)
   endif()
 
+  ament_add_gtest(test_plugin_config_list test/test_plugin_config_list.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_plugin_config_list)
+    target_link_libraries(test_plugin_config_list ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_select_service_dialog test/test_select_service_dialog.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_select_service_dialog)
