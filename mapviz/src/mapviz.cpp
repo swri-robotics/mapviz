@@ -1454,7 +1454,10 @@ MapvizPluginPtr Mapviz::CreateNewDisplay(
   bool collapsed,
   int draw_order)
 {
-  auto * config_item = new ConfigItem();
+  // Loading the plugin below throws if it isn't installed, so this owns the
+  // widget until the display list does.
+  auto new_config_item = std::make_unique<ConfigItem>();
+  ConfigItem * config_item = new_config_item.get();
 
   config_item->SetName(name.c_str());
 
@@ -1528,7 +1531,7 @@ MapvizPluginPtr Mapviz::CreateNewDisplay(
     ui_.configs->insertItem(plugin->DrawOrder(), item);
   }
 
-  ui_.configs->setItemWidget(item, config_item);
+  ui_.configs->setItemWidget(item, new_config_item.release());
   ui_.configs->UpdateIndices();
 
   // Add plugin to canvas
