@@ -178,6 +178,9 @@ protected:
 
   void Recenter();
   void TransformTarget(QPainter * painter);
+  // Looks up the target frame's transform into transform_.  Returns false,
+  // and logs why, if there is none.
+  bool LookUpTargetTransform();
   void Zoom(float factor);
 
   bool canvas_able_to_move_ = true;
