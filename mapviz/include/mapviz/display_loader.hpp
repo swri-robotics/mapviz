@@ -154,6 +154,23 @@ std::optional<YAML::Node> LoadConfigFile(
   const rclcpp::Logger & logger);
 
 /**
+ * Writes a config file, replacing the one there only once all of it has been
+ * written.
+ *
+ * If it can't be written, as when the disk is full, that is logged and the
+ * file that was there stays as it was.
+ *
+ * @param[in] filename The config file.
+ * @param[in] config   What to write to it.
+ * @param[in] logger   Where problems are logged.
+ * @return True if the file was written.
+ */
+bool SaveConfigFile(
+  const std::string & filename,
+  const std::string & config,
+  const rclcpp::Logger & logger);
+
+/**
  * Captures a display's current settings the way a config file stores them,
  * so they can be loaded into a new display.
  *
