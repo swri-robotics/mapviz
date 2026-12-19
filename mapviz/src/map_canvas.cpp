@@ -48,6 +48,7 @@
 #include <mapviz/lean_25d.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/qt_mouse_event_compat.hpp>
+#include <mapviz/status_label.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include "swri_math_util/constants.h"
 #include <tf2/LinearMath/Matrix3x3.hpp>
@@ -68,6 +69,9 @@ namespace
 // so that the 1.0 / view_scale_ taken in UpdateView() stays representable.
 constexpr float kDefaultMinViewScale = 1.0e-5f;
 constexpr float kDefaultMaxViewScale = 1.0e5f;
+
+// The least time between two log lines about the target frame's transform.
+constexpr int kTransformLogPeriodMs = 1000;
 
 QSurfaceFormat CreateMapCanvasFormat(bool enable_antialiasing)
 {
@@ -495,6 +499,31 @@ void MapCanvas::RemovePlugin(MapvizPluginPtr plugin)
   plugins_.remove(plugin);
 }
 
+bool MapCanvas::LookUpTargetTransform()
+{
+  try {
+    const auto transform = tf_buf_->lookupTransform(
+      fixed_frame_,
+      target_frame_,
+      tf2::TimePointZero);
+    tf2::fromMsg(transform, transform_);
+    return true;
+  } catch (const tf2::TransformException & e) {
+    // This runs every frame, and for a loop in the TF tree the message lists
+    // every frame in the tree.
+    static rclcpp::Clock log_clock(RCL_STEADY_TIME);
+    RCLCPP_ERROR_THROTTLE(
+      rclcpp::get_logger("mapviz"), log_clock, kTransformLogPeriodMs,
+      "%s", ShortStatus(e.what()).c_str());
+  } catch (...) {
+    static rclcpp::Clock log_clock(RCL_STEADY_TIME);
+    RCLCPP_ERROR_THROTTLE(
+      rclcpp::get_logger("mapviz"), log_clock, kTransformLogPeriodMs,
+      "Error looking up transform");
+  }
+  return false;
+}
+
 void MapCanvas::TransformTarget(QPainter * painter)
 {
   glTranslatef(offset_x_ + drag_x_, offset_y_ + drag_y_, 0);
@@ -514,16 +543,8 @@ void MapCanvas::TransformTarget(QPainter * painter)
     return;
   }
 
-  bool success = false;
-
-  try {
-    auto tfrm = tf_buf_->lookupTransform(
-      fixed_frame_,
-      target_frame_,
-      tf2::TimePointZero);
-
-    tf2::fromMsg(tfrm, transform_);
-
+  const bool success = LookUpTargetTransform();
+  if (success) {
     // If the viewer orientation is fixed don't rotate the center point.
     if (fix_orientation_) {
       transform_.setRotation(tf2::Transform::getIdentity().getRotation());
@@ -573,16 +594,6 @@ void MapCanvas::TransformTarget(QPainter * painter)
 
       Q_EMIT Hover(hover_out.point.x, hover_out.point.y, view_scale_);
     }
-
-    success = true;
-  } catch (const tf2::LookupException & e) {
-    RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "%s", e.what());
-  } catch (const tf2::ConnectivityException & e) {
-    RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "%s", e.what());
-  } catch (const tf2::ExtrapolationException & e) {
-    RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "%s", e.what());
-  } catch (...) {
-    RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "Error looking up transform");
   }
 
   if (!success) {

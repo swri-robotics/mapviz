@@ -1,0 +1,115 @@
+// *****************************************************************************
+//
+// Copyright (c) 2026, Southwest Research Institute® (SwRI®)
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above copyright
+//       notice, this list of conditions and the following disclaimer in the
+//       documentation and/or other materials provided with the distribution.
+//     * Neither the name of the Southwest Research Institute® (SwRI®) nor the
+//       names of its contributors may be used to endorse or promote products
+//       derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// *****************************************************************************
+
+#include <gtest/gtest.h>
+#include <QApplication>
+
+#include <cstdarg>
+#include <cstddef>
+#include <cstdio>
+#include <memory>
+#include <string>
+
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <mapviz/map_canvas.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.hpp>
+
+namespace
+{
+size_t g_logged_lines = 0;
+size_t g_logged_bytes = 0;
+
+/// An rcutils log output handler that only counts what it is given.
+void CountLog(
+  const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+  const char * format, va_list * args)
+{
+  va_list copy;
+  va_copy(copy, *args);
+  const int size = std::vsnprintf(nullptr, 0, format, copy);
+  va_end(copy);
+  g_logged_lines++;
+  g_logged_bytes += size > 0 ? static_cast<size_t>(size) : 0;
+}
+
+void AddFrame(tf2_ros::Buffer & buffer, const std::string & parent, const std::string & child)
+{
+  geometry_msgs::msg::TransformStamped transform;
+  transform.header.frame_id = parent;
+  transform.child_frame_id = child;
+  transform.transform.rotation.w = 1.0;
+  buffer.setTransform(transform, "test", true);
+}
+
+class TestCanvas : public mapviz::MapCanvas
+{
+public:
+  // TransformTarget(), which calls this every frame, needs OpenGL.
+  using mapviz::MapCanvas::LookUpTargetTransform;
+};
+}  // namespace
+
+TEST(MapCanvas, LogsAFailingTargetTransformSparingly)
+{
+  // With the target frame in a TF loop, every frame drawn logged the name of
+  // every frame in the tree.
+  auto buffer = std::make_shared<tf2_ros::Buffer>(
+    std::make_shared<rclcpp::Clock>(RCL_ROS_TIME));
+  AddFrame(*buffer, "a", "b");
+  AddFrame(*buffer, "b", "a");
+  for (int i = 0; i < 100; ++i) {
+    AddFrame(*buffer, "map", "frame_" + std::to_string(i));
+  }
+
+  TestCanvas canvas;
+  canvas.InitializeTf(buffer);
+  canvas.SetFixedFrame("map");
+  canvas.SetTargetFrame("a");
+
+  const rcutils_logging_output_handler_t previous = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(CountLog);
+  for (int i = 0; i < 100; ++i) {
+    EXPECT_FALSE(canvas.LookUpTargetTransform());
+  }
+  rcutils_logging_set_output_handler(previous);
+
+  // A slow machine may take more than a second, and log a few times.
+  EXPECT_GE(g_logged_lines, 1u);
+  EXPECT_LT(g_logged_lines, 20u);
+  EXPECT_LT(g_logged_bytes, 600u * g_logged_lines);
+}
+
+int main(int argc, char ** argv)
+{
+  // The canvas is a widget, so a QApplication has to exist first.  The test
+  // runs headless; see the ENV set on this target in CMakeLists.txt.
+  QApplication app(argc, argv);
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

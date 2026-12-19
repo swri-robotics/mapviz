@@ -366,6 +366,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_lean_25d ${PROJECT_NAME}_core)
   endif()
 
+  ament_add_gtest(test_map_canvas test/test_map_canvas.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_map_canvas)
+    target_link_libraries(test_map_canvas ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_map_canvas_lean test/test_map_canvas_lean.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_map_canvas_lean)
