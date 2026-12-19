@@ -638,13 +638,23 @@ protected:
   /**
    * A restricted view of the node for topic/service discovery (e.g. the
    * SelectTopicDialog): thread-safe, read-only graph queries and a logger,
-   * with none of NodeUnsafe()'s caveats.
+   * with none of NodeUnsafe()'s caveats.  Once ROS has shut down, as after
+   * Ctrl-C, the queries find nothing.
    */
   mapviz::TopicSource TopicSource() const
   {
+    // The queries throw after a shutdown, and timers keep asking until the
+    // window closes.
+    const auto ok = [node = node_] {
+        return rclcpp::ok(node->get_node_base_interface()->get_context());
+      };
     return {
-      [node = node_] {return node->get_topic_names_and_types();},
-      [node = node_] {return node->get_service_names_and_types();},
+      [node = node_, ok] {
+        return ok() ? node->get_topic_names_and_types() : mapviz::TopicSource::NamesAndTypes{};
+      },
+      [node = node_, ok] {
+        return ok() ? node->get_service_names_and_types() : mapviz::TopicSource::NamesAndTypes{};
+      },
       Logger()
     };
   }

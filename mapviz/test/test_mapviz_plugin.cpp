@@ -64,6 +64,7 @@ public:
   using MapvizPlugin::LoadQosConfig;
   using MapvizPlugin::SaveQosConfig;
   using MapvizPlugin::Subscribe;
+  using MapvizPlugin::TopicSource;
   using MapvizPlugin::TrimString;
 
   bool Initialize(QOpenGLWidget *) override {return true;}
@@ -510,6 +511,25 @@ class StampedPlugin : public mapviz::MapvizPlugin
 public:
   using mapviz::MapvizPlugin::MessageTime;
 };
+
+TEST(TopicSource, FindsNothingAfterAShutdown)
+{
+  // Listing topics used to throw, which logged an error when a display's
+  // timer went off between Ctrl-C and mapviz closing.
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>(
+    "test_topic_source", rclcpp::NodeOptions().context(context));
+  TestPlugin plugin;
+  plugin.SetNode(*node);
+  const mapviz::TopicSource source = plugin.TopicSource();
+  EXPECT_FALSE(source.topics().empty());
+  EXPECT_FALSE(source.services().empty());
+
+  context->shutdown("test");
+  EXPECT_TRUE(source.topics().empty());
+  EXPECT_TRUE(source.services().empty());
+}
 
 TEST(MessageTime, KeepsAnOrdinaryStamp)
 {
