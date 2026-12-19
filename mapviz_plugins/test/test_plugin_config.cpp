@@ -46,6 +46,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -262,6 +264,65 @@ TEST(SpeedometerConfig, RoundTripsSettings)
   EXPECT_EQ(55, saved["y"].as<int>());
   EXPECT_EQ(180, saved["width"].as<int>());
   EXPECT_EQ(190, saved["height"].as<int>());
+}
+
+namespace
+{
+/// Loads x, y, width and height from @p place and checks that the window's
+/// place and size were moved into range.  The attitude indicator negated
+/// a height of INT_MIN while drawing, and a width of 0 divided by zero
+/// when the window was then resized.
+void ExpectPlaceInRange(mapviz::MapvizPlugin & plugin, const std::string & place)
+{
+  SCOPED_TRACE(place);
+  const YAML::Node saved = SaveAfterLoading(plugin, place);
+  for (const char * key : {"x", "y"}) {
+    EXPECT_LE(std::abs(saved[key].as<int64_t>()), 1 << 16) << key;
+  }
+  for (const char * key : {"width", "height"}) {
+    EXPECT_GE(saved[key].as<int64_t>(), 10) << key;
+    EXPECT_LE(saved[key].as<int64_t>(), 1 << 16) << key;
+  }
+}
+
+const char * const kPlacesOutOfRange[] = {
+  "{x: 0, y: 0, width: 100, height: -2147483648}",
+  "{x: 0, y: 0, width: -2147483648, height: 100}",
+  "{x: 0, y: 0, width: 0, height: 0}",
+  "{x: 0, y: 0, width: -5, height: -5}",
+  "{x: 2147483647, y: 2147483647, width: 2147483647, height: 2147483647}",
+  "{x: -2147483648, y: -2147483648, width: 100, height: 100}",
+};
+}  // namespace
+
+TEST(AttitudeIndicatorConfig, MovesAPlaceOutOfRangeIntoRange)
+{
+  for (const char * place : kPlacesOutOfRange) {
+    mapviz_plugins::AttitudeIndicatorPlugin plugin;
+    plugin.SetNode(*g_node);
+    ExpectPlaceInRange(plugin, place);
+  }
+}
+
+TEST(SpeedometerConfig, MovesAPlaceOutOfRangeIntoRange)
+{
+  for (const char * place : kPlacesOutOfRange) {
+    mapviz_plugins::SpeedometerPlugin plugin;
+    plugin.SetNode(*g_node);
+    ExpectPlaceInRange(plugin, place);
+  }
+}
+
+TEST(AttitudeIndicatorConfig, KeepsAPlaceInRange)
+{
+  mapviz_plugins::AttitudeIndicatorPlugin plugin;
+  plugin.SetNode(*g_node);
+  const YAML::Node saved =
+    SaveAfterLoading(plugin, "{x: -20, y: 30, width: 10, height: 400}");
+  EXPECT_EQ(-20, saved["x"].as<int>());
+  EXPECT_EQ(30, saved["y"].as<int>());
+  EXPECT_EQ(10, saved["width"].as<int>());
+  EXPECT_EQ(400, saved["height"].as<int>());
 }
 
 TEST(SpeedometerConfig, SupportsPainting)

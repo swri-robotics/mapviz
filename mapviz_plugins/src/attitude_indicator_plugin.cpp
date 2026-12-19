@@ -463,7 +463,17 @@ void AttitudeIndicatorPlugin::LoadConfig(const YAML::Node & node, const std::str
     height = node["height"].as<int>();
   }
 
-  QRect position(x, y, width, height);
+  const QRect position = PlaceableWindowProxy::RectFromConfig(x, y, width, height);
+  if (position.x() != x || position.y() != y || position.width() != width ||
+    position.height() != height)
+  {
+    PrintWarning(
+      "The config's x, y, width and height (" + std::to_string(x) + ", " + std::to_string(y) +
+      ", " + std::to_string(width) + ", " + std::to_string(height) +
+      ") are out of range; using (" + std::to_string(position.x()) + ", " +
+      std::to_string(position.y()) + ", " + std::to_string(position.width()) + ", " +
+      std::to_string(position.height()) + ").");
+  }
   placer_.setRect(position);
 
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);

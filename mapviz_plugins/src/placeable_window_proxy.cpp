@@ -37,6 +37,7 @@
 #include <QWidget>
 #include <Qt>
 
+#include <algorithm>
 #include <cmath>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
@@ -81,6 +82,15 @@ void PlaceableWindowProxy::setContainer(QWidget * target)
 QRect PlaceableWindowProxy::rect() const
 {
   return rect_.toRect();
+}
+
+QRect PlaceableWindowProxy::RectFromConfig(int x, int y, int width, int height)
+{
+  return QRect(
+    std::clamp(x, -kMaxExtent, kMaxExtent),
+    std::clamp(y, -kMaxExtent, kMaxExtent),
+    std::clamp(width, kMinSide, kMaxExtent),
+    std::clamp(height, kMinSide, kMaxExtent));
 }
 
 void PlaceableWindowProxy::setRect(const QRect & rect)
