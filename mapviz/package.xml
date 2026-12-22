@@ -46,6 +46,8 @@
 
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>image_transport</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
   <exec_depend>libopencv-dev</exec_depend>
   <exec_depend>libqtcore</exec_depend>
   <exec_depend>libqtgui</exec_depend>

@@ -86,6 +86,7 @@ find_package(swri_route_util REQUIRED)
 find_package(swri_transform_util REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
 # On Humble and Jazzy, tinyxml2_vendor supplies the module that finds TinyXML2;
 # newer distributions have only the system package's CMake config.
 find_package(tinyxml2_vendor QUIET)
@@ -351,6 +352,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     ${swri_image_util_TARGETS}
     ${swri_math_util_TARGETS}
     tf2_geometry_msgs::tf2_geometry_msgs
+    tf2_ros::tf2_ros
     tinyxml2::tinyxml2
     ${urdf_TARGETS})
 
@@ -402,7 +404,7 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_plugin_config)
     # ament_add_gtest() already used the plain signature on this target.
-    target_link_libraries(test_plugin_config ${PROJECT_NAME})
+    target_link_libraries(test_plugin_config ${PROJECT_NAME} tf2_ros::tf2_ros)
     # The plugin headers include their AUTOUIC generated ui_*.h, which land in
     # the library target's autogen directory rather than on its usage
     # requirements.
@@ -413,7 +415,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_plan_route test/test_plan_route.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_plan_route)
-    target_link_libraries(test_plan_route ${PROJECT_NAME})
+    target_link_libraries(test_plan_route ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_plan_route
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
@@ -475,7 +477,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_marker_plugin test/test_marker_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_marker_plugin)
-    target_link_libraries(test_marker_plugin ${PROJECT_NAME})
+    target_link_libraries(test_marker_plugin ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_marker_plugin
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
@@ -483,7 +485,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_point_click_publisher test/test_point_click_publisher.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_point_click_publisher)
-    target_link_libraries(test_point_click_publisher ${PROJECT_NAME})
+    target_link_libraries(test_point_click_publisher ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_point_click_publisher
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
@@ -491,7 +493,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_textured_marker_plugin test/test_textured_marker_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_textured_marker_plugin)
-    target_link_libraries(test_textured_marker_plugin ${PROJECT_NAME})
+    target_link_libraries(test_textured_marker_plugin ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_textured_marker_plugin
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
@@ -499,7 +501,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_malformed_messages test/test_malformed_messages.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_malformed_messages)
-    target_link_libraries(test_malformed_messages ${PROJECT_NAME})
+    target_link_libraries(test_malformed_messages ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_malformed_messages
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
