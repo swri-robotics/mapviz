@@ -28,7 +28,7 @@
 
 #include <mapviz/lean_25d.hpp>
 
-#include <GL/gl.h>
+#include <qopengl.h>
 
 #include <algorithm>
 #include <cmath>
