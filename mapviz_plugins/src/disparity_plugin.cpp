@@ -42,9 +42,8 @@
 
 // ROS libraries
 #include <mapviz/status_label.hpp>
-#include "opencv2/core/types_c.h"
+#include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
-#include "opencv2/imgproc/types_c.h"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include "yaml-cpp/yaml.h"
@@ -353,7 +352,7 @@ void DisparityPlugin::ScaleImage(double width, double height)
     return;
   }
 
-  cv::resize(disparity_color_, scaled_image_, cvSize2D32f(width, height), 0, 0, CV_INTER_AREA);
+  cv::resize(disparity_color_, scaled_image_, cv::Size2f(width, height), 0, 0, cv::INTER_AREA);
 }
 
 void DisparityPlugin::DrawIplImage(cv::Mat * image)

@@ -58,7 +58,7 @@ if(NOT TARGET opencv_core)
   find_package(OpenCV QUIET CONFIG COMPONENTS core)
   if(NOT OpenCV_FOUND)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(OpenCV REQUIRED IMPORTED_TARGET opencv4)
+    pkg_search_module(OpenCV REQUIRED IMPORTED_TARGET opencv4 opencv5)
   endif()
 endif()
 

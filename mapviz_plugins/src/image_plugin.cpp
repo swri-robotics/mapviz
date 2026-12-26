@@ -52,9 +52,8 @@
 #include <mapviz/status_label.hpp>
 #include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/topic_select.hpp>
-#include "opencv2/core/types_c.h"
+#include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
-#include "opencv2/imgproc/types_c.h"
 #include "yaml-cpp/yaml.h"
 
 // ROS libraries
@@ -465,7 +464,7 @@ void ImagePlugin::ScaleImage(double width, double height)
     return;
   }
 
-  cv::resize(cv_image_->image, scaled_image_, cvSize2D32f(width, height), 0, 0, CV_INTER_AREA);
+  cv::resize(cv_image_->image, scaled_image_, cv::Size2f(width, height), 0, 0, cv::INTER_AREA);
 }
 
 void ImagePlugin::DrawIplImage(cv::Mat * image)
