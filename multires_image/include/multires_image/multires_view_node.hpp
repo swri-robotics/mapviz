@@ -36,6 +36,7 @@
 #include <Qt>
 
 // C++ standard libraries
+#include <atomic>
 #include <string>
 #include <thread>
 
@@ -50,10 +51,11 @@ class MultiresViewNode : public QMainWindow
   Q_OBJECT
 
 public:
-  MultiresViewNode(
-    int argc, char ** argv, QWidget * parent = 0,
+  /// ROS has to be initialized first, because this creates an executor.
+  explicit MultiresViewNode(
+    QWidget * parent = 0,
     Qt::WindowFlags flags = Qt::WindowFlags());
-  ~MultiresViewNode() override = default;
+  ~MultiresViewNode() override;
 
   void showEvent(QShowEvent * event) override;
 
@@ -64,12 +66,10 @@ public:
 private:
   void SpinLoop();
 
-  int argc_;
-  char ** argv_;
-
   rclcpp::Node::SharedPtr node_;
   rclcpp::executors::SingleThreadedExecutor executor_;
-  std::thread * thread_;
+  std::thread thread_;
+  std::atomic<bool> spinning_;
 
   bool initialized_;
 

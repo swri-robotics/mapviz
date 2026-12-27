@@ -60,10 +60,19 @@ int main(int argc, char ** argv)
   // Initialize QT
   mapviz::MapvizApplication app(argc, argv);
 
-  // Start mapviz
-  mapviz::Mapviz mapviz(true, argc, argv);
-  app.setLogger(mapviz.GetNode()->get_logger());
-  mapviz.show();
+  int result = 0;
+  {
+    // Start mapviz
+    mapviz::Mapviz mapviz(true, argc, argv);
+    app.setLogger(mapviz.GetNode()->get_logger());
+    mapviz.show();
 
-  return mapviz::MapvizApplication::exec();
+    result = mapviz::MapvizApplication::exec();
+  }
+
+  // Shut down after the window and its plugins are gone, but before main()
+  // returns.  Otherwise ROS shuts itself down while the program exits, which
+  // can crash because the logging library may have been cleaned up already.
+  rclcpp::shutdown();
+  return result;
 }

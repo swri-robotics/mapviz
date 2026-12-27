@@ -50,12 +50,10 @@
 
 namespace multires_image
 {
-MultiresViewNode::MultiresViewNode(int argc, char ** argv, QWidget * parent, Qt::WindowFlags flags)
+MultiresViewNode::MultiresViewNode(QWidget * parent, Qt::WindowFlags flags)
 : QMainWindow(parent, flags)
-  , argc_(argc)
-  , argv_(argv)
   , node_(nullptr)
-  , thread_{}
+  , spinning_(false)
   , initialized_(false)
   , tile_set_(nullptr)
 {
@@ -63,16 +61,26 @@ MultiresViewNode::MultiresViewNode(int argc, char ** argv, QWidget * parent, Qt:
   this->setMinimumSize(640, 480);
 }
 
+MultiresViewNode::~MultiresViewNode()
+{
+  // The thread uses the node and the executor, so stop it before they're destroyed.
+  spinning_ = false;
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+}
+
 void MultiresViewNode::Spin()
 {
-  if (!thread_) {
-    thread_ = new std::thread(&MultiresViewNode::SpinLoop, this);
+  if (!thread_.joinable()) {
+    spinning_ = true;
+    thread_ = std::thread(&MultiresViewNode::SpinLoop, this);
   }
 }
 
 void MultiresViewNode::SpinLoop()
 {
-  while (rclcpp::ok()) {
+  while (spinning_ && rclcpp::ok()) {
     executor_.spin_some();
 
     usleep(10);
@@ -87,8 +95,6 @@ void MultiresViewNode::showEvent([[maybe_unused]] QShowEvent * event)
 void MultiresViewNode::Initialize()
 {
   if (!initialized_) {
-    rclcpp::init(argc_, argv_);
-
     node_ = std::make_shared<rclcpp::Node>("multires_view_node");
     executor_.add_node(node_);
 
@@ -115,11 +121,22 @@ void MultiresViewNode::Initialize()
 
 int main(int argc, char ** argv)
 {
+  rclcpp::init(argc, argv);
+
   // Initialize QT
   QApplication app(argc, argv);
 
-  multires_image::MultiresViewNode node(argc, argv);
-  node.show();
+  int result = 0;
+  {
+    multires_image::MultiresViewNode node;
+    node.show();
 
-  return QApplication::exec();
+    result = QApplication::exec();
+  }
+
+  // Shut down after the window is gone, but before main() returns.  Otherwise ROS
+  // shuts itself down while the program exits, which can crash because the logging
+  // library may have been cleaned up already.
+  rclcpp::shutdown();
+  return result;
 }
