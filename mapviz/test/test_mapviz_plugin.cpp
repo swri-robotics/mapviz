@@ -412,9 +412,14 @@ TEST(GetTransform, DoesNotWaitForWgs84WhenTfCannotReachTheLocalXyOrigin)
   origin.pose.orientation.w = 1.0;
   origin_publisher->publish(origin);
   const auto & local_xy = plugin.tf_manager()->LocalXyUtil();
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (!local_xy->Initialized() && std::chrono::steady_clock::now() < deadline) {
-    rclcpp::spin_some(g_node);
+  {
+    // The other tests share g_node, so it can't stay in this executor.
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(g_node);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!local_xy->Initialized() && std::chrono::steady_clock::now() < deadline) {
+      executor.spin_some();
+    }
   }
   origin_publisher.reset();
   ASSERT_TRUE(local_xy->Initialized());
