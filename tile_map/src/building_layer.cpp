@@ -51,6 +51,7 @@
 #include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/buildings.hpp>
+#include <tile_map/hide_keys.hpp>
 #include <tile_map/scene_25d.hpp>
 
 namespace tile_map
@@ -351,7 +352,7 @@ void BuildingLayer::ReplyFinished(QNetworkReply * reply)
   RCLCPP_WARN(
     logger_, "tile_map: building data for %s failed: %s (%s)",
     url.toStdString().c_str(), error.toStdString().c_str(),
-    reply->errorString().toStdString().c_str());
+    HideKeys(reply->errorString()).toStdString().c_str());
   Q_EMIT RequestFailed(url, error);
   StartRequests();
 }

@@ -39,6 +39,7 @@
 #include <utility>
 
 #include "swri_math_util/math_util.h"
+#include <tile_map/hide_keys.hpp>
 #include <tile_map/image_cache.hpp>
 
 namespace tile_map
@@ -118,7 +119,9 @@ TexturePtr TextureCache::GetTexture(
         open_gl_texture->setWrapMode(QOpenGLTexture::ClampToEdge);
 
         if (!open_gl_texture->isCreated()) {
-          RCLCPP_ERROR(logger_, "Failed to create tile texture for %s", url.toStdString().c_str());
+          RCLCPP_ERROR(
+            logger_, "Failed to create tile texture for %s",
+            HideKeys(url).toStdString().c_str());
           return texture;
         }
 

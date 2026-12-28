@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QImage>
 #include <QInputDialog>
+#include <QLabel>
 #include <QMessageBox>
 #include <QObject>
 #include <QPainter>
@@ -42,10 +43,12 @@
 #include <QtGlobal>
 #include <yaml-cpp/yaml.h>
 
+#include <chrono>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -64,8 +67,10 @@ class TestTileMapPlugin : public tile_map::TileMapPlugin
 public:
   using tile_map::TileMapPlugin::CurrentAttribution;
   using tile_map::TileMapPlugin::CurrentMaxZoom;
+  using tile_map::TileMapPlugin::HandleTileFailure;
   using tile_map::TileMapPlugin::Paint;
   using tile_map::TileMapPlugin::SaveCustomSource;
+  using tile_map::TileMapPlugin::TestTileSource;
 };
 
 /// Paints the plugin onto a transparent canvas of the given size.
@@ -414,6 +419,53 @@ TEST(TileMapSources, UsgsStopsAtTheDeepestCachedLevel)
   plugin.SetNode(*g_node);
   plugin.LoadConfigPlugin(YAML::Load("source: USGS Satellite"), "");
   EXPECT_EQ(16, plugin.CurrentMaxZoom());
+}
+
+TEST(TileMapSources, CartoStopsAtTheDeepestServedLevel)
+{
+  // Carto answers HTTP 403 for tiles past level 18, which left the map blurry
+  // and full of errors when zoomed in.
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  plugin.LoadConfigPlugin(YAML::Load("source: Carto"), "");
+  EXPECT_EQ(18, plugin.CurrentMaxZoom());
+}
+
+TEST(TileMapStatus, DoesNotShowApiKeys)
+{
+  // Status messages are logged too, and end up in screenshots and bug reports.
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  auto * status = plugin.GetConfigWidget(nullptr)->findChild<QLabel *>(QString("status"));
+  ASSERT_NE(nullptr, status);
+  const auto expect_hidden = [status](const std::string & expected) {
+      const std::string text = status->text().toStdString();
+      EXPECT_EQ(0u, text.rfind(expected, 0)) << text;
+      EXPECT_EQ(std::string::npos, text.find("secret")) << text;
+      EXPECT_EQ(std::string::npos, status->toolTip().toStdString().find("secret"));
+    };
+
+  plugin.HandleTileFailure(
+    "https://example.com/3/4/5.png?key=secret",
+    "Error transferring https://example.com/3/4/5.png?key=secret");
+  expect_hidden("Tile request failed: Error transferring https://example.com/3/4/5.png?key=...");
+
+  // Nothing listens on port 1, so the test fails right away.
+  plugin.LoadConfigPlugin(
+    YAML::Load(
+      "custom_sources:\n"
+      "  - name: Private\n"
+      "    base_url: http://127.0.0.1:1/{level}/{x}/{y}.png?key=secret\n"
+      "    max_zoom: 15\n"
+      "source: Private\n"),
+    "");
+  plugin.TestTileSource();
+  expect_hidden("Testing http://127.0.0.1:1/");
+  for (int i = 0; i < 1000 && status->text().toStdString().rfind("Testing", 0) == 0; i++) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  expect_hidden("Test failed: ");
 }
 
 TEST(TileMapAttribution, PaintsInTheBottomRightCorner)

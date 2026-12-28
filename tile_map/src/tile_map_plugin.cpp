@@ -73,6 +73,7 @@
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/building_layer.hpp>
 #include <tile_map/contour_layer.hpp>
+#include <tile_map/hide_keys.hpp>
 #include <tile_map/elevation_set.hpp>
 #include <tile_map/image_cache.hpp>
 #include <tile_map/map_25d.hpp>
@@ -252,7 +253,8 @@ TileMapPlugin::TileMapPlugin()
     CARTO_NAME,
     "https://basemaps.cartocdn.com/rastertiles/voyager/{level}/{x}/{y}.png",
     false,
-    19);
+    // Carto answers HTTP 403 past this.
+    18);
   tile_sources_[CARTO_NAME]->SetAttribution("© OpenStreetMap contributors, © CARTO");
   std::shared_ptr<StadiaSource> stamen_terrain = std::make_shared<StadiaSource>(
     STAMEN_TERRAIN_NAME,
@@ -828,8 +830,8 @@ void TileMapPlugin::UpdateStatus()
 
 void TileMapPlugin::HandleTileFailure(QString url, QString error_string)
 {
-  tile_error_ = "Tile request failed: " + error_string.toStdString() +
-    " (" + url.toStdString() + ")";
+  tile_error_ = "Tile request failed: " + HideKeys(error_string).toStdString() +
+    " (" + HideKeys(url).toStdString() + ")";
   tile_error_time_ = QDateTime::currentMSecsSinceEpoch();
   UpdateStatus();
 }
@@ -852,13 +854,13 @@ void TileMapPlugin::TestTileSource()
 
   QString url = source->GenerateTileUrl(level, x, y);
   ui_.test_button->setEnabled(false);
-  PrintWarning("Testing " + url.toStdString() + " ...");
+  PrintWarning("Testing " + HideKeys(url).toStdString() + " ...");
   test_network_manager_.get(QNetworkRequest(QUrl(url)));
 }
 
 void TileMapPlugin::HandleTestReply(QNetworkReply * reply)
 {
-  const QString url = reply->url().toString();
+  const QString url = HideKeys(reply->url().toString());
   const QVariant status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
   const qint64 size = reply->bytesAvailable();
 
@@ -877,7 +879,7 @@ void TileMapPlugin::HandleTestReply(QNetworkReply * reply)
       "HTTP " + std::to_string(status.toInt()) + ": " :
       std::string();
     PrintError(
-      "Test failed: " + detail + reply->errorString().toStdString() +
+      "Test failed: " + detail + HideKeys(reply->errorString()).toStdString() +
       " (" + url.toStdString() + ")");
   }
 

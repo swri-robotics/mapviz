@@ -94,7 +94,7 @@ sources, with varying API key requirements and zoom limits.
 
 | Source | Shows | API key | Zoom levels |
 |:-|:-|:-|:-|
-| `Carto` (default) | Street map | [Carto](https://carto.com/basemaps/apikey) | to 19 |
+| `Carto` (default) | Street map | [Carto](https://carto.com/basemaps/apikey) | to 18 |
 | `OpenStreetMap` | Street map | None | to 19 |
 | `USGS Satellite` | Aerial imagery of the United States | None | to 16 |
 | `Bing Maps (terrain)` | Satellite imagery | Bing Maps enterprise accounts only; see [below](#bing-maps-and-azure-maps) | depends on the area |
@@ -136,9 +136,10 @@ displays:
 The other keys are `bing_api_key` and `stadia_api_key`.
 
 > **Keep your keys private.** Keys are saved as plain text in the config file,
-> so don't commit a config with a key to a public repository. They are also part
-> of the tile URLs that Mapviz logs when a request fails, and that the **Test**
-> button shows. Remove them before you share a log or a screenshot.
+> so don't commit a config with a key to a public repository. The API key field
+> also shows the key, so check screenshots before you share them. Mapviz replaces
+> keys with `...` in its log and status messages, unless a custom source has the
+> key in the address's path instead of after the `?`.
 
 ### Bing Maps and Azure Maps
 
