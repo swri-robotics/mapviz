@@ -129,7 +129,7 @@ ros2 launch multires_image mapviz_tile_loader.launch.py
 | `rate` | double | `0.1` | Check frequency in Hz. |
 | `display_name` | string | `MultiRes Image` | Name of the display created or updated in Mapviz. |
 | `draw_order` | int | `1` | Draw order passed to `add_mapviz_display`. |
-| `use_local_xy` | bool | `false` | When `true`, selects tilesets from `/local_xy_origin` (`geometry_msgs/PoseStamped`) instead of subscribing to `gps` (`gps_msgs/GPSFix`). |
+| `use_local_xy` | bool | `false` | When `true`, selects tilesets from `/local_xy_origin` (`geometry_msgs/PoseStamped`) instead of from the position on `gps` (`gps_msgs/GPSFix`) or `gnss_fix` (`gps_msgs/GNSSFix`). |
 
 ### `multires_view_node`
 

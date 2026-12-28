@@ -65,6 +65,10 @@ public:
    * advertised with: straight away if the topic is already known, otherwise
    * once it appears.  Replaces any earlier watch.
    *
+   * @p topic can be a relative name, such as "gps" for "/gps".  If ROS rejects
+   * it as a name, @p on_type is called with the first supported type, so that
+   * subscribing to it reports the error.
+   *
    * @return True if @p on_type was called before returning.
    */
   bool Watch(const std::string & topic, mapviz::TopicSource source, TypeCallback on_type);

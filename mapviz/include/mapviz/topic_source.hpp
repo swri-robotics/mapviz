@@ -56,6 +56,10 @@ struct TopicSource
   std::function<NamesAndTypes()> services;
   /// Logger for the dialog's diagnostics.
   rclcpp::Logger logger;
+  /// Returns the full name of a topic, as topics() lists it: "gps" becomes
+  /// "/gps", and remappings are applied.  Returns an empty string for a name
+  /// that ROS rejects.
+  std::function<std::string(const std::string & topic)> resolve_topic = nullptr;
 };
 }  // namespace mapviz
 

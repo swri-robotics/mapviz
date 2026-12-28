@@ -1,10 +1,12 @@
 ---
 title: "GPS"
-description: "Projects `gps_msgs/GPSFix` message data into the scene."
+description: "Projects `gps_msgs/GNSSFix` or `gps_msgs/GPSFix` message data into the scene."
 image: ""
+details: |
+  `gps_msgs/GNSSFix` supersedes `gps_msgs/GPSFix`, and needs `gps_msgs` 4.1.0 or newer when Mapviz is built. The type is detected from the topic.
 parameters:
   - name: "Topic"
-    description: "The `gps_msgs/GPSFix` topic."
+    description: "The `gps_msgs/GNSSFix` or `gps_msgs/GPSFix` topic."
   - name: "Color"
     description: "The color of the GPS data."
   - name: "Draw Style"

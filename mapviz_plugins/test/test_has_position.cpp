@@ -33,6 +33,9 @@
 #include <string>
 
 #include <gps_msgs/msg/gps_fix.hpp>
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+#include <gps_msgs/msg/gnss_fix.hpp>
+#endif
 #include <mapviz_plugins/has_position.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 
@@ -52,7 +55,11 @@ FixT Fix(double latitude, double longitude)
 template<typename FixT>
 class HasPositionTest : public ::testing::Test {};
 
-using FixTypes = ::testing::Types<gps_msgs::msg::GPSFix, sensor_msgs::msg::NavSatFix>;
+using FixTypes = ::testing::Types<
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+  gps_msgs::msg::GNSSFix,
+#endif
+  gps_msgs::msg::GPSFix, sensor_msgs::msg::NavSatFix>;
 TYPED_TEST_SUITE(HasPositionTest, FixTypes);
 }  // namespace
 

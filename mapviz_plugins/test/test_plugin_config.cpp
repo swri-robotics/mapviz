@@ -47,7 +47,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -59,6 +58,10 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <gps_msgs/msg/gps_fix.hpp>
 #include <gps_msgs/msg/gps_status.hpp>
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+#include <gps_msgs/msg/gnss_fix.hpp>
+#include <gps_msgs/msg/gnss_status.hpp>
+#endif
 #include <marti_common_msgs/msg/float32_stamped.hpp>
 #include <marti_common_msgs/msg/string_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
@@ -729,7 +732,10 @@ std::vector<TopicCase> TopicPlugins()
       "attitude_indicator"),
     Case<mapviz_plugins::DisparityPlugin>("disparity"),
     AdvertisedCase<mapviz_plugins::FloatPlugin, std_msgs::msg::Float64>("float"),
-    Case<mapviz_plugins::GpsPlugin>("gps"),
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+    AdvertisedCase<mapviz_plugins::GpsPlugin, gps_msgs::msg::GNSSFix>("gnss"),
+#endif
+    AdvertisedCase<mapviz_plugins::GpsPlugin, gps_msgs::msg::GPSFix>("gps"),
     Case<mapviz_plugins::ImagePlugin>("image"),
     Case<mapviz_plugins::LaserScanPlugin>("laserscan"),
     AdvertisedCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::Marker>("marker"),
@@ -881,6 +887,20 @@ TEST_P(LatePublisher, SubscribesOnceAPublisherAppears)
   EXPECT_TRUE(HasSubscribers(topic));
 }
 
+TEST_P(LatePublisher, FindsATopicByItsRelativeName)
+{
+  const TopicCase & topic_case = GetParam();
+  const std::string topic = "test_relative_topic/" + topic_case.name;
+  auto pub = topic_case.advertise("/" + topic);
+
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = topic_case.create();
+  plugin->SetNode(*g_node);
+
+  // ROS lists only full names, so this used to wait forever.
+  LoadTopic(*plugin, topic_case.key, topic);
+  EXPECT_TRUE(HasSubscribers("/" + topic));
+}
+
 /// Every plugin that picks its message type from the topic's publishers, once
 /// for each type it accepts.
 INSTANTIATE_TEST_SUITE_P(
@@ -889,6 +909,7 @@ INSTANTIATE_TEST_SUITE_P(
     AdvertisedCase<mapviz_plugins::AttitudeIndicatorPlugin, sensor_msgs::msg::Imu>(
       "attitude_indicator"),
     AdvertisedCase<mapviz_plugins::FloatPlugin, std_msgs::msg::Float64>("float"),
+    AdvertisedCase<mapviz_plugins::GpsPlugin, gps_msgs::msg::GPSFix>("gps"),
     AdvertisedCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::Marker>("marker"),
     AdvertisedCase<mapviz_plugins::MarkerPlugin, visualization_msgs::msg::MarkerArray>(
       "marker_array"),
@@ -900,6 +921,35 @@ INSTANTIATE_TEST_SUITE_P(
       mapviz_plugins::TexturedMarkerPlugin,
       marti_visualization_msgs::msg::TexturedMarkerArray>("textured_marker_array")),
   [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
+
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+INSTANTIATE_TEST_SUITE_P(
+  GnssPlugin, LatePublisher,
+  ::testing::Values(
+    AdvertisedCase<mapviz_plugins::GpsPlugin, gps_msgs::msg::GNSSFix>("gnss")),
+  [](const ::testing::TestParamInfo<TopicCase> & info) {return info.param.name;});
+#endif
+
+template<typename PluginT>
+class InvalidTopicName : public ::testing::Test {};
+
+using TypeWatchingPlugins = ::testing::Types<
+  mapviz_plugins::AttitudeIndicatorPlugin, mapviz_plugins::FloatPlugin,
+  mapviz_plugins::GpsPlugin, mapviz_plugins::StringPlugin,
+  mapviz_plugins::TexturedMarkerPlugin>;
+TYPED_TEST_SUITE(InvalidTopicName, TypeWatchingPlugins);
+
+TYPED_TEST(InvalidTopicName, IsReported)
+{
+  TypeParam plugin;
+  plugin.SetNode(*g_node);
+  LoadTopic(plugin, "topic", "/not a topic");
+
+  // Nothing can ever publish it, so waiting for its type would hide the error.
+  const auto * status = plugin.GetConfigWidget(nullptr)->template findChild<QLabel *>("status");
+  ASSERT_NE(nullptr, status);
+  EXPECT_TRUE(status->text().startsWith("Invalid topic")) << status->text().toStdString();
+}
 
 namespace
 {
@@ -1362,6 +1412,13 @@ public:
     plugin.handleGpsFix(std::make_shared<gps_msgs::msg::GPSFix>(fix));
   }
 
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+  static void Receive(GpsPlugin & plugin, const gps_msgs::msg::GNSSFix & fix)
+  {
+    plugin.handleGnssFix(std::make_shared<gps_msgs::msg::GNSSFix>(fix));
+  }
+#endif
+
   static void Receive(NavSatPlugin & plugin, const sensor_msgs::msg::NavSatFix & fix)
   {
     plugin.handleNavSatFix(std::make_shared<sensor_msgs::msg::NavSatFix>(fix));
@@ -1398,7 +1455,12 @@ using FixFedNavSatPlugin =
 template<typename PluginT>
 class FixTrack : public ::testing::Test {};
 
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+using FixFedGnssPlugin = FixFedPlugin<mapviz_plugins::GpsPlugin, gps_msgs::msg::GNSSFix>;
+using FixPlugins = ::testing::Types<FixFedGpsPlugin, FixFedGnssPlugin, FixFedNavSatPlugin>;
+#else
 using FixPlugins = ::testing::Types<FixFedGpsPlugin, FixFedNavSatPlugin>;
+#endif
 TYPED_TEST_SUITE(FixTrack, FixPlugins);
 
 TYPED_TEST(FixTrack, KeepsGrowingAfterAFixWithoutAnAltitude)
@@ -1451,6 +1513,106 @@ TEST(GpsTrack, GivesAFixWithoutATrackNoHeading)
   EXPECT_DOUBLE_EQ(1.0, orientation.w());
   EXPECT_DOUBLE_EQ(0.0, orientation.z());
 }
+
+/// Loads a GPS display before anything publishes its topic, and waits until it
+/// receives a fix that is published as FixT.
+template<typename FixT>
+void ExpectGpsTopicReceived(const std::string & topic)
+{
+  // Fast DDS refuses two types on one topic within a participant, so the
+  // publisher gets a context, and so a participant, of its own.
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto publisher_node = std::make_shared<rclcpp::Node>(
+    "test_gps_topic_publisher", rclcpp::NodeOptions().context(context));
+
+  FixFedPlugin<mapviz_plugins::GpsPlugin, FixT> plugin;
+  YAML::Node config;
+  config["topic"] = topic;
+  plugin.LoadConfigPlugin(config, "");
+
+  auto publisher = publisher_node->create_publisher<FixT>(topic, 10);
+  FixT fix;
+  fix.status.status = decltype(fix.status)::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(g_node);
+
+  // The display looks for the type from a 1 s Qt timer.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (plugin.TrackPoints() == 0 && std::chrono::steady_clock::now() < deadline) {
+    publisher->publish(fix);
+    executor.spin_some();
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(1u, plugin.TrackPoints());
+
+  publisher.reset();
+  publisher_node.reset();
+  context->shutdown("test finished");
+}
+
+TEST(GpsTopic, ReceivesGpsFixes)
+{
+  ExpectGpsTopicReceived<gps_msgs::msg::GPSFix>("/test_gps_topic/gps_fix");
+}
+
+TEST(GpsTrack, UsesTheTrackAsItsHeading)
+{
+  FixFedGpsPlugin plugin;
+  gps_msgs::msg::GPSFix fix;
+  fix.status.status = gps_msgs::msg::GPSStatus::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  fix.track = 30.0;
+  plugin.Receive(fix);
+
+  // 30 degrees clockwise from north is 60 degrees counter-clockwise from east.
+  ASSERT_EQ(1u, plugin.TrackPoints());
+  EXPECT_NEAR(std::sin(M_PI / 6.0), plugin.LastOrientation().z(), 1e-9);
+  EXPECT_NEAR(std::cos(M_PI / 6.0), plugin.LastOrientation().w(), 1e-9);
+}
+
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+TEST(GpsTopic, ReceivesGnssFixes)
+{
+  ExpectGpsTopicReceived<gps_msgs::msg::GNSSFix>("/test_gps_topic/gnss_fix");
+}
+
+TEST(GnssTrack, UsesTheCourseAsItsHeading)
+{
+  FixFedGnssPlugin plugin;
+  gps_msgs::msg::GNSSFix fix;
+  fix.status.status = gps_msgs::msg::GNSSStatus::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  // Unlike the track of a GPSFix, this is in radians.
+  fix.course_over_ground = M_PI / 6.0;
+  plugin.Receive(fix);
+
+  ASSERT_EQ(1u, plugin.TrackPoints());
+  EXPECT_NEAR(std::sin(M_PI / 6.0), plugin.LastOrientation().z(), 1e-9);
+  EXPECT_NEAR(std::cos(M_PI / 6.0), plugin.LastOrientation().w(), 1e-9);
+}
+
+TEST(GnssTrack, GivesAFixWithoutACourseNoHeading)
+{
+  FixFedGnssPlugin plugin;
+  gps_msgs::msg::GNSSFix fix;
+  fix.status.status = gps_msgs::msg::GNSSStatus::STATUS_FIX;
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  fix.course_over_ground = std::nan("");
+  plugin.Receive(fix);
+
+  ASSERT_EQ(1u, plugin.TrackPoints());
+  EXPECT_DOUBLE_EQ(1.0, plugin.LastOrientation().w());
+  EXPECT_DOUBLE_EQ(0.0, plugin.LastOrientation().z());
+}
+#endif
 
 int main(int argc, char ** argv)
 {

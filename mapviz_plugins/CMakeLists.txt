@@ -304,6 +304,12 @@ if(cv_bridge_VERSION VERSION_LESS "3.5.0")
   target_compile_definitions(${PROJECT_NAME} PUBLIC USE_CVBRIDGE_H_FILES)
 endif()
 
+# gps_msgs 4.1.0 added GNSSFix, which supersedes GPSFix.  Not every distro has it yet.
+# Public because gps_plugin.hpp uses it.
+if(gps_msgs_VERSION VERSION_GREATER_EQUAL "4.1.0")
+  target_compile_definitions(${PROJECT_NAME} PUBLIC MAPVIZ_PLUGINS_HAVE_GNSS_FIX)
+endif()
+
 if(MAPVIZ_PLUGINS_IMAGE_TRANSPORT_TAKES_NODE_REF)
   target_compile_definitions(${PROJECT_NAME} PRIVATE
     MAPVIZ_IMAGE_TRANSPORT_TAKES_NODE_REF
@@ -472,6 +478,9 @@ if(BUILD_TESTING)
   if(TARGET test_has_position)
     target_include_directories(test_has_position PRIVATE include)
     target_link_libraries(test_has_position ${gps_msgs_TARGETS} ${sensor_msgs_TARGETS})
+    if(gps_msgs_VERSION VERSION_GREATER_EQUAL "4.1.0")
+      target_compile_definitions(test_has_position PRIVATE MAPVIZ_PLUGINS_HAVE_GNSS_FIX)
+    endif()
   endif()
 
   ament_add_gtest(test_marker_plugin test/test_marker_plugin.cpp

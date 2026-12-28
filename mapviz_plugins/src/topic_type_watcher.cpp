@@ -60,6 +60,13 @@ bool TopicTypeWatcher::Watch(
   }
 
   topic_ = topic;
+  if (source.resolve_topic) {
+    topic_ = source.resolve_topic(topic);
+    if (topic_.empty()) {
+      on_type(supported_types_.front());
+      return true;
+    }
+  }
   source_ = std::move(source);
   on_type_ = std::move(on_type);
   reported_unsupported_ = false;
