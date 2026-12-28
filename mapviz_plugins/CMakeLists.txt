@@ -98,9 +98,11 @@ find_package(visualization_msgs REQUIRED)
 # urdf renamed model.h to model.hpp in some distros (not yet in ROS Humble).
 # Detect which header is actually available rather than assuming by distro.
 include(CheckIncludeFileCXX)
-set(CMAKE_REQUIRED_INCLUDES ${urdf_INCLUDE_DIRS})
+# Use the target, because urdf_INCLUDE_DIRS doesn't have the directory of urdf
+# itself on every distro (Rolling's urdf 2.16.0 leaves it out).
+set(CMAKE_REQUIRED_LIBRARIES ${urdf_TARGETS})
 check_include_file_cxx("urdf/model.hpp" MAPVIZ_PLUGINS_HAVE_URDF_MODEL_HPP)
-unset(CMAKE_REQUIRED_INCLUDES)
+unset(CMAKE_REQUIRED_LIBRARIES)
 
 ### QT ###
 # Link against the same Qt major version as rqt, rather than whichever Qt
