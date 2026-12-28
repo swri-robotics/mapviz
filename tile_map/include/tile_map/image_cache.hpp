@@ -128,7 +128,8 @@ Q_SIGNALS:
   /// Raised from ProcessReply(), which QNetworkAccessManager invokes on the
   /// thread owning this cache -- the GUI thread -- so an ordinary connection
   /// is direct.  The arguments are passed by value so that this stays correct
-  /// if the cache is ever moved to a thread of its own.
+  /// if the cache is ever moved to a thread of its own.  They have no API keys;
+  /// see HideKeys().
   void RequestFailed(QString url, QString error_string);
 
 public Q_SLOTS:

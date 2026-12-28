@@ -186,7 +186,7 @@ config:
     - name: Carto dark
       type: wmts
       base_url: https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?key=<your key>
-      max_zoom: 19
+      max_zoom: 18
   source: Carto dark
 ```
 

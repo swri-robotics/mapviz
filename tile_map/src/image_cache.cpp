@@ -297,14 +297,15 @@ void ImageCache::ProcessReply(QNetworkReply * reply)
       image->SetPendingData(reply->readAll());
       keep_in_queue = true;    // CacheThread will decode then remove
     } else {
+      const QString shown_url = HideKeys(url);
+      const QString error = HideKeys(reply->errorString());
       auto steady_clock = rclcpp::Clock();
       RCLCPP_ERROR_THROTTLE(
         logger_, steady_clock, 1000,
         "tile_map: network error for %s: %s",
-        HideKeys(url).toStdString().c_str(),
-        HideKeys(reply->errorString()).toStdString().c_str());
+        shown_url.toStdString().c_str(), error.toStdString().c_str());
       image->AddFailure();
-      Q_EMIT RequestFailed(url, reply->errorString());
+      Q_EMIT RequestFailed(shown_url, error);
     }
     image->SetLoading(false);
   } else {

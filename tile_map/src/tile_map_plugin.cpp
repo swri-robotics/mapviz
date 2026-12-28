@@ -73,8 +73,8 @@
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/building_layer.hpp>
 #include <tile_map/contour_layer.hpp>
-#include <tile_map/hide_keys.hpp>
 #include <tile_map/elevation_set.hpp>
+#include <tile_map/hide_keys.hpp>
 #include <tile_map/image_cache.hpp>
 #include <tile_map/map_25d.hpp>
 #include <tile_map/terrain.hpp>

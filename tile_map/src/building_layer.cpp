@@ -310,8 +310,9 @@ void BuildingLayer::ReplyFinished(QNetworkReply * reply)
   TileData & tile = found->second;
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  // The key is part of a Stadia URL, so report failures without it.
-  const QString url = reply->url().toString(QUrl::RemoveQuery);
+  // The key is part of a Stadia URL, and an Overpass URL can have a password, so
+  // report failures without them.
+  const QString url = reply->url().toString(QUrl::RemoveQuery | QUrl::RemoveUserInfo);
 
   // Overpass answers 429 when it is rate limiting, and its front end answers
   // 502, 503 or 504 when the servers behind it are overloaded.

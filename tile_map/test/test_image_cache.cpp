@@ -36,6 +36,7 @@
 #include <QMutexLocker>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -231,11 +232,31 @@ TEST_F(ImageCacheTest, DoesNotLogApiKeys)
   const QString uri = server.Url("/missing.png?key=secret");
   const size_t hash = std::hash<std::string>{}(uri.toStdString());
 
-  g_log.clear();
+  QStringList reported;
+  QObject::connect(
+    &cache_, &tile_map::ImageCache::RequestFailed, &cache_,
+    [&reported](const QString & url, const QString & error) {reported << url << error;});
+
+  {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    g_log.clear();
+  }
   const rcutils_logging_output_handler_t original = rcutils_logging_get_output_handler();
   rcutils_logging_set_output_handler(KeepLog);
-  EXPECT_TRUE(WaitFor([&]() {return !cache_.GetImage(hash, uri);}));
+  // The error is logged at most once a second, so keep asking until it is.
+  EXPECT_TRUE(
+    WaitFor(
+      [&]() {
+        if (!cache_.GetImage(hash, uri)) {
+          cache_.Clear();
+        }
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        return !g_log.empty();
+      }));
   rcutils_logging_set_output_handler(original);
+
+  EXPECT_FALSE(reported.isEmpty());
+  EXPECT_FALSE(reported.join(' ').contains("secret")) << reported.join(' ').toStdString();
 
   std::lock_guard<std::mutex> lock(g_log_mutex);
   EXPECT_FALSE(g_log.empty());

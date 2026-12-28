@@ -28,6 +28,7 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QDir>
 #include <QImage>
 #include <QInputDialog>
 #include <QLabel>
@@ -37,6 +38,7 @@
 #include <QRect>
 #include <QRgb>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
 #include <Qt>
@@ -450,22 +452,33 @@ TEST(TileMapStatus, DoesNotShowApiKeys)
     "Error transferring https://example.com/3/4/5.png?key=secret");
   expect_hidden("Tile request failed: Error transferring https://example.com/3/4/5.png?key=...");
 
-  // Nothing listens on port 1, so the test fails right away.
+  // Tiles on disk take the same path as ones from a server.
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  const std::string root = "file://" + dir.path().toStdString();
   plugin.LoadConfigPlugin(
     YAML::Load(
       "custom_sources:\n"
       "  - name: Private\n"
-      "    base_url: http://127.0.0.1:1/{level}/{x}/{y}.png?key=secret\n"
+      "    base_url: " + root + "/{level}/{x}/{y}.png?key=secret\n"
       "    max_zoom: 15\n"
       "source: Private\n"),
     "");
-  plugin.TestTileSource();
-  expect_hidden("Testing http://127.0.0.1:1/");
-  for (int i = 0; i < 1000 && status->text().toStdString().rfind("Testing", 0) == 0; i++) {
-    QApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
+  const auto test_source = [&plugin, status]() {
+      plugin.TestTileSource();
+      for (int i = 0; i < 1000 && status->text().toStdString().rfind("Testing", 0) == 0; i++) {
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    };
+
+  test_source();
   expect_hidden("Test failed: ");
+
+  ASSERT_TRUE(QDir(dir.path()).mkpath("1/0"));
+  ASSERT_TRUE(QImage(4, 4, QImage::Format_RGB32).save(dir.path() + "/1/0/0.png"));
+  test_source();
+  expect_hidden("Test succeeded: ");
 }
 
 TEST(TileMapAttribution, PaintsInTheBottomRightCorner)
