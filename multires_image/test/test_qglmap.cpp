@@ -27,6 +27,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include <multires_image/QGLMap.hpp>
 
 namespace
@@ -74,4 +76,18 @@ TEST(QGLMap, WorksAwayFromTheOrigin)
   // UTM coordinates, with a scene 2000 units tall.
   EXPECT_DOUBLE_EQ(3301000.0, Clamp(3301000.0, 500.0, 3302000.0, 3300000.0));
   EXPECT_DOUBLE_EQ(3301750.0, Clamp(3309000.0, 500.0, 3302000.0, 3300000.0));
+}
+
+TEST(QGLMap, FitsTheWholeSceneInTheView)
+{
+  // The viewer used to open at one unit per pixel, which for an image in
+  // degrees was too small to see.
+  EXPECT_DOUBLE_EQ(0.0001, multires_image::QGLMap::ScaleToFit(400, 300, 0.04, 0.01));
+  EXPECT_DOUBLE_EQ(0.0002, multires_image::QGLMap::ScaleToFit(400, 300, 0.04, 0.06));
+  EXPECT_DOUBLE_EQ(10.0, multires_image::QGLMap::ScaleToFit(400, 300, 4000, 3000));
+}
+
+TEST(QGLMap, FitsASceneInAViewWithoutASize)
+{
+  EXPECT_DOUBLE_EQ(5.0, multires_image::QGLMap::ScaleToFit(0, 0, 5, 3));
 }
