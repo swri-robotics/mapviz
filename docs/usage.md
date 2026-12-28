@@ -76,7 +76,7 @@ Mapviz advertises the `add_mapviz_display` service (`mapviz_interfaces/srv/AddMa
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `name` | `string` | Display name in the Mapviz panel. If a display with the same name and type exists, its properties are updated. |
-| `type` | `string` | Plugin type name (for example, `mapviz_plugins/odometry` or `multires_image/multires_image`). |
+| `type` | `string` | Plugin type name (for example, `mapviz_plugins/odometry` or `mapviz_plugins/multires_image`). |
 | `draw_order` | `int32` | Stacking order in the display list (1-based; lower values are drawn underneath). |
 | `visible` | `bool` | Whether the display starts enabled. |
 | `properties` | `marti_common_msgs/KeyValue[]` | Plugin-specific configuration key/value pairs matching the keys saved in `.mvc` files. |
@@ -112,28 +112,30 @@ Enable **View > Show Capture Tools** to reveal the screenshot and video recordin
 
 ## Multi-Resolution Image Tools
 
-The `multires_image` package includes two companion executables in addition to the [Multi-Res Image]({{ site.baseurl }}/plugins/multires_image/) display plugin.
+The `multires_image` package includes two companion executables in addition to the [Multi-Res Image]({{ site.baseurl }}/plugins/multires_image/) display plugin. To make a tile set for them, see [Setting up Multi-Res Image]({{ site.baseurl }}/guides/multires_image_setup).
 
 ### `mapviz_tile_loader`
 
-`mapviz_tile_loader` scans a directory tree for `.geo` tileset files and automatically loads the tileset covering the vehicle's current position into Mapviz via `add_mapviz_display`.
+`mapviz_tile_loader` scans a directory tree for `.geo` tile set files and automatically loads the tile set covering the vehicle's current position into Mapviz via `add_mapviz_display`.
 
 ```bash
 ros2 launch multires_image mapviz_tile_loader.launch.py
 ```
 
+This example launch file also starts Mapviz and `initialize_origin.py`, and sets `base_directory` to `~/.map_tiles` and `use_local_xy` to `true`. The defaults below are the node's own.
+
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `base_directory` | string | `~/.map_tiles` | Root directory to search for `.geo` files. |
-| `max_search_depth` | int | `2` | Maximum subdirectory depth to search under `base_directory`. |
-| `rate` | double | `0.1` | Check frequency in Hz. |
-| `display_name` | string | `MultiRes Image` | Name of the display created or updated in Mapviz. |
+| `base_directory` | string | `~/.ros` | Root directory to search for `.geo` files. |
+| `max_search_depth` | int | `1` | Maximum subdirectory depth to search under `base_directory`. |
+| `rate` | double | `1.0` | Check frequency in Hz. |
+| `display_name` | string | `satellite` | Name of the display created or updated in Mapviz. |
 | `draw_order` | int | `1` | Draw order passed to `add_mapviz_display`. |
-| `use_local_xy` | bool | `false` | When `true`, selects tilesets from `/local_xy_origin` (`geometry_msgs/PoseStamped`) instead of from the position on `gps` (`gps_msgs/GPSFix`) or `gnss_fix` (`gps_msgs/GNSSFix`). |
+| `use_local_xy` | bool | `false` | When `true`, selects tile sets from `/local_xy_origin` (`geometry_msgs/PoseStamped`) instead of from the position on `gps` (`gps_msgs/GPSFix`) or `gnss_fix` (`gps_msgs/GNSSFix`). |
 
 ### `multires_view_node`
 
-`multires_view_node` is a standalone viewer for inspecting a single `.geo` multi-resolution tileset outside of Mapviz:
+`multires_view_node` is a standalone viewer for inspecting a single `.geo` multi-resolution tile set outside of Mapviz:
 
 ```bash
 ros2 launch multires_image multires.launch.xml image_path:=/path/to/map.geo

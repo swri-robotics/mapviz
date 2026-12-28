@@ -8,6 +8,7 @@ This package provides:
 
 ## Documentation
 
+- [Setting up the Tile Map](https://swri-robotics.github.io/mapviz/guides/tile_map_setup)
 - [Tile Map plugin reference](https://swri-robotics.github.io/mapviz/plugins/tile_map/)
 - [Local `tile_map` imagery guide](https://swri-robotics.github.io/mapviz/guides/local_tile_map_imagery)
 - [Repository README](../README.md)

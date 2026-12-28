@@ -25,6 +25,8 @@ The Tile Map plugin's default `Carto` source requires an API key.
        source: Carto
    ```
 
+See [Setting up the Tile Map](https://swri-robotics.github.io/mapviz/guides/tile_map_setup) for other sources, including ones that don't need a key.
+
 v4.0.0 Special Note
 -----
 v4.0.0 introduced several breaking changes.
