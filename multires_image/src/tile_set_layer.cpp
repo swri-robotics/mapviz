@@ -32,9 +32,11 @@
 #include <QString>
 
 // C++ standard libraries
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <sstream>
 
@@ -149,6 +151,37 @@ void TileSetLayer::GetTileIndex(const tf2::Vector3 & position, int & row, int & 
 
   column = static_cast<int>(x / (m_scale * m_tileSize));
   row = static_cast<int>(y / (m_scale * m_tileSize));
+}
+
+TileRange TileSetLayer::TilesInView(
+  double x, double y, double half_width, double half_height, int min_radius) const
+{
+  int row, column;
+  GetTileIndex(x, y, row, column);
+  row = std::clamp(row, 0, m_rows - 1);
+  column = std::clamp(column, 0, m_columns - 1);
+
+  TileRange range{
+    row - min_radius, column - min_radius, row + min_radius, column + min_radius, 0};
+  // The image can be rotated or flipped, so any corner can be the outermost.
+  for (const double corner_x : {x - half_width, x + half_width}) {
+    for (const double corner_y : {y - half_height, y + half_height}) {
+      int corner_row, corner_column;
+      GetTileIndex(corner_x, corner_y, corner_row, corner_column);
+      range.start_row = std::min(range.start_row, corner_row);
+      range.start_column = std::min(range.start_column, corner_column);
+      range.end_row = std::max(range.end_row, corner_row);
+      range.end_column = std::max(range.end_column, corner_column);
+    }
+  }
+  range.start_row = std::max(range.start_row, 0);
+  range.start_column = std::max(range.start_column, 0);
+  range.end_row = std::min(range.end_row, m_rows - 1);
+  range.end_column = std::min(range.end_column, m_columns - 1);
+  range.radius = std::max(
+    {row - range.start_row, range.end_row - row,
+      column - range.start_column, range.end_column - column});
+  return range;
 }
 
 void TileSetLayer::GetTileRange(

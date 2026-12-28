@@ -38,6 +38,7 @@
 #include <QtGlobal>
 
 // C++ standard libraries
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -67,6 +68,10 @@ public:
 
   void SetCurrentLayer(int layer) {m_currentLayer = layer;}
 
+  /// Has the cache load tiles up to @p radius rows and columns from the center of
+  /// the view, or a few when that is less, and keep them somewhat farther out.
+  void SetVisibleRadius(int radius) {m_loadRadius = std::max(radius, MIN_LOAD_RADIUS);}
+
   /// Whether @p tile is within @p radius rows and @p radius columns of the
   /// tile under the current position in its layer, or of the nearest tile
   /// when the position is off the image.
@@ -84,10 +89,15 @@ Q_SIGNALS:
   void SignalMemorySize(qint64);
 
 private:
+  static constexpr int MIN_LOAD_RADIUS = 3;
+  /// How much farther out than tiles are loaded they are kept.
+  static constexpr int KEEP_MARGIN = 3;
+
   TileSet * m_tileSet;
   // Null once the canvas is gone, as it can be while mapviz shuts down.
   QPointer<QOpenGLWidget> m_widget;
   std::atomic<int32_t> m_currentLayer;
+  std::atomic<int> m_loadRadius;
   mutable std::mutex m_currentPositionLock;
   tf2::Vector3 m_currentPosition;
   std::atomic<bool> m_exit;

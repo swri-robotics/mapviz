@@ -207,6 +207,44 @@ TEST(TileCacheProximity, NeedsTheRowAndTheColumnNearby)
   EXPECT_FALSE(cache.IsNear(*layer->GetTile(7, 4), 3));
 }
 
+TEST(TilesInView, CoversAWideView)
+{
+  // 16 by 4 tiles in the full-resolution layer, of 256 units each.
+  const TileSetOnDisk on_disk(4096, 1024);
+  multires_image::TileSet tile_set(on_disk.GeoFile());
+  ASSERT_TRUE(tile_set.Load());
+  multires_image::TileSetLayer * layer = tile_set.GetLayer(0);
+
+  // Centered on column 8 and row 1.  The views used to stop 2 or 3 tiles from
+  // the center however wide the view was, which left its edges blurry (#1214).
+  const double x = 1000.0 + 8 * 256 + 128;
+  const double y = 2000.0 - 256 - 128;
+  multires_image::TileRange range = layer->TilesInView(x, y, 5 * 256, 100.0, 1);
+  EXPECT_EQ(3, range.start_column);
+  EXPECT_EQ(13, range.end_column);
+  EXPECT_EQ(0, range.start_row);
+  EXPECT_EQ(2, range.end_row);
+  EXPECT_EQ(5, range.radius);
+
+  // Never less than the smallest radius.
+  range = layer->TilesInView(x, y, 1.0, 1.0, 2);
+  EXPECT_EQ(6, range.start_column);
+  EXPECT_EQ(10, range.end_column);
+  EXPECT_EQ(0, range.start_row);
+  EXPECT_EQ(3, range.end_row);
+  EXPECT_EQ(2, range.radius);
+
+  // Never past the layer, from inside or outside the image.
+  range = layer->TilesInView(x, y, 1e9, 1e9, 2);
+  EXPECT_EQ(0, range.start_column);
+  EXPECT_EQ(15, range.end_column);
+  EXPECT_EQ(0, range.start_row);
+  EXPECT_EQ(3, range.end_row);
+  range = layer->TilesInView(1000.0 + 40 * 256, y, 128.0, 128.0, 2);
+  EXPECT_EQ(13, range.start_column);
+  EXPECT_EQ(15, range.end_column);
+}
+
 int main(int argc, char ** argv)
 {
   // QOpenGLWidget needs a QApplication, which needs a display.

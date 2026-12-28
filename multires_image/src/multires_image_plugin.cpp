@@ -41,8 +41,11 @@
 #include <QWidget>
 
 // C++ standard libraries
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 
@@ -229,7 +232,20 @@ void MultiresImagePlugin::Draw(double x, double y, double scale)
     // scale is per logical pixel; the layer has to match the device pixels a
     // scaled (HiDPI) display draws with.
     const double device_pixel_ratio = canvas_ != nullptr ? canvas_->devicePixelRatioF() : 1.0;
-    tile_view_->SetView(center_x_, center_y_, 1, scale / device_pixel_ratio);
+    // The view can be rotated, so cover the circle around it.
+    const double radius =
+      canvas_ != nullptr ? std::hypot(canvas_->width(), canvas_->height()) * scale * 0.5 : 0.0;
+    double half_width = 0.0;
+    double half_height = 0.0;
+    for (const double corner_x : {x - radius, x + radius}) {
+      for (const double corner_y : {y - radius, y + radius}) {
+        const tf2::Vector3 corner = inverse_transform_ * tf2::Vector3(corner_x, corner_y, 0.0);
+        half_width = std::max(half_width, std::abs(corner.x() - center_x_));
+        half_height = std::max(half_height, std::abs(corner.y() - center_y_));
+      }
+    }
+    tile_view_->SetView(
+      center_x_, center_y_, half_width, half_height, scale / device_pixel_ratio);
 
     tile_view_->Draw();
 

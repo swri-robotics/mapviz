@@ -81,7 +81,8 @@ MultiresView::MultiresView(multires_image::TileSet * tiles, QOpenGLWidget * widg
   }
 }
 
-void MultiresView::SetView(double x, double y, double /*radius*/, double scale)
+void MultiresView::SetView(
+  double x, double y, double half_width, double half_height, double scale)
 {
   const int layer = multires_image::TileSet::LayerForScale(
     min_scale_, scale, m_tiles->LayerCount());
@@ -91,43 +92,14 @@ void MultiresView::SetView(double x, double y, double /*radius*/, double scale)
     m_cache.SetCurrentLayer(layer);
   }
 
-  int row, column;
-  m_tiles->GetLayer(m_currentLayer)->GetTileIndex(x, y, row, column);
+  const multires_image::TileRange tiles = m_tiles->GetLayer(m_currentLayer)->TilesInView(
+    x, y, half_width, half_height, 3);
+  m_startRow = tiles.start_row;
+  m_startColumn = tiles.start_column;
+  m_endRow = tiles.end_row;
+  m_endColumn = tiles.end_column;
 
-  int size = 3;
-
-  m_startRow = row - size;
-  if (m_startRow < 0) {
-    m_startRow = 0;
-  }
-  if (m_startRow >= m_tiles->GetLayer(m_currentLayer)->RowCount()) {
-    m_startRow = m_tiles->GetLayer(m_currentLayer)->RowCount() - 1;
-  }
-
-  m_endRow = row + size;
-  if (m_endRow < 0) {
-    m_endRow = 0;
-  }
-  if (m_endRow >= m_tiles->GetLayer(m_currentLayer)->RowCount()) {
-    m_endRow = m_tiles->GetLayer(m_currentLayer)->RowCount() - 1;
-  }
-
-  m_startColumn = column - size;
-  if (m_startColumn < 0) {
-    m_startColumn = 0;
-  }
-  if (m_startColumn >= m_tiles->GetLayer(m_currentLayer)->ColumnCount()) {
-    m_startColumn = m_tiles->GetLayer(m_currentLayer)->ColumnCount() - 1;
-  }
-
-  m_endColumn = column + size;
-  if (m_endColumn < 0) {
-    m_endColumn = 0;
-  }
-  if (m_endColumn >= m_tiles->GetLayer(m_currentLayer)->ColumnCount()) {
-    m_endColumn = m_tiles->GetLayer(m_currentLayer)->ColumnCount() - 1;
-  }
-
+  m_cache.SetVisibleRadius(tiles.radius);
   m_cache.Precache(x, y);
 }
 

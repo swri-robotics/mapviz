@@ -127,6 +127,8 @@ private:
   tf2::Vector3 m_scene_center;
 
   void Recenter();
+  /// Tells the tile view what is in view.
+  void UpdateTiles();
   /// The view scale in scene units per device pixel, in y.
   double DeviceScale() const;
   void MousePan(int x, int y);
