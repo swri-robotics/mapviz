@@ -3,6 +3,8 @@ title: "Tile Map"
 description: "Projects a geo-referenced multi-resolution tile map into the scene. Built-in sources include Carto, OpenStreetMap, Stamen (via Stadia Maps), USGS Satellite, and Bing Maps, and custom or local WMTS tile servers can also be configured. Downloaded tiles are cached on disk for offline use."
 image: "satellite.png"
 details: |
+  See [Setting up the Tile Map](/mapviz/guides/tile_map_setup) for how to choose a source, add an API key, set your location, use another tile server, and troubleshoot a missing map.
+
   **2.5D rendering.** Checking *2.5D rendering* adds depth cues to the map while keeping an orthographic top-down projection, so all other displays remain aligned with it. Steep ground is shaded darker using elevation data from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Buildings and trees are extruded upward on screen in proportion to their height, by the shared **2.5D Lean** setting in the main panel (see [Usage](/mapviz/usage/)). Because shading is uniform rather than directional and nothing casts shadows, the map looks consistent at any rotation. Buildings and trees appear when zoomed in to 3 m/px and 1.5 m/px respectively. Building outlines and heights come from [OpenStreetMap](https://www.openstreetmap.org/) via the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) or from Stadia Maps vector tiles; downloaded areas are cached on disk for 30 days. Trees are detected from aerial imagery or loaded from woods and individual trees mapped in OpenStreetMap. Roofs and treetops can be textured with the map imagery.
 
   ![Tile Map with 2.5D rendering, showing satellite imagery with extruded trees and buildings](/mapviz/assets/images/mapviz.png)
@@ -30,7 +32,7 @@ parameters:
   - name: "Base URL"
     description: "A template URL used to request map tiles, where `{level}` (or `{z}`), `{x}`, and `{y}` are replaced with tile coordinates (for example, `http://tile.stamen.com/terrain/{level}/{x}/{y}.png`)."
   - name: "API Key"
-    description: "Shown instead of Base URL when `Carto`, `Bing Maps (terrain)`, or a `Stamen` source is selected. Enter the service's API key and click `Save` to load tiles (without a key, Carto returns an \"API KEY REQUIRED\" placeholder tile). Keys can be created at [carto.com/basemaps/apikey](https://carto.com/basemaps/apikey), the [Microsoft Bing Maps Portal](https://msdn.microsoft.com/en-us/library/ff428642.aspx), and [Stadia Maps](https://client.stadiamaps.com/) (used by the Stamen sources), and are stored in the config as `carto_api_key`, `bing_api_key`, and `stadia_api_key`."
+    description: "Shown instead of Base URL when `Carto`, `Bing Maps (terrain)`, or a `Stamen` source is selected. Enter the service's API key and click `Save` to load tiles (without a key, Carto returns an \"API KEY REQUIRED\" placeholder tile). Keys can be created at [carto.com/basemaps/apikey](https://carto.com/basemaps/apikey) and [Stadia Maps](https://client.stadiamaps.com/) (used by the Stamen sources). Bing Maps keys work only for enterprise accounts until June 30, 2028; see [Bing Maps and Azure Maps](/mapviz/guides/tile_map_setup/#bing-maps-and-azure-maps). Keys are stored in the config as `carto_api_key`, `bing_api_key`, and `stadia_api_key`."
   - name: "Max Zoom"
     description: "Maximum zoom level requested from the tile source."
   - name: "2.5D rendering"

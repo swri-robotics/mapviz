@@ -10,6 +10,9 @@ has_children: false
 
 ## Pre-requisites
 
+For online maps, API keys, and how to set your location, see
+[Setting up the Tile Map]({{ site.baseurl }}/guides/tile_map_setup).
+
 First, ensure mapviz and its tile_map plugin are installed
 
 ```bash
@@ -144,7 +147,7 @@ Set the max zoom to the max zoom specified in previous steps.
 Save the WMTS source to your mapviz current config.
 
 Changes are not applied until you click **Save** (until then, the status line
-reads `Unsaved changes.  Click Save to apply them.`). Once a source is saved,
+reads `Unsaved changes: click Save to apply them`). Once a source is saved,
 the **Test** button requests a single tile and reports the result, which is the
 quickest way to distinguish a bad URL from an unreachable server. Failed tile
 requests are reported on the status line as they occur.
