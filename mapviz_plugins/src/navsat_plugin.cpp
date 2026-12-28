@@ -220,40 +220,34 @@ void NavSatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
 
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    QColor qcolor(color.c_str());
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    QColor qcolor(color->c_str());
     SetColor(qcolor);
     ui_.color->setColor(qcolor);
   }
 
-  if (node["draw_style"]) {
-    std::string draw_style = node["draw_style"].as<std::string>();
-
-    if (draw_style == "lines") {
+  if (const auto draw_style = ReadSetting<std::string>(node, "draw_style")) {
+    if (*draw_style == "lines") {
       ui_.drawstyle->setCurrentIndex(0);
       SetDrawStyle(LINES);
-    } else if (draw_style == "points") {
+    } else if (*draw_style == "points") {
       ui_.drawstyle->setCurrentIndex(1);
       SetDrawStyle(POINTS);
     }
   }
 
-  if (node["position_tolerance"]) {
-    auto position_tolerance = node["position_tolerance"].as<double>();
-    ui_.positiontolerance->setValue(position_tolerance);
-    PositionToleranceChanged(position_tolerance);
+  if (const auto position_tolerance = ReadSetting<double>(node, "position_tolerance")) {
+    ui_.positiontolerance->setValue(*position_tolerance);
+    PositionToleranceChanged(*position_tolerance);
   }
 
-  if (node["buffer_size"]) {
-    auto buffer_size = node["buffer_size"].as<int>();
-    ui_.buffersize->setValue(buffer_size);
-    BufferSizeChanged(buffer_size);
+  if (const auto buffer_size = ReadSetting<int>(node, "buffer_size")) {
+    ui_.buffersize->setValue(*buffer_size);
+    BufferSizeChanged(*buffer_size);
   }
 
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);

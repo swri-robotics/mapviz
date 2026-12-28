@@ -525,21 +525,17 @@ void PlanRoutePlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
 
 void PlanRoutePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["route_topic"]) {
-    std::string route_topic = node["route_topic"].as<std::string>();
-    ui_.topic->setText(route_topic.c_str());
+  if (const auto route_topic = ReadSetting<std::string>(node, "route_topic")) {
+    ui_.topic->setText(route_topic->c_str());
   }
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    ui_.color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(color->c_str()));
   }
-  if (node["service"]) {
-    std::string service = node["service"].as<std::string>();
-    ui_.service->setText(service.c_str());
+  if (const auto service = ReadSetting<std::string>(node, "service")) {
+    ui_.service->setText(service->c_str());
   }
-  if (node["start_from_vehicle"]) {
-    bool start_from_vehicle = node["start_from_vehicle"].as<bool>();
-    ui_.start_from_vehicle->setChecked(start_from_vehicle);
+  if (const auto start_from_vehicle = ReadSetting<bool>(node, "start_from_vehicle")) {
+    ui_.start_from_vehicle->setChecked(*start_from_vehicle);
   }
 
   PlanRoute();

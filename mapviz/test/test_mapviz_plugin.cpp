@@ -46,6 +46,7 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/read_setting.hpp>
 #include <mapviz/topic_source.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -226,6 +227,49 @@ TEST(QosConfig, IgnoresValuesThatAreNotSettings)
     plugin.LoadQosConfig(node, qos);
     ExpectSameQos(before, qos);
   }
+}
+
+/// A TestPlugin with a few settings of its own.
+class ConfiguredPlugin : public TestPlugin
+{
+public:
+  int size = 1;
+  std::string color = "red";
+  rmw_qos_profile_t qos = rmw_qos_profile_default;
+
+protected:
+  void LoadConfig(const YAML::Node & node, const std::string &) override
+  {
+    size = ReadSetting<int>(node, "size").value_or(size);
+    LoadQosConfig(node, qos);
+    color = ReadSetting<std::string>(node, "color").value_or(color);
+  }
+};
+
+TEST(LoadConfigPlugin, LoadsTheSettingsAfterOneThatCannotBeRead)
+{
+  // The first bad value used to keep the rest from loading, and their defaults
+  // were saved when mapviz exited (see #1182).
+  ConfiguredPlugin plugin;
+  try {
+    plugin.LoadConfigPlugin(
+      YAML::Load("size: large\nqos_depth: deep\nqos_history: 2\ncolor: blue\n"), "");
+    ADD_FAILURE() << "The unreadable settings weren't reported";
+  } catch (const mapviz::UnreadableSettings & e) {
+    const std::string message = e.what();
+    EXPECT_NE(std::string::npos, message.find("size (")) << message;
+    EXPECT_NE(std::string::npos, message.find("; qos_depth (")) << message;
+    EXPECT_EQ(std::string::npos, message.find("color")) << message;
+  }
+
+  EXPECT_EQ(1, plugin.size);
+  EXPECT_EQ("blue", plugin.color);
+  EXPECT_EQ(rmw_qos_profile_default.depth, plugin.qos.depth);
+  EXPECT_EQ(RMW_QOS_POLICY_HISTORY_KEEP_ALL, plugin.qos.history);
+
+  // What one config got wrong isn't reported for the next one.
+  EXPECT_NO_THROW(plugin.LoadConfigPlugin(YAML::Load("size: 3\n"), ""));
+  EXPECT_EQ(3, plugin.size);
 }
 
 /// A TestPlugin that keeps what it reports through PrintError().

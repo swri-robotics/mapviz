@@ -310,45 +310,41 @@ void GridPlugin::Transform(std::list<tf2::Vector3> & src, std::list<tf2::Vector3
 
 void GridPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    ui_.color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(color->c_str()));
   }
 
-  if (node["frame"]) {
-    std::string frame = node["frame"].as<std::string>();
-    ui_.frame->setText(QString::fromStdString(frame));
+  if (const auto frame = ReadSetting<std::string>(node, "frame")) {
+    ui_.frame->setText(QString::fromStdString(*frame));
   }
 
-  if (node["x"]) {
-    float x = node["x"].as<float>();
-    ui_.x->setValue(x);
+  if (const auto x = ReadSetting<float>(node, "x")) {
+    ui_.x->setValue(*x);
   }
 
-  if (node["y"]) {
-    float y = node["y"].as<float>();
-    ui_.y->setValue(y);
+  if (const auto y = ReadSetting<float>(node, "y")) {
+    ui_.y->setValue(*y);
   }
 
-  if (node["alpha"]) {
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.alpha->setValue(node["alpha"].as<double>());
+    ui_.alpha->setValue(*value);
     alpha_ = ui_.alpha->value();
   }
 
-  if (node["size"]) {
-    ui_.size->setValue(node["size"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "size")) {
+    ui_.size->setValue(*value);
     size_ = ui_.size->value();
   }
 
-  if (node["rows"]) {
-    ui_.rows->setValue(node["rows"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "rows")) {
+    ui_.rows->setValue(*value);
     rows_ = ui_.rows->value();
   }
 
-  if (node["columns"]) {
-    ui_.columns->setValue(node["columns"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "columns")) {
+    ui_.columns->setValue(*value);
     columns_ = ui_.columns->value();
   }
 

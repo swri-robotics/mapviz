@@ -387,30 +387,24 @@ void RoutePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   LoadQosConfig(node, qos, "route");
   rmw_qos_profile_t position_qos = position_qos_;
   LoadQosConfig(node, position_qos, "position");
-  if (node["topic"]) {
-    std::string route_topic = node["topic"].as<std::string>();
-    ui_.topic->setText(route_topic.c_str());
+  if (const auto route_topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(route_topic->c_str());
   }
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    ui_.color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(color->c_str()));
   }
-  if (node["postopic"]) {
-    std::string pos_topic = node["postopic"].as<std::string>();
-    ui_.positiontopic->setText(pos_topic.c_str());
+  if (const auto pos_topic = ReadSetting<std::string>(node, "postopic")) {
+    ui_.positiontopic->setText(pos_topic->c_str());
   }
-  if (node["poscolor"]) {
-    std::string poscolor = node["poscolor"].as<std::string>();
-    ui_.positioncolor->setColor(QColor(poscolor.c_str()));
+  if (const auto poscolor = ReadSetting<std::string>(node, "poscolor")) {
+    ui_.positioncolor->setColor(QColor(poscolor->c_str()));
   }
 
-  if (node["draw_style"]) {
-    std::string draw_style = node["draw_style"].as<std::string>();
-
-    if (draw_style == "lines") {
+  if (const auto draw_style = ReadSetting<std::string>(node, "draw_style")) {
+    if (*draw_style == "lines") {
       draw_style_ = LINES;
       ui_.drawstyle->setCurrentIndex(0);
-    } else if (draw_style == "points") {
+    } else if (*draw_style == "points") {
       draw_style_ = POINTS;
       ui_.drawstyle->setCurrentIndex(1);
     }

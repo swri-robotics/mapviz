@@ -386,18 +386,16 @@ void DrawPolygonPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void DrawPolygonPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["frame"]) {
-    source_frame_ = node["frame"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "frame")) {
+    source_frame_ = *value;
     ui_.frame->setText(source_frame_.c_str());
   }
 
-  if (node["polygon_topic"]) {
-    std::string polygon_topic = node["polygon_topic"].as<std::string>();
-    ui_.topic->setText(polygon_topic.c_str());
+  if (const auto polygon_topic = ReadSetting<std::string>(node, "polygon_topic")) {
+    ui_.topic->setText(polygon_topic->c_str());
   }
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    ui_.color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(color->c_str()));
   }
 }
 

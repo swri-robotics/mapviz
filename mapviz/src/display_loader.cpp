@@ -44,14 +44,15 @@
 #include <vector>
 
 #include <pluginlib/exceptions.hpp>
+#include <mapviz/read_setting.hpp>
 
 namespace mapviz
 {
 namespace
 {
 /// Reads one entry of the "displays" list, filling in defaults for anything
-/// missing.  Throws if the entry has no type.
-DisplaySpec ReadDisplay(const YAML::Node & entry)
+/// missing or unreadable.  Throws if the entry has no type.
+DisplaySpec ReadDisplay(const YAML::Node & entry, const ReportSettingFunction & report)
 {
   if (!entry.IsMap() || !entry["type"]) {
     throw std::invalid_argument("it has no type");
@@ -59,16 +60,17 @@ DisplaySpec ReadDisplay(const YAML::Node & entry)
 
   DisplaySpec display;
   display.type = entry["type"].as<std::string>();
-  display.name = entry["name"] ? entry["name"].as<std::string>() : display.type;
-  display.config = entry["config"] ? entry["config"] : YAML::Node(YAML::NodeType::Map);
-  if (display.config.IsMap()) {
-    if (display.config["visible"]) {
-      display.visible = display.config["visible"].as<bool>();
-    }
-    if (display.config["collapsed"]) {
-      display.collapsed = display.config["collapsed"].as<bool>();
-    }
+  display.name = ReadSetting<std::string>(entry, "name", report).value_or(display.type);
+  display.config = YAML::Node(YAML::NodeType::Map);
+  if (const YAML::Node config = entry["config"]; config && config.IsMap()) {
+    display.config = config;
+  } else if (config && !config.IsNull()) {
+    report("config", "not a map of settings");
   }
+  display.visible =
+    ReadSetting<bool>(display.config, "visible", report).value_or(display.visible);
+  display.collapsed =
+    ReadSetting<bool>(display.config, "collapsed", report).value_or(display.collapsed);
   return display;
 }
 }  // namespace
@@ -80,6 +82,8 @@ std::optional<std::string> TryLoadDisplay(const std::function<void()> & load)
     return std::nullopt;
   } catch (const pluginlib::PluginlibException & e) {
     return std::string("could not be created: ") + e.what();
+  } catch (const UnreadableSettings & e) {
+    return std::string("was loaded without settings that can't be read: ") + e.what();
   } catch (const YAML::Exception & e) {
     return std::string("failed with a YAML error: ") + e.what();
   } catch (const rclcpp::exceptions::RCLError & e) {
@@ -116,14 +120,23 @@ std::vector<std::string> LoadDisplays(
     // Until the entry has been read, all there is to identify it by is its
     // position in the list.
     std::string label = "display " + std::to_string(i + 1);
+    std::vector<std::string> ignored;
+    const auto report = [&ignored](const std::string & key, const std::string & reason) {
+        ignored.push_back(key + " (" + reason + ")");
+      };
     const std::optional<std::string> failure = TryLoadDisplay(
       [&]() {
-        const DisplaySpec display = ReadDisplay(displays[i]);
+        const DisplaySpec display = ReadDisplay(displays[i], report);
         label = display.type + " (" + display.name + ")";
         load_display(display);
       });
+    for (const std::string & setting : ignored) {
+      RCLCPP_ERROR(logger, "Ignoring a setting of %s: %s", label.c_str(), setting.c_str());
+    }
     if (failure) {
       RCLCPP_ERROR(logger, "%s %s", label.c_str(), failure->c_str());
+    }
+    if (failure || !ignored.empty()) {
       failures.push_back(label);
     }
   }
@@ -198,18 +211,22 @@ DisplaySpec CopyDisplay(
 
   // YAML::Load() parses the text; constructing a YAML::Node from it would
   // instead make a single scalar holding the whole document.
-  return ReadDisplay(YAML::Load(out.c_str()));
+  return ReadDisplay(
+    YAML::Load(out.c_str()),
+    [](const std::string & key, const std::string & reason) {
+      throw UnreadableSettings(key + " (" + reason + ")");
+    });
 }
 QMessageBox * ShowLoadFailures(QWidget * parent, const std::vector<std::string> & failures)
 {
-  std::string message = "The following plugin(s) failed to load:\n";
+  std::string message = "The following display(s) could not be loaded, or lost some settings:\n";
   for (const std::string & failure : failures) {
     message += failure + "\n";
   }
   message += "\nCheck the ROS log for more details.";
 
   auto * box = new QMessageBox(
-    QMessageBox::Warning, "Failed to load plugins", QString::fromStdString(message),
+    QMessageBox::Warning, "Failed to load displays", QString::fromStdString(message),
     QMessageBox::Ok, parent);
   box->setAttribute(Qt::WA_DeleteOnClose);
   box->open();

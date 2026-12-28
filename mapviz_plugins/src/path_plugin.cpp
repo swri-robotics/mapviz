@@ -205,15 +205,13 @@ void PathPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    QColor qcolor(color.c_str());
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    QColor qcolor(color->c_str());
     SetColor(qcolor);
     ui_.path_color->setColor(qcolor);
   }

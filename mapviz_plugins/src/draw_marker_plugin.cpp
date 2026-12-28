@@ -442,52 +442,67 @@ void DrawMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void DrawMarkerPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["frame"]) {
-    source_frame_ = node["frame"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "frame")) {
+    source_frame_ = *value;
     ui_.frame->setText(source_frame_.c_str());
   }
 
-  if (node["topic"]) {
-    ui_.topic->setText(node["topic"].as<std::string>().c_str());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(value->c_str());
   }
 
-  if (node["type"]) {
-    int type = node["type"].as<int>();
-    if (type >= 0 && type < ui_.marker_type->count()) {
-      ui_.marker_type->setCurrentIndex(type);
+  if (const auto type = ReadSetting<int>(node, "type")) {
+    if (*type >= 0 && *type < ui_.marker_type->count()) {
+      ui_.marker_type->setCurrentIndex(*type);
     }
   }
 
-  if (node["namespace"]) {
-    ui_.marker_ns->setText(node["namespace"].as<std::string>().c_str());
+  if (const auto value = ReadSetting<std::string>(node, "namespace")) {
+    ui_.marker_ns->setText(value->c_str());
   }
 
-  if (node["id"]) {
-    ui_.marker_id->setValue(node["id"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "id")) {
+    ui_.marker_id->setValue(*value);
   }
 
-  if (node["color"]) {
-    ui_.color->setColor(QColor(node["color"].as<std::string>().c_str()));
+  if (const auto value = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(value->c_str()));
   }
 
-  if (node["alpha"]) {
-    ui_.alpha->setValue(node["alpha"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*value);
   }
 
-  if (node["scale"]) {
-    ui_.scale->setValue(node["scale"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "scale")) {
+    ui_.scale->setValue(*value);
   }
 
   // Restoring the vertices is what makes a drawing outlive the session it was
   // made in; without it the plugin comes back configured but empty.
-  if (node["vertices"]) {
-    vertices_.clear();
-    for (const auto & vertex : node["vertices"]) {
-      if (vertex.size() >= 2) {
-        vertices_.emplace_back(vertex[0].as<double>(), vertex[1].as<double>(), 0.0);
+  if (const YAML::Node vertices = node["vertices"]) {
+    // An empty list is saved without a value.
+    bool is_readable = vertices.IsSequence() || vertices.IsNull();
+    if (is_readable) {
+      vertices_.clear();
+      for (const auto & vertex : vertices) {
+        if (vertex.IsSequence() && vertex.size() < 2) {
+          continue;
+        }
+        double x = 0.0;
+        double y = 0.0;
+        if (vertex.IsSequence() && YAML::convert<double>::decode(vertex[0], x) &&
+          YAML::convert<double>::decode(vertex[1], y))
+        {
+          vertices_.emplace_back(x, y, 0.0);
+        } else {
+          is_readable = false;
+        }
       }
+      transformed_vertices_.resize(vertices_.size());
     }
-    transformed_vertices_.resize(vertices_.size());
+    if (!is_readable) {
+      ReportUnreadableSetting("vertices", "not a list of points");
+    }
   }
 }
 

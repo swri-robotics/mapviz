@@ -436,9 +436,8 @@ void AttitudeIndicatorPlugin::LoadConfig(const YAML::Node & node, const std::str
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
 
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
 
   QRect current = placer_.rect();
@@ -447,20 +446,20 @@ void AttitudeIndicatorPlugin::LoadConfig(const YAML::Node & node, const std::str
   int width = current.width();
   int height = current.height();
 
-  if (node["x"]) {
-    x = node["x"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "x")) {
+    x = *value;
   }
 
-  if (node["y"]) {
-    y = node["y"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "y")) {
+    y = *value;
   }
 
-  if (node["width"]) {
-    width = node["width"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "width")) {
+    width = *value;
   }
 
-  if (node["height"]) {
-    height = node["height"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "height")) {
+    height = *value;
   }
 
   const QRect position = PlaceableWindowProxy::RectFromConfig(x, y, width, height);

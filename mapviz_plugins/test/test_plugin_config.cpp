@@ -103,6 +103,7 @@
 #include <mapviz_plugins/tf_frame_plugin.hpp>
 #include "ui_measuring_config.h"  // NOLINT(build/include_subdir)
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/read_setting.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 // IWYU pragma: no_include <compare>
@@ -529,7 +530,7 @@ TEST(DisparityConfig, RejectsSizesAndOffsetsThatAreNotInts)
       plugin.SetNode(*g_node);
       EXPECT_THROW(
         plugin.LoadConfigPlugin(YAML::Load(std::string(key) + ": " + value), ""),
-        YAML::BadConversion);
+        mapviz::UnreadableSettings);
     }
   }
 }
@@ -557,7 +558,7 @@ void ExpectBufferSizeReadAsAnInt()
     plugin.SetNode(*g_node);
     EXPECT_THROW(
       plugin.LoadConfigPlugin(YAML::Load(std::string("buffer_size: ") + value), ""),
-      YAML::BadConversion);
+      mapviz::UnreadableSettings);
   }
 
   // The buffer keeps the size the widget shows, not the one in the config.
@@ -1153,6 +1154,68 @@ TEST(InvalidNames, DrawPolygonDoesNotPublishToARejectedTopic)
     EXPECT_NO_THROW(plugin.PublishPolygon());
     EXPECT_TRUE(ReportedInvalid(plugin.errors, "topic name"));
   }
+}
+
+TEST(DrawMarkerConfig, KeepsTheVerticesThatCanBeRead)
+{
+  mapviz_plugins::DrawMarkerPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  EXPECT_THROW(
+    plugin.LoadConfigPlugin(
+      YAML::Load("vertices: [[1, 2], [3, north], 4, [5, 6]]\nscale: 2.5\n"), ""),
+    mapviz::UnreadableSettings);
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  const YAML::Node saved = YAML::Load(emitter.c_str());
+  EXPECT_DOUBLE_EQ(2.5, saved["scale"].as<double>());
+  ASSERT_EQ(2u, saved["vertices"].size());
+  EXPECT_DOUBLE_EQ(2.0, saved["vertices"][0][1].as<double>());
+  EXPECT_DOUBLE_EQ(5.0, saved["vertices"][1][0].as<double>());
+
+  // Like any other setting that can't be read, it leaves the current value.
+  EXPECT_THROW(
+    plugin.LoadConfigPlugin(YAML::Load("vertices: none\n"), ""), mapviz::UnreadableSettings);
+  YAML::Emitter emitter_again;
+  emitter_again << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter_again, "");
+  emitter_again << YAML::EndMap;
+  EXPECT_EQ(2u, YAML::Load(emitter_again.c_str())["vertices"].size());
+}
+
+template<typename PluginType>
+void ExpectSettingsKeptAfterANegativePointSize()
+{
+  PluginType plugin;
+  plugin.SetNode(*g_node);
+  try {
+    plugin.LoadConfigPlugin(YAML::Load("size: -4\nbuffer_size: 17\nalpha: 0.25\n"), "");
+  } catch (const mapviz::UnreadableSettings &) {
+    // Whether yaml-cpp reads a negative number as unsigned depends on its
+    // version.
+  }
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  const YAML::Node saved = YAML::Load(emitter.c_str());
+  EXPECT_EQ(17, saved["buffer_size"].as<int>());
+  EXPECT_DOUBLE_EQ(0.25, saved["alpha"].as<double>());
+  EXPECT_GT(saved["size"].as<int>(), 0);
+}
+
+TEST(LaserScanConfig, KeepsTheSettingsAfterANegativePointSize)
+{
+  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::LaserScanPlugin>();
+}
+
+TEST(PointCloud2Config, KeepsTheSettingsAfterANegativePointSize)
+{
+  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::PointCloud2Plugin>();
 }
 
 TEST(ImageTransport, ReportsATransportThatIsNotInstalled)

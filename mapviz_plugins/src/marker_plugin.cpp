@@ -835,14 +835,14 @@ void MarkerPlugin::Transform()
 void MarkerPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
   LoadQosConfig(node, qos_);
-  if (node["use_pixel_scale"]) {
-    ui_.usePixelScale->setChecked(node["use_pixel_scale"].as<bool>());
+  if (const auto value = ReadSetting<bool>(node, "use_pixel_scale")) {
+    ui_.usePixelScale->setChecked(*value);
   }
-  if (node["message_type"]) {
-    message_type_ = TrimString(node["message_type"].as<std::string>());
+  if (const auto value = ReadSetting<std::string>(node, "message_type")) {
+    message_type_ = TrimString(*value);
   }
-  if (node["topic"]) {
-    std::string topic = TrimString(node["topic"].as<std::string>());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    std::string topic = TrimString(*value);
     ui_.topic->setText(topic.c_str());
 
     // Not TopicEdited(), which forgets the type of a changed topic.

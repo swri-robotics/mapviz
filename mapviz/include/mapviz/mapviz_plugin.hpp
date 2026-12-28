@@ -48,6 +48,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -64,6 +65,7 @@
 #include <tf2/transform_datatypes.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <tf2_ros/transform_listener.hpp>
+#include <mapviz/read_setting.hpp>
 #include <mapviz/topic_source.hpp>
 #include <mapviz/widgets.hpp>
 #include "mapviz/status_label.hpp"
@@ -392,11 +394,18 @@ public:
    * The framework's entry points to LoadConfig()/SaveConfig().  Like
    * DrawPlugin()/PaintPlugin(), these assert the GUI thread on behalf of the
    * plugin's overrides, which read and write widgets.
+   *
+   * If ReadSetting() skipped settings that can't be read, LoadConfigPlugin()
+   * throws an UnreadableSettings that lists them, after loading the others.
    */
   void LoadConfigPlugin(const YAML::Node & load, const std::string & path)
   {
     MAPVIZ_ASSERT_GUI_THREAD();
+    unreadable_settings_.clear();
     LoadConfig(load, path);
+    if (!unreadable_settings_.empty()) {
+      throw UnreadableSettings(unreadable_settings_);
+    }
   }
 
   void SaveConfigPlugin(YAML::Emitter & emitter, const std::string & path)
@@ -478,8 +487,43 @@ protected:
 
   virtual void Transform() = 0;
 
+  /// Read each setting with ReadSetting(), so that one that can't be read
+  /// doesn't keep the others from loading.
   virtual void LoadConfig(const YAML::Node & load, const std::string & path) = 0;
   virtual void SaveConfig(YAML::Emitter & emitter, const std::string & path) = 0;
+
+  /**
+   * Reads the setting @p key of a config as a @p T, for LoadConfig().
+   *
+   * A setting that can't be read, such as a word where a number belongs, gives
+   * nothing, like a missing one.  LoadConfigPlugin() reports it once the other
+   * settings have been loaded.
+   *
+   * @param[in] config The map that has the setting.
+   * @param[in] key    The setting to read.
+   * @param[in] group  Put before the key in the report, such as "colors." for
+   *                   settings nested in "colors".
+   */
+  template<typename T>
+  std::optional<T> ReadSetting(
+    const YAML::Node & config, const std::string & key, const std::string & group = "")
+  {
+    return mapviz::ReadSetting<T>(
+      config, key,
+      [this, &group](const std::string & unreadable_key, const std::string & reason) {
+        ReportUnreadableSetting(group + unreadable_key, reason);
+      });
+  }
+
+  /// Has LoadConfigPlugin() report a setting that ReadSetting() can't check, such
+  /// as a list with a bad entry.
+  void ReportUnreadableSetting(const std::string & key, const std::string & reason)
+  {
+    if (!unreadable_settings_.empty()) {
+      unreadable_settings_ += "; ";
+    }
+    unreadable_settings_ += key + " (" + reason + ")";
+  }
 
   /**
    * Subscribe to @p topic, delivering every message to @p on_gui_thread on the
@@ -712,30 +756,29 @@ protected:
    */
   void LoadQosConfig(
     const YAML::Node & node, rmw_qos_profile_t & qos,
-    const std::string prefix = "") const
+    const std::string prefix = "")
   {
     auto read = [this, &node, &prefix](
       const std::string & key, std::initializer_list<int> valid, auto & field)
       {
-        if (!node[prefix + key]) {
+        const std::optional<int> value = ReadSetting<int>(node, prefix + key);
+        if (!value) {
           return;
         }
-        const int value = node[prefix + key].as<int>();
-        if (std::find(valid.begin(), valid.end(), value) == valid.end()) {
+        if (std::find(valid.begin(), valid.end(), *value) == valid.end()) {
           RCLCPP_WARN(
             Logger(), "Ignoring %s%s: %d is not one of its settings", prefix.c_str(),
-            key.c_str(), value);
+            key.c_str(), *value);
           return;
         }
-        field = static_cast<std::remove_reference_t<decltype(field)>>(value);
+        field = static_cast<std::remove_reference_t<decltype(field)>>(*value);
       };
 
-    if (node[prefix + "qos_depth"]) {
-      const int depth = node[prefix + "qos_depth"].as<int>();
-      if (depth < 0) {
-        RCLCPP_WARN(Logger(), "Ignoring %sqos_depth: %d is negative", prefix.c_str(), depth);
+    if (const auto depth = ReadSetting<int>(node, prefix + "qos_depth")) {
+      if (*depth < 0) {
+        RCLCPP_WARN(Logger(), "Ignoring %sqos_depth: %d is negative", prefix.c_str(), *depth);
       } else {
-        qos.depth = static_cast<size_t>(depth);
+        qos.depth = static_cast<size_t>(*depth);
       }
     }
     read(
@@ -802,6 +845,9 @@ private:
   // which steer subscription callbacks onto the GUI thread and make raw,
   // thread-unsafe access explicit at the call site.
   std::shared_ptr<rclcpp::Node> node_;
+
+  // The settings that ReadSetting() couldn't read during LoadConfigPlugin().
+  std::string unreadable_settings_;
 
   // Collect basic profiling info to know how much time each plugin
   // spends in Transform(), Paint(), and Draw().

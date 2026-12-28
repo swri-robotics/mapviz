@@ -191,55 +191,49 @@ void TfFramePlugin::LoadConfig(
   const YAML::Node & node,
   const std::string & /*path*/)
 {
-  if (node["frame"]) {
-    source_frame_ = node["frame"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "frame")) {
+    source_frame_ = *value;
     ui_.frame->setText(source_frame_.c_str());
   }
 
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    QColor qcolor(color.c_str());
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    QColor qcolor(color->c_str());
     SetColor(qcolor);
     ui_.color->setColor(qcolor);
   }
 
-  if (node["draw_style"]) {
-    std::string draw_style = node["draw_style"].as<std::string>();
-
-    if (draw_style == "lines") {
+  if (const auto draw_style = ReadSetting<std::string>(node, "draw_style")) {
+    if (*draw_style == "lines") {
       ui_.drawstyle->setCurrentIndex(0);
       SetDrawStyle(LINES);
-    } else if (draw_style == "points") {
+    } else if (*draw_style == "points") {
       ui_.drawstyle->setCurrentIndex(1);
       SetDrawStyle(POINTS);
-    } else if (draw_style == "arrows") {
+    } else if (*draw_style == "arrows") {
       ui_.drawstyle->setCurrentIndex(2);
       SetDrawStyle(ARROWS);
     }
   }
 
-  if (node["position_tolerance"]) {
-    auto position_tolerance = node["position_tolerance"].as<double>();
-    ui_.positiontolerance->setValue(position_tolerance);
-    PositionToleranceChanged(position_tolerance);
+  if (const auto position_tolerance = ReadSetting<double>(node, "position_tolerance")) {
+    ui_.positiontolerance->setValue(*position_tolerance);
+    PositionToleranceChanged(*position_tolerance);
   }
 
-  if (node["buffer_size"]) {
+  if (const auto value = ReadSetting<int>(node, "buffer_size")) {
     // The widget clamps the value to its range; use what it holds.
-    ui_.buffersize->setValue(node["buffer_size"].as<int>());
+    ui_.buffersize->setValue(*value);
     BufferSizeChanged(ui_.buffersize->value());
   }
 
-  if (node["static_arrow_sizes"]) {
-    bool static_arrow_sizes = node["static_arrow_sizes"].as<bool>();
-    ui_.static_arrow_sizes->setChecked(static_arrow_sizes);
-    SetStaticArrowSizes(static_arrow_sizes);
+  if (const auto static_arrow_sizes = ReadSetting<bool>(node, "static_arrow_sizes")) {
+    ui_.static_arrow_sizes->setChecked(*static_arrow_sizes);
+    SetStaticArrowSizes(*static_arrow_sizes);
   }
 
-  if (node["arrow_size"]) {
-    int arrow_size = node["arrow_size"].as<int>();
-    ui_.arrow_size->setValue(arrow_size);
-    SetArrowSize(arrow_size);
+  if (const auto arrow_size = ReadSetting<int>(node, "arrow_size")) {
+    ui_.arrow_size->setValue(*arrow_size);
+    SetArrowSize(*arrow_size);
   }
 
   FrameEdited();

@@ -1272,20 +1272,28 @@ void TileMapPlugin::Transform()
 
 void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
 {
-  if (node[CUSTOM_SOURCES_KEY]) {
-    const YAML::Node & sources = node[CUSTOM_SOURCES_KEY];
-    YAML::Node::const_iterator source_iter;
-    for (auto source_yaml : sources) {
-      std::string type;
-      if (source_yaml[TYPE_KEY]) {
-        // If the type isn't set, we'll assume it's WMTS
-        type = source_yaml[TYPE_KEY].as<std::string>();
+  const YAML::Node sources = node[CUSTOM_SOURCES_KEY];
+  if (sources && !sources.IsSequence() && !sources.IsNull()) {
+    ReportUnreadableSetting(CUSTOM_SOURCES_KEY, "not a list");
+  } else if (sources) {
+    for (size_t i = 0; i < sources.size(); i++) {
+      const YAML::Node source_yaml = sources[i];
+      const std::string entry = CUSTOM_SOURCES_KEY + "[" + std::to_string(i) + "]";
+      if (!source_yaml.IsMap()) {
+        ReportUnreadableSetting(entry, "not a map of settings");
+        continue;
       }
-      if (!source_yaml[NAME_KEY]) {
+      std::string type;
+      if (const auto value = ReadSetting<std::string>(source_yaml, TYPE_KEY, entry + ".")) {
+        // If the type isn't set, we'll assume it's WMTS
+        type = *value;
+      }
+      const auto saved_name = ReadSetting<std::string>(source_yaml, NAME_KEY, entry + ".");
+      if (!saved_name) {
         PrintWarning("Skipping a custom tile source that has no name");
         continue;
       }
-      const QString name = QString::fromStdString(source_yaml[NAME_KEY].as<std::string>());
+      const QString name = QString::fromStdString(*saved_name);
       if (IsBuiltInSourceName(tile_sources_, name)) {
         PrintWarning(
           "Skipping custom tile source \"" + name.toStdString() +
@@ -1294,7 +1302,9 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
       }
       std::shared_ptr<TileSource> source;
       if (type == "wmts" || type.empty()) {
-        if (!source_yaml[BASE_URL_KEY] || !source_yaml[MAX_ZOOM_KEY]) {
+        const auto base_url = ReadSetting<std::string>(source_yaml, BASE_URL_KEY, entry + ".");
+        const auto max_zoom = ReadSetting<int>(source_yaml, MAX_ZOOM_KEY, entry + ".");
+        if (!base_url || !max_zoom) {
           PrintWarning(
             "Skipping custom tile source \"" + name.toStdString() +
             "\": it needs both " + BASE_URL_KEY + " and " + MAX_ZOOM_KEY);
@@ -1302,9 +1312,9 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
         }
         source = std::make_shared<WmtsSource>(
           name,
-          QString::fromStdString(source_yaml[BASE_URL_KEY].as<std::string>()),
+          QString::fromStdString(*base_url),
           true,
-          source_yaml[MAX_ZOOM_KEY].as<int>());
+          *max_zoom);
       } else if (type == "bing") {
         source = std::make_shared<BingSource>(name);
       } else {
@@ -1320,44 +1330,42 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
     }
   }
 
-  if (node[BING_API_KEY]) {
-    std::string key = node[BING_API_KEY].as<std::string>();
+  if (const auto key = ReadSetting<std::string>(node, BING_API_KEY)) {
     if (auto source = FindSource<BingSource>(tile_sources_, BING_NAME)) {
-      source->SetApiKey(QString::fromStdString(key));
+      source->SetApiKey(QString::fromStdString(*key));
     }
   }
 
-  if (node[CARTO_API_KEY]) {
-    std::string key = node[CARTO_API_KEY].as<std::string>();
+  if (const auto key = ReadSetting<std::string>(node, CARTO_API_KEY)) {
     if (auto source = FindSource<CartoSource>(tile_sources_, CARTO_NAME)) {
-      source->SetApiKey(QString::fromStdString(key));
+      source->SetApiKey(QString::fromStdString(*key));
     }
   }
 
-  if (node[STADIA_API_KEY]) {
-    std::string key = node[STADIA_API_KEY].as<std::string>();
+  if (const auto key = ReadSetting<std::string>(node, STADIA_API_KEY)) {
     for (auto & source_pair : tile_sources_) {
       auto stadia_source = std::dynamic_pointer_cast<StadiaSource>(source_pair.second);
       if (stadia_source) {
-        stadia_source->SetApiKey(QString::fromStdString(key));
+        stadia_source->SetApiKey(QString::fromStdString(*key));
       }
     }
   }
 
-  if (node[SOURCE_KEY]) {
-    std::string source = node[SOURCE_KEY].as<std::string>();
-
-    int index = ui_.source_combo->findText(QString::fromStdString(source), Qt::MatchExactly);
+  if (const auto source = ReadSetting<std::string>(node, SOURCE_KEY)) {
+    int index = ui_.source_combo->findText(QString::fromStdString(*source), Qt::MatchExactly);
 
     if (index >= 0) {
       ui_.source_combo->setCurrentIndex(index);
     }
 
-    SelectSource(QString::fromStdString(source));
+    SelectSource(QString::fromStdString(*source));
   }
 
-  if (node[RENDER_25D_KEY]) {
-    const YAML::Node & render_25d = node[RENDER_25D_KEY];
+  const YAML::Node render_25d = node[RENDER_25D_KEY];
+  if (render_25d && !render_25d.IsMap() && !render_25d.IsNull()) {
+    ReportUnreadableSetting(RENDER_25D_KEY, "not a map of settings");
+  } else if (render_25d) {
+    const std::string group = RENDER_25D_KEY + ".";
     // Set every control before applying them, so the layers see one change.
     {
       const QSignalBlocker block_terrain(terrain_check_);
@@ -1368,87 +1376,82 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
       const QSignalBlocker block_trees(trees_check_);
       const QSignalBlocker block_tree_source(tree_source_combo_);
       const QSignalBlocker block_textures(textures_check_);
-      if (render_25d[TERRAIN_SHADING_KEY]) {
-        terrain_check_->setChecked(render_25d[TERRAIN_SHADING_KEY].as<bool>());
+      if (const auto value = ReadSetting<bool>(render_25d, TERRAIN_SHADING_KEY, group)) {
+        terrain_check_->setChecked(*value);
       }
-      if (render_25d[SHADING_STRENGTH_KEY]) {
-        shading_strength_spin_->setValue(
-          static_cast<int>(std::lround(render_25d[SHADING_STRENGTH_KEY].as<double>() * 100.0)));
+      if (const auto value = ReadSetting<double>(render_25d, SHADING_STRENGTH_KEY, group)) {
+        shading_strength_spin_->setValue(static_cast<int>(std::lround(*value * 100.0)));
       }
-      if (render_25d[EXAGGERATION_KEY]) {
-        exaggeration_spin_->setValue(render_25d[EXAGGERATION_KEY].as<double>());
+      if (const auto value = ReadSetting<double>(render_25d, EXAGGERATION_KEY, group)) {
+        exaggeration_spin_->setValue(*value);
       }
-      if (render_25d[BUILDINGS_KEY]) {
-        buildings_check_->setChecked(render_25d[BUILDINGS_KEY].as<bool>());
+      if (const auto value = ReadSetting<bool>(render_25d, BUILDINGS_KEY, group)) {
+        buildings_check_->setChecked(*value);
       }
-      if (render_25d[BUILDING_SOURCE_KEY]) {
-        building_source_combo_->setCurrentIndex(
-          render_25d[BUILDING_SOURCE_KEY].as<std::string>() == STADIA_SOURCE ? 1 : 0);
+      if (const auto value = ReadSetting<std::string>(render_25d, BUILDING_SOURCE_KEY, group)) {
+        building_source_combo_->setCurrentIndex(*value == STADIA_SOURCE ? 1 : 0);
       }
-      if (render_25d[TREES_KEY]) {
-        trees_check_->setChecked(render_25d[TREES_KEY].as<bool>());
+      if (const auto value = ReadSetting<bool>(render_25d, TREES_KEY, group)) {
+        trees_check_->setChecked(*value);
       }
-      if (render_25d[TREE_SOURCE_KEY]) {
-        tree_source_combo_->setCurrentIndex(
-          render_25d[TREE_SOURCE_KEY].as<std::string>() == MAP_TREES ? 1 : 0);
+      if (const auto value = ReadSetting<std::string>(render_25d, TREE_SOURCE_KEY, group)) {
+        tree_source_combo_->setCurrentIndex(*value == MAP_TREES ? 1 : 0);
       }
-      if (render_25d[IMAGERY_TEXTURES_KEY]) {
-        textures_check_->setChecked(render_25d[IMAGERY_TEXTURES_KEY].as<bool>());
+      if (const auto value = ReadSetting<bool>(render_25d, IMAGERY_TEXTURES_KEY, group)) {
+        textures_check_->setChecked(*value);
       }
-      if (render_25d[OVERPASS_URL_KEY]) {
-        map_25d_.Buildings().SetOverpassUrl(
-          QString::fromStdString(render_25d[OVERPASS_URL_KEY].as<std::string>()));
+      if (const auto value = ReadSetting<std::string>(render_25d, OVERPASS_URL_KEY, group)) {
+        map_25d_.Buildings().SetOverpassUrl(QString::fromStdString(*value));
       }
     }
     Settings25dChanged();
-    if (render_25d[RENDER_25D_ENABLED_KEY]) {
-      render_25d_check_->setChecked(render_25d[RENDER_25D_ENABLED_KEY].as<bool>());
+    if (const auto value = ReadSetting<bool>(render_25d, RENDER_25D_ENABLED_KEY, group)) {
+      render_25d_check_->setChecked(*value);
     }
   }
 
   if (node[ELEVATION_SOURCE_KEY] || node[ELEVATION_DIRECTORY_KEY]) {
     {
       const QSignalBlocker block_source(elevation_source_combo_);
-      if (node[ELEVATION_SOURCE_KEY]) {
-        const std::string source = node[ELEVATION_SOURCE_KEY].as<std::string>();
+      if (const auto source = ReadSetting<std::string>(node, ELEVATION_SOURCE_KEY)) {
         for (int i = 0; i < 3; ++i) {
-          if (source == ELEVATION_SOURCES[i]) {
+          if (*source == ELEVATION_SOURCES[i]) {
             elevation_source_combo_->setCurrentIndex(i);
           }
         }
       }
-      if (node[ELEVATION_DIRECTORY_KEY]) {
-        elevation_folder_edit_->setText(
-          QString::fromStdString(node[ELEVATION_DIRECTORY_KEY].as<std::string>()));
+      if (const auto value = ReadSetting<std::string>(node, ELEVATION_DIRECTORY_KEY)) {
+        elevation_folder_edit_->setText(QString::fromStdString(*value));
       }
     }
     ElevationSettingsChanged();
   }
 
-  if (node[TOPOGRAPHIC_KEY]) {
-    const YAML::Node & topographic = node[TOPOGRAPHIC_KEY];
+  const YAML::Node topographic = node[TOPOGRAPHIC_KEY];
+  if (topographic && !topographic.IsMap() && !topographic.IsNull()) {
+    ReportUnreadableSetting(TOPOGRAPHIC_KEY, "not a map of settings");
+  } else if (topographic) {
+    const std::string group = TOPOGRAPHIC_KEY + ".";
     {
       const QSignalBlocker block_interval(contour_interval_spin_);
       const QSignalBlocker block_labels(contour_labels_check_);
       const QSignalBlocker block_color(contour_color_button_);
-      if (topographic[CONTOUR_INTERVAL_KEY]) {
-        contour_interval_spin_->setValue(
-          static_cast<int>(std::lround(topographic[CONTOUR_INTERVAL_KEY].as<double>())));
+      if (const auto value = ReadSetting<double>(topographic, CONTOUR_INTERVAL_KEY, group)) {
+        contour_interval_spin_->setValue(static_cast<int>(std::lround(*value)));
       }
-      if (topographic[CONTOUR_LABELS_KEY]) {
-        contour_labels_check_->setChecked(topographic[CONTOUR_LABELS_KEY].as<bool>());
+      if (const auto value = ReadSetting<bool>(topographic, CONTOUR_LABELS_KEY, group)) {
+        contour_labels_check_->setChecked(*value);
       }
-      if (topographic[CONTOUR_COLOR_KEY]) {
-        const QColor color(
-          QString::fromStdString(topographic[CONTOUR_COLOR_KEY].as<std::string>()));
+      if (const auto value = ReadSetting<std::string>(topographic, CONTOUR_COLOR_KEY, group)) {
+        const QColor color(QString::fromStdString(*value));
         if (color.isValid()) {
           contour_color_button_->setColor(color);
         }
       }
     }
     TopographicSettingsChanged();
-    if (topographic[TOPOGRAPHIC_ENABLED_KEY]) {
-      topographic_check_->setChecked(topographic[TOPOGRAPHIC_ENABLED_KEY].as<bool>());
+    if (const auto value = ReadSetting<bool>(topographic, TOPOGRAPHIC_ENABLED_KEY, group)) {
+      topographic_check_->setChecked(*value);
     }
   }
 }

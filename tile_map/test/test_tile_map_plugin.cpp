@@ -48,6 +48,7 @@
 #include <utility>
 #include <vector>
 
+#include <mapviz/read_setting.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tile_map/terrain.hpp>
 #include <tile_map/tile_map_plugin.hpp>
@@ -90,16 +91,20 @@ bool IsPainted(const QImage & canvas, const QRect & area)
   return false;
 }
 
-YAML::Node SaveAfterLoading(tile_map::TileMapPlugin & plugin, const std::string & yaml)
+YAML::Node Save(tile_map::TileMapPlugin & plugin)
 {
-  plugin.LoadConfigPlugin(YAML::Load(yaml), "");
-
   YAML::Emitter emitter;
   emitter << YAML::BeginMap;
   plugin.SaveConfigPlugin(emitter, "");
   emitter << YAML::EndMap;
 
   return YAML::Load(emitter.c_str());
+}
+
+YAML::Node SaveAfterLoading(tile_map::TileMapPlugin & plugin, const std::string & yaml)
+{
+  plugin.LoadConfigPlugin(YAML::Load(yaml), "");
+  return Save(plugin);
 }
 
 const char kCustomSource[] =
@@ -237,6 +242,64 @@ TEST(TileMapConfig, SkipsCustomSourceMissingFields)
     "    base_url: https://example.com/{level}/{x}/{y}.png\n");
 
   EXPECT_TRUE(CustomSourceNames(saved).empty());
+}
+
+/// Loads @p yaml, expecting it to be reported as having settings that can't be
+/// read, and returns what is saved afterwards.  The report has to name @p unreadable.
+YAML::Node SaveAfterLoadingBadConfig(
+  const std::string & yaml, const std::vector<std::string> & unreadable)
+{
+  tile_map::TileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  try {
+    plugin.LoadConfigPlugin(YAML::Load(yaml), "");
+    ADD_FAILURE() << "The unreadable settings weren't reported";
+  } catch (const mapviz::UnreadableSettings & e) {
+    const std::string message = std::string("; ") + e.what();
+    for (const std::string & key : unreadable) {
+      EXPECT_NE(std::string::npos, message.find("; " + key + " (")) << key << ": " << message;
+    }
+  }
+  return Save(plugin);
+}
+
+TEST(TileMapConfig, LosesOnlyTheSettingsThatCannotBeRead)
+{
+  // A setting that can't be read used to keep all the ones after it from
+  // loading (see #1182).
+  const YAML::Node saved = SaveAfterLoadingBadConfig(
+    "custom_sources:\n"
+    "  - {name: Bad Zoom, base_url: 'https://example.com/{level}/{x}/{y}.png', max_zoom: far}\n"
+    "  - not a source\n"
+    "  - ~\n"
+    "  - {name: Good, base_url: 'https://example.com/{level}/{x}/{y}.png', max_zoom: 15}\n"
+    "carto_api_key: [1]\n"
+    "stadia_api_key: stadia-key\n"
+    "source: Good\n"
+    "render_25d: {enabled: maybe, exaggeration: high, shading_strength: 0.3}\n"
+    "topographic: {contour_interval: wide, contour_labels: false, enabled: true}\n",
+    {"custom_sources[0].max_zoom", "custom_sources[1]", "custom_sources[2]", "carto_api_key",
+      "render_25d.enabled", "render_25d.exaggeration", "topographic.contour_interval"});
+
+  EXPECT_EQ(std::vector<std::string>{"Good"}, CustomSourceNames(saved));
+  EXPECT_EQ("stadia-key", saved["stadia_api_key"].as<std::string>());
+  EXPECT_EQ("Good", saved["source"].as<std::string>());
+  EXPECT_FALSE(saved["render_25d"]["enabled"].as<bool>());
+  EXPECT_DOUBLE_EQ(2.0, saved["render_25d"]["exaggeration"].as<double>());
+  EXPECT_DOUBLE_EQ(0.3, saved["render_25d"]["shading_strength"].as<double>());
+  EXPECT_FALSE(saved["topographic"]["contour_labels"].as<bool>());
+  EXPECT_TRUE(saved["topographic"]["enabled"].as<bool>());
+}
+
+TEST(TileMapConfig, LoadsTheRestWhenAGroupOfSettingsCannotBeRead)
+{
+  for (const std::string group : {"custom_sources", "render_25d", "topographic"}) {
+    SCOPED_TRACE(group);
+    const YAML::Node saved = SaveAfterLoadingBadConfig(
+      group + ": none\nstadia_api_key: stadia-key\nsource: Carto\n", {group});
+    EXPECT_EQ("stadia-key", saved["stadia_api_key"].as<std::string>());
+    EXPECT_EQ("Carto", saved["source"].as<std::string>());
+  }
 }
 
 TEST(TileMapConfig, KeepsBuiltInSourcesNamedByCustomSources)

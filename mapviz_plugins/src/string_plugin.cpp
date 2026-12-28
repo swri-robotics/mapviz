@@ -218,14 +218,13 @@ void StringPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node[TOPIC_KEY]) {
-    ui_.topic->setText(QString(node[TOPIC_KEY].as<std::string>().c_str()));
+  if (const auto value = ReadSetting<std::string>(node, TOPIC_KEY)) {
+    ui_.topic->setText(QString(value->c_str()));
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node[FONT_KEY]) {
-    std::string saved_font = node[FONT_KEY].as<std::string>();
-    bool ok = mapviz::FontFromString(QString(saved_font.c_str()), font_);
+  if (const auto saved_font = ReadSetting<std::string>(node, FONT_KEY)) {
+    bool ok = mapviz::FontFromString(QString(saved_font->c_str()), font_);
 
     // Revert to the default system font and size if we fail to load
     // the stored font setting
@@ -233,7 +232,7 @@ void StringPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
       RCLCPP_ERROR(
         Logger(),
         "Unable to load saved font: %s, reverting to default font",
-        saved_font.c_str());
+        saved_font->c_str());
       font_ = QFont();
       font_.setPointSize(DEFAULT_FONT_SIZE);
     }
@@ -246,32 +245,30 @@ void StringPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
     ui_.font_button->setText(button_font.family());
   }
 
-  if (node[COLOR_KEY]) {
-    color_ = QColor(node[COLOR_KEY].as<std::string>().c_str());
+  if (const auto value = ReadSetting<std::string>(node, COLOR_KEY)) {
+    color_ = QColor(value->c_str());
     ui_.color->setColor(QColor(color_.name().toStdString().c_str()));
   }
 
-  if (node[ANCHOR_KEY]) {
-    std::string anchor = node[ANCHOR_KEY].as<std::string>();
-    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor.c_str()));
-    SetAnchor(anchor.c_str());
+  if (const auto anchor = ReadSetting<std::string>(node, ANCHOR_KEY)) {
+    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor->c_str()));
+    SetAnchor(anchor->c_str());
   }
 
-  if (node[UNITS_KEY]) {
-    std::string units = node[UNITS_KEY].as<std::string>();
-    ui_.units->setCurrentIndex(ui_.units->findText(units.c_str()));
-    SetUnits(units.c_str());
+  if (const auto units = ReadSetting<std::string>(node, UNITS_KEY)) {
+    ui_.units->setCurrentIndex(ui_.units->findText(units->c_str()));
+    SetUnits(units->c_str());
   }
 
-  if (node[OFFSET_X_KEY]) {
+  if (const auto value = ReadSetting<int>(node, OFFSET_X_KEY)) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offsetx->setValue(node[OFFSET_X_KEY].as<int>());
+    ui_.offsetx->setValue(*value);
     offset_x_ = ui_.offsetx->value();
   }
 
-  if (node[OFFSET_Y_KEY]) {
-    ui_.offsety->setValue(node[OFFSET_Y_KEY].as<int>());
+  if (const auto value = ReadSetting<int>(node, OFFSET_Y_KEY)) {
+    ui_.offsety->setValue(*value);
     offset_y_ = ui_.offsety->value();
   }
 }

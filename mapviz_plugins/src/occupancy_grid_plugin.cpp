@@ -602,28 +602,24 @@ void OccupancyGridPlugin::LoadConfig(const YAML::Node & node, const std::string 
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic_grid->setText(QString::fromStdString(topic));
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic_grid->setText(QString::fromStdString(*topic));
   }
 
-  if (node["update"]) {
-    bool checked = node["update"].as<bool>();
-    ui_.checkbox_update->setChecked(checked);
+  if (const auto checked = ReadSetting<bool>(node, "update")) {
+    ui_.checkbox_update->setChecked(*checked);
   }
 
-  if (node["alpha"]) {
-    double alpha = node["alpha"].as<double>();
-    ui_.alpha->setValue(alpha);
+  if (const auto alpha = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*alpha);
   }
 
-  if (node["scheme"]) {
-    std::string scheme = node["scheme"].as<std::string>();
-    int index = ui_.color_scheme->findText(QString::fromStdString(scheme), Qt::MatchExactly);
+  if (const auto scheme = ReadSetting<std::string>(node, "scheme")) {
+    int index = ui_.color_scheme->findText(QString::fromStdString(*scheme), Qt::MatchExactly);
     if (index >= 0) {
       ui_.color_scheme->setCurrentIndex(index);
     }
-    colorSchemeUpdated(QString::fromStdString(scheme));
+    colorSchemeUpdated(QString::fromStdString(*scheme));
   }
 
   connectCallback(ui_.topic_grid->text().trimmed().toStdString(), qos);

@@ -1601,27 +1601,26 @@ void RobotModelPlugin::LoadConfig(
   const YAML::Node & node,
   const std::string & /*path*/)
 {
-  if (node["alpha"]) {
-    ui_.alpha->setValue(node["alpha"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*value);
   }
-  ui_.render_25d->setChecked(node["render_25d"] && node["render_25d"].as<bool>());
+  ui_.render_25d->setChecked(ReadSetting<bool>(node, "render_25d").value_or(false));
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  const int source = node["source_type"] ? node["source_type"].as<int>() : 0;
+  const int source = ReadSetting<int>(node, "source_type").value_or(0);
   ui_.source_combo->setCurrentIndex(source);  // fires SourceChanged
+  // Both are saved, so load both, even though only one is used.
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(QString::fromStdString(*value));
+  }
+  if (const auto value = ReadSetting<std::string>(node, "file_path")) {
+    ui_.filepath->setText(QString::fromStdString(*value));
+  }
   if (source == 0) {
-    if (node["topic"]) {
-      ui_.topic->setText(
-        QString::fromStdString(node["topic"].as<std::string>()));
-    }
     connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
   } else {
     qos_ = qos;
-    if (node["file_path"]) {
-      ui_.filepath->setText(
-        QString::fromStdString(node["file_path"].as<std::string>()));
-    }
     FileEdited();
   }
 }
