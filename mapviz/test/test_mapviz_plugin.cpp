@@ -37,6 +37,7 @@
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,11 +46,14 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/topic_source.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
+#include "swri_transform_util/local_xy_util.h"
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
+// IWYU pragma: no_include <compare>
 
 namespace
 {
@@ -534,6 +538,24 @@ TEST(TopicSource, FindsNothingAfterAShutdown)
   context->shutdown("test");
   EXPECT_TRUE(source.topics().empty());
   EXPECT_TRUE(source.services().empty());
+}
+
+TEST(TopicSource, ResolvesTopicNames)
+{
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>(
+    "test_topic_source", "robot",
+    rclcpp::NodeOptions().context(context).arguments(
+      {"--ros-args", "--remap", "gps:=/front/gps"}));
+  TestPlugin plugin;
+  plugin.SetNode(*node);
+  const mapviz::TopicSource source = plugin.TopicSource();
+  EXPECT_EQ("/fix", source.resolve_topic("/fix"));
+  EXPECT_EQ("/robot/fix", source.resolve_topic("fix"));
+  EXPECT_EQ("/front/gps", source.resolve_topic("gps"));
+  EXPECT_EQ("", source.resolve_topic("not a topic"));
+  context->shutdown("test");
 }
 
 TEST(MessageTime, KeepsAnOrdinaryStamp)

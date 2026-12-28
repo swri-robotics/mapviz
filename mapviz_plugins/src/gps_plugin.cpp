@@ -46,7 +46,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include <mapviz/color_button.hpp>
 #include <mapviz/mapviz_plugin.hpp>
@@ -55,6 +57,7 @@
 #include <mapviz_plugins/has_position.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 #include <mapviz_plugins/topic_select.hpp>
+#include <mapviz_plugins/topic_type_watcher.hpp>
 #include "swri_transform_util/local_xy_util.h"
 #include "swri_transform_util/transform_manager.h"
 #include <tf2/LinearMath/Quaternion.hpp>
@@ -71,12 +74,21 @@ PLUGINLIB_EXPORT_CLASS(mapviz_plugins::GpsPlugin, mapviz::MapvizPlugin)
 
 namespace mapviz_plugins
 {
+namespace
+{
+constexpr std::string_view kGpsFixType = "gps_msgs/msg/GPSFix";
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+constexpr std::string_view kGnssFixType = "gps_msgs/msg/GNSSFix";
+#endif
+}  // namespace
+
 GpsPlugin::GpsPlugin()
 : PointDrawingPlugin(),
   ui_(),
   config_widget_(new QWidget()),
   topic_(""),
   qos_(rmw_qos_profile_default),
+  type_watcher_(SupportedTypes()),
   has_message_(false)
 {
   ui_.setupUi(config_widget_);
@@ -117,11 +129,20 @@ GpsPlugin::GpsPlugin()
     SLOT(ClearPoints()));
 }
 
+std::vector<std::string> GpsPlugin::SupportedTypes()
+{
+  return {
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+    std::string(kGnssFixType),
+#endif
+    std::string(kGpsFixType)};
+}
+
 void GpsPlugin::SelectTopic()
 {
   auto [topic, qos] = SelectTopicDialog::selectTopic(
     TopicSource(),
-    "gps_msgs/msg/GPSFix",
+    SupportedTypes(),
     qos_);
   if (!topic.empty()) {
     connectCallback(topic, qos);
@@ -144,29 +165,63 @@ void GpsPlugin::connectCallback(const std::string & topic, const rmw_qos_profile
     PrintWarning("No messages received");
 
     gps_sub_.reset();
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+    gnss_sub_.reset();
+#endif
 
     topic_ = topic;
     qos_ = qos;
-    if (!topic.empty()) {
-      // Subscribe() delivers each message to handleGpsFix() on the GUI
-      // thread, where plugin state may be touched without locking.
-      Subscribe<gps_msgs::msg::GPSFix>(
-        topic_, qos, gps_sub_,
-        [this](gps_msgs::msg::GPSFix::ConstSharedPtr msg) {handleGpsFix(msg);});
-
-      RCLCPP_INFO(Logger(), "Subscribing to %s", topic_.c_str());
-    }
+    // Subscribing to one topic under several types fails on some middleware,
+    // so subscribe with the one type the topic is published with.
+    type_watcher_.Watch(
+      topic_, TopicSource(),
+      [this](const std::string & type) {SubscribeWithType(type);});
   }
 }
 
+void GpsPlugin::SubscribeWithType(const std::string & type)
+{
+  // Subscribe() delivers each message on the GUI thread, where plugin state
+  // may be touched without locking.
+  if (type == kGpsFixType) {
+    Subscribe<gps_msgs::msg::GPSFix>(
+      topic_, qos_, gps_sub_,
+      [this](gps_msgs::msg::GPSFix::ConstSharedPtr msg) {handleGpsFix(msg);});
+  }
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+  if (type == kGnssFixType) {
+    Subscribe<gps_msgs::msg::GNSSFix>(
+      topic_, qos_, gnss_sub_,
+      [this](gps_msgs::msg::GNSSFix::ConstSharedPtr msg) {handleGnssFix(msg);});
+  }
+#endif
+
+  RCLCPP_INFO(Logger(), "Subscribing to %s (%s)", topic_.c_str(), type.c_str());
+}
+
 void GpsPlugin::handleGpsFix(const gps_msgs::msg::GPSFix::ConstSharedPtr gps)
+{
+  // The track is in degrees clockwise from north.
+  AddFix(*gps, M_PI_2 - gps->track * (M_PI / 180.0));
+}
+
+#ifdef MAPVIZ_PLUGINS_HAVE_GNSS_FIX
+void GpsPlugin::handleGnssFix(const gps_msgs::msg::GNSSFix::ConstSharedPtr gnss)
+{
+  // Unlike the track of a GPSFix, the course is in radians.
+  AddFix(*gnss, M_PI_2 - gnss->course_over_ground);
+}
+#endif
+
+template<typename FixT>
+void GpsPlugin::AddFix(const FixT & fix, double yaw)
 {
   if (!tf_manager_->LocalXyUtil()->Initialized()) {
     return;
   }
   // Without a position there is nothing to draw, and 0,0 or NaN would pull
   // the track off to the other side of the world.
-  if (!HasPosition(*gps)) {
+  if (!HasPosition(fix)) {
     return;
   }
   if (!has_message_) {
@@ -175,23 +230,19 @@ void GpsPlugin::handleGpsFix(const gps_msgs::msg::GPSFix::ConstSharedPtr gps)
   }
 
   StampedPoint stamped_point;
-  stamped_point.stamp = MessageTime(gps->header.stamp);
+  stamped_point.stamp = MessageTime(fix.header.stamp);
   stamped_point.source_frame = tf_manager_->LocalXyUtil()->Frame();
   double x;
   double y;
-  tf_manager_->LocalXyUtil()->ToLocalXy(gps->latitude, gps->longitude, x, y);
+  tf_manager_->LocalXyUtil()->ToLocalXy(fix.latitude, fix.longitude, x, y);
 
-  stamped_point.point = tf2::Vector3(x, y, DrawnAltitude(*gps));
+  stamped_point.point = tf2::Vector3(x, y, DrawnAltitude(fix));
 
-  // The GPS "track" is in degrees, but createQuaternionFromYaw expects
-  // radians.
-  // Furthermore, the track rotates in the opposite direction and is also
-  // offset by 90 degrees, so all of that has to be compensated for.
-  // A fix without a track has no heading, so it gets none rather than a NaN
-  // orientation.
+  // A fix without a track or course has no heading, so it gets none rather
+  // than a NaN orientation.
   auto temp_quat = tf2::Quaternion::getIdentity();
-  if (std::isfinite(gps->track)) {
-    temp_quat.setRPY(0, 0, (-gps->track * (M_PI / 180.0)) + M_PI_2);
+  if (std::isfinite(yaw)) {
+    temp_quat.setRPY(0, 0, yaw);
   }
   stamped_point.orientation = temp_quat;
 

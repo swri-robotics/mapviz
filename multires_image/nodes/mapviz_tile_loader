@@ -40,6 +40,12 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile
 import yaml
 
+try:
+    from gps_msgs.msg import GNSSFix
+except ImportError:
+    # gps_msgs 4.1.0 added this, and not every distro has it yet.
+    GNSSFix = None
+
 GeoReference = namedtuple('GeoReference', 'path min_lat min_lon max_lat max_lon area')
 
 
@@ -73,6 +79,9 @@ class MapvizTileLoader(Node):
         self._request_pending = False
 
         self._gps_sub = self.create_subscription(GPSFix, 'gps', self.gps_callback, 10)
+        if GNSSFix is not None:
+            self._gnss_sub = self.create_subscription(
+                GNSSFix, 'gnss_fix', self.gps_callback, 10)
 
         if self.use_local_xy:
             # The origin is published latched, so subscribe with transient-local
@@ -95,7 +104,11 @@ class MapvizTileLoader(Node):
         self._timer = self.create_timer(1.0 / rate, self.on_timer)
 
     def gps_callback(self, data):
-        self._gps_fix = data
+        # This is a GPSFix or a GNSSFix.  Without a position, it would replace a usable
+        # one from the other topic.
+        if data.status.status != data.status.STATUS_NO_FIX and \
+                math.isfinite(data.latitude) and math.isfinite(data.longitude):
+            self._gps_fix = data
 
     def local_xy_callback(self, data):
         self._local_xy = data
@@ -261,8 +274,10 @@ class MapvizTileLoader(Node):
                 path = self.select_tileset(self._gps_fix.latitude, self._gps_fix.longitude)
                 self.update_tileset(path)
             else:
-                self.get_logger().info(
-                    f"waiting for gps message: {self.resolve_topic_name('gps')}")
+                topics = [self.resolve_topic_name('gps')]
+                if GNSSFix is not None:
+                    topics.append(self.resolve_topic_name('gnss_fix'))
+                self.get_logger().info(f"waiting for a position on {' or '.join(topics)}")
 
 
 def main(args=None):

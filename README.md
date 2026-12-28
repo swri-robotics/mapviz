@@ -44,7 +44,7 @@ Plugin | Subscribes to | Description
 `draw_marker` | None | Draws points, lines, or polygons on the map and publishes them as a `visualization_msgs/Marker`.
 `draw_polygon` | None | Draws a polygon on the map and publishes it as a `geometry_msgs/PolygonStamped`.
 `float` | `std_msgs/Float32`<br>`std_msgs/Float64`<br>`marti_common_msgs/Float32Stamped`<br>`marti_common_msgs/Float64Stamped`<br>`marti_sensor_msgs/Velocity` | Displays the latest numeric value from a topic at a fixed position on the canvas.
-`gps` | `gps_msgs/GPSFix` | Plots GPS fixes on the map as points, lines, or arrows.
+`gps` | `gps_msgs/GNSSFix`<br>`gps_msgs/GPSFix` | Plots GPS fixes on the map as points, lines, or arrows.
 `grid` | None | Draws a grid of evenly spaced lines over the map.
 `image` | `sensor_msgs/Image` | Displays a camera image at a fixed position on the canvas.
 `laserscan` | `sensor_msgs/LaserScan` | Draws laser scan returns, colored by intensity, range, or position.

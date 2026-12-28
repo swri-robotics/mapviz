@@ -165,3 +165,26 @@ def test_skips_a_file_that_is_not_yaml():
 
 def test_skips_an_empty_file(tmp_path):
     assert parse(tmp_path, '') is None
+
+
+@pytest.mark.parametrize('fix_type', [
+    mtl.GPSFix,
+    pytest.param(mtl.GNSSFix, marks=pytest.mark.skipif(
+        mtl.GNSSFix is None, reason='gps_msgs has no GNSSFix')),
+])
+def test_only_keeps_fixes_with_a_position(fix_type):
+    node = FakeNode()
+    fix = fix_type()
+    fix.latitude = 29.45
+    fix.longitude = -98.61
+    mtl.MapvizTileLoader.gps_callback(node, fix)
+    assert node._gps_fix is fix
+
+    no_fix = fix_type()
+    no_fix.status.status = no_fix.status.STATUS_NO_FIX
+    no_position = fix_type()
+    no_position.latitude = math.nan
+    no_position.longitude = -98.61
+    for unusable in (no_fix, no_position):
+        mtl.MapvizTileLoader.gps_callback(node, unusable)
+        assert node._gps_fix is fix

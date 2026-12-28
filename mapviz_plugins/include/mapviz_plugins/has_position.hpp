@@ -32,13 +32,13 @@
 
 namespace mapviz_plugins
 {
-/// Whether a gps_msgs::msg::GPSFix or sensor_msgs::msg::NavSatFix carries a
-/// position that can be drawn.
+/// Whether a gps_msgs::msg::GNSSFix, gps_msgs::msg::GPSFix or
+/// sensor_msgs::msg::NavSatFix carries a position that can be drawn.
 ///
 /// A fix status alone is not enough: a receiver can report a fix before it has
-/// a position, and both messages use NaN for a position they do not have.
+/// a position, and these messages use NaN for a position they do not have.
 /// STATUS_NO_FIX comes from the message's own status type, so the same check
-/// serves GPSStatus and NavSatStatus. A NaN altitude is only a 2D fix, which
+/// serves GNSSStatus, GPSStatus and NavSatStatus. A NaN altitude is only a 2D fix, which
 /// still has a place on the map.
 template<typename FixT>
 bool HasPosition(const FixT & fix)

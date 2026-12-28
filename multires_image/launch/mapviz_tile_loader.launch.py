@@ -75,7 +75,7 @@ def generate_launch_description():
             'base_directory': os.path.join(os.path.expanduser('~'), '.map_tiles'),
             'draw_order': 1,
             # Select the tileset from the local-XY origin (a PoseStamped on
-            # /local_xy_origin) rather than a GPSFix.
+            # /local_xy_origin) rather than a GPSFix or GNSSFix.
             'use_local_xy': True,
         }],
         # No remapping: mapviz advertises add_mapviz_display in the root

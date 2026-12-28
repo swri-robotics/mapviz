@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -655,7 +656,14 @@ protected:
       [node = node_, ok] {
         return ok() ? node->get_service_names_and_types() : mapviz::TopicSource::NamesAndTypes{};
       },
-      Logger()
+      Logger(),
+      [node = node_](const std::string & topic) -> std::string {
+        try {
+          return node->get_node_topics_interface()->resolve_topic_name(topic);
+        } catch (const std::exception &) {
+          return "";
+        }
+      }
     };
   }
 
