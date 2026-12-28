@@ -36,6 +36,9 @@
 #include <QWidget>
 #include <QtGlobal>
 
+// C++ standard libraries
+#include <string>
+
 // QT auto-generated headers
 #include "ui_QGLMap.h"
 #include <multires_image/tile.hpp>
@@ -65,6 +68,11 @@ public:
   /// order), or centered on the scene when the scene is smaller than the view.
   static double ClampViewCenter(
     double center, double view_size, double scene_edge1, double scene_edge2);
+
+  /// How many units in x cover the same distance on the ground as one unit in y,
+  /// for a scene in @p frame that is centered at @p y.  A degree of longitude is
+  /// shorter than one of latitude, except at the equator.
+  static double XUnitsPerYUnit(const std::string & frame, double y);
 
   /// The scale, in scene units per pixel, that shows a whole scene of
   /// @p scene_width by @p scene_height units in a view that many pixels in size.
@@ -97,8 +105,10 @@ private:
 
   bool m_initialized;
 
-  /// Scene units per logical pixel.
+  /// Scene units per logical pixel, in y.
   double m_scale;
+  /// See XUnitsPerYUnit().
+  double m_x_per_y;
   /// Whether to keep showing the whole scene, until the user zooms or pans.
   bool m_fit_scene;
 
@@ -117,7 +127,7 @@ private:
   tf2::Vector3 m_scene_center;
 
   void Recenter();
-  /// The view scale in scene units per device pixel.
+  /// The view scale in scene units per device pixel, in y.
   double DeviceScale() const;
   void MousePan(int x, int y);
 };

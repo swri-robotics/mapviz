@@ -30,6 +30,7 @@
 #include <string>
 
 #include <multires_image/QGLMap.hpp>
+#include <multires_image/tile_set.hpp>
 
 namespace
 {
@@ -90,4 +91,25 @@ TEST(QGLMap, FitsTheWholeSceneInTheView)
 TEST(QGLMap, FitsASceneInAViewWithoutASize)
 {
   EXPECT_DOUBLE_EQ(5.0, multires_image::QGLMap::ScaleToFit(0, 0, 5, 3));
+}
+
+TEST(QGLMap, NarrowsDegreesOfLongitudeAwayFromTheEquator)
+{
+  // A degree used to be drawn the same size both ways, which stretched wgs84
+  // images sideways.
+  using multires_image::QGLMap;
+  const std::string wgs84 = multires_image::TileSet::ProjectionFrame("geographic");
+  EXPECT_DOUBLE_EQ(1.0, QGLMap::XUnitsPerYUnit(wgs84, 0.0));
+  EXPECT_NEAR(1.148, QGLMap::XUnitsPerYUnit(wgs84, 29.45), 0.001);
+  EXPECT_NEAR(2.0, QGLMap::XUnitsPerYUnit(wgs84, 60.0), 1e-9);
+  EXPECT_NEAR(2.0, QGLMap::XUnitsPerYUnit(wgs84, -60.0), 1e-9);
+  EXPECT_DOUBLE_EQ(100.0, QGLMap::XUnitsPerYUnit(wgs84, 90.0));
+}
+
+TEST(QGLMap, KeepsMetersTheSameBothWays)
+{
+  using multires_image::QGLMap;
+  EXPECT_DOUBLE_EQ(
+    1.0, QGLMap::XUnitsPerYUnit(multires_image::TileSet::ProjectionFrame("utm"), 3259000.0));
+  EXPECT_DOUBLE_EQ(1.0, QGLMap::XUnitsPerYUnit("map", 60.0));
 }
