@@ -36,18 +36,23 @@
 #include <QMutexLocker>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <Qt>
 
 #include <chrono>
-#include <cstddef>
+#include <cstdarg>
+#include <cstdio>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include <rclcpp/rclcpp.hpp>
 #include <tile_map/image_cache.hpp>
 
 namespace
@@ -106,6 +111,20 @@ private:
 
   QTcpServer server_;
 };
+
+std::mutex g_log_mutex;
+std::vector<std::string> g_log;
+
+/// Keeps what is logged, from any thread.
+void KeepLog(
+  const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+  const char * format, va_list * args)
+{
+  char message[1024];
+  vsnprintf(message, sizeof(message), format, *args);
+  std::lock_guard<std::mutex> lock(g_log_mutex);
+  g_log.push_back(message);
+}
 
 /// Runs the event loop, which delivers network replies, until @p done or
 /// five seconds pass.
@@ -204,6 +223,47 @@ TEST_F(ImageCacheTest, LoadsATile)
   TileServer server;
   EXPECT_TRUE(Loads(server.Url("/tile.png")));
   EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, DoesNotLogApiKeys)
+{
+  TileServer server;
+  // The server doesn't have this tile, and Qt's error repeats the whole URL.
+  const QString uri = server.Url("/missing.png?key=secret");
+  const size_t hash = std::hash<std::string>{}(uri.toStdString());
+
+  QStringList reported;
+  QObject::connect(
+    &cache_, &tile_map::ImageCache::RequestFailed, &cache_,
+    [&reported](const QString & url, const QString & error) {reported << url << error;});
+
+  {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    g_log.clear();
+  }
+  const rcutils_logging_output_handler_t original = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(KeepLog);
+  // The error is logged at most once a second, so keep asking until it is.
+  EXPECT_TRUE(
+    WaitFor(
+      [&]() {
+        if (!cache_.GetImage(hash, uri)) {
+          cache_.Clear();
+        }
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        return !g_log.empty();
+      }));
+  rcutils_logging_set_output_handler(original);
+
+  EXPECT_FALSE(reported.isEmpty());
+  EXPECT_FALSE(reported.join(' ').contains("secret")) << reported.join(' ').toStdString();
+
+  std::lock_guard<std::mutex> lock(g_log_mutex);
+  EXPECT_FALSE(g_log.empty());
+  for (const std::string & message : g_log) {
+    EXPECT_NE(std::string::npos, message.find("/missing.png?key=...")) << message;
+    EXPECT_EQ(std::string::npos, message.find("secret")) << message;
+  }
 }
 
 int main(int argc, char ** argv)

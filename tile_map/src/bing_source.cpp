@@ -38,6 +38,7 @@
 
 #include <random>
 
+#include <tile_map/hide_keys.hpp>
 #include <tile_map/tile_source.hpp>
 
 namespace tile_map
@@ -186,7 +187,7 @@ void BingSource::ReplyFinished(QNetworkReply * reply)
       logo_ = logo;
     } else {
       Q_EMIT ErrorMessage(
-        "Unable to download the Bing logo: " + reply->errorString().toStdString());
+        "Unable to download the Bing logo: " + HideKeys(reply->errorString()).toStdString());
     }
     return;
   }
@@ -199,7 +200,8 @@ void BingSource::ReplyFinished(QNetworkReply * reply)
     !reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid())
   {
     Q_EMIT ErrorMessage(
-      "Unable to reach Bing for the imagery metadata: " + reply->errorString().toStdString());
+      "Unable to reach Bing for the imagery metadata: " +
+      HideKeys(reply->errorString()).toStdString());
     return;
   }
 

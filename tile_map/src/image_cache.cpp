@@ -42,6 +42,8 @@
 #include <string>
 #include <utility>
 
+#include <tile_map/hide_keys.hpp>
+
 namespace tile_map
 {
 namespace
@@ -199,7 +201,7 @@ ImagePtr ImageCache::GetImage(size_t uri_hash, const QString & uri, int32_t prio
     image_ptr = new ImagePtr(std::make_shared<Image>(uri, uri_hash));
     image = *image_ptr;
     if (!cache_.insert(uri_hash, image_ptr)) {
-      RCLCPP_ERROR(logger_, "FAILED TO CREATE HANDLE: %s", uri.toStdString().c_str());
+      RCLCPP_ERROR(logger_, "FAILED TO CREATE HANDLE: %s", HideKeys(uri).toStdString().c_str());
       image_ptr = nullptr;
     }
   } else {
@@ -295,19 +297,21 @@ void ImageCache::ProcessReply(QNetworkReply * reply)
       image->SetPendingData(reply->readAll());
       keep_in_queue = true;    // CacheThread will decode then remove
     } else {
+      const QString shown_url = HideKeys(url);
+      const QString error = HideKeys(reply->errorString());
       auto steady_clock = rclcpp::Clock();
       RCLCPP_ERROR_THROTTLE(
         logger_, steady_clock, 1000,
         "tile_map: network error for %s: %s",
-        url.toStdString().c_str(), reply->errorString().toStdString().c_str());
+        shown_url.toStdString().c_str(), error.toStdString().c_str());
       image->AddFailure();
-      Q_EMIT RequestFailed(url, reply->errorString());
+      Q_EMIT RequestFailed(shown_url, error);
     }
     image->SetLoading(false);
   } else {
     RCLCPP_WARN(
       logger_, "tile_map: reply for unknown URL (already evicted?): %s",
-      url.toStdString().c_str());
+      HideKeys(url).toStdString().c_str());
   }
 
   if (!keep_in_queue && uri_to_hash_map_.contains(url)) {
@@ -370,7 +374,7 @@ void CacheThread::run()
         decoded.reset();
         RCLCPP_WARN(
           image_cache_->logger_, "tile_map: failed to decode image from %s",
-          to_decode->Uri().toStdString().c_str());
+          HideKeys(to_decode->Uri()).toStdString().c_str());
       }
 
       image_cache_->unprocessed_mutex_.lock();
