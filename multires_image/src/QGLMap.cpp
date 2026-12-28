@@ -88,7 +88,7 @@ void QGLMap::UpdateView()
     Recenter();
 
     if (m_tileView != nullptr) {
-      m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
+      UpdateTiles();
     }
 
     // paintGL() applies the view.  Mouse events get here without the OpenGL
@@ -129,7 +129,14 @@ void QGLMap::SetTiles(TileSet * tiles)
   // be executed on this object's thread.
 
   m_fit_scene = true;
-  m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
+  UpdateTiles();
+}
+
+void QGLMap::UpdateTiles()
+{
+  m_tileView->SetView(
+    m_view_center.x(), m_view_center.y(),
+    width() * m_scale * m_x_per_y * 0.5, height() * m_scale * 0.5, DeviceScale());
 }
 
 double QGLMap::DeviceScale() const

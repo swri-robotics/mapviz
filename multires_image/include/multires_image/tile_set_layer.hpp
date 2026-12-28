@@ -40,6 +40,17 @@
 
 namespace multires_image
 {
+/// The rows and columns of a layer's tiles, all inclusive.
+struct TileRange
+{
+  int start_row;
+  int start_column;
+  int end_row;
+  int end_column;
+  /// How many rows or columns the range reaches from the tile it is centered on.
+  int radius;
+};
+
 class TileSetLayer
 {
 public:
@@ -62,6 +73,12 @@ public:
     const tf2::Vector3 & bottom_right,
     int & startRow, int & startColumn,
     int & endRow, int & endColumn) const;
+
+  /// The tiles that cover a view centered on (@p x, @p y), which reaches
+  /// @p half_width and @p half_height to each side.  The range has at least
+  /// @p min_radius rows and columns to each side, as far as the layer goes.
+  TileRange TilesInView(
+    double x, double y, double half_width, double half_height, int min_radius) const;
 
   int RowCount() {return m_rows;}
   int ColumnCount() {return m_columns;}

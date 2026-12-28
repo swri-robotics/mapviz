@@ -102,6 +102,7 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
   , m_widget(widget)
   // Like the views, which only say when they change layers.
   , m_currentLayer(tileSet->LayerCount() - 1)
+  , m_loadRadius(MIN_LOAD_RADIUS)
   , m_currentPosition(0, 0, 0)
   , m_exit(false)
   , m_workQueued(false)
@@ -357,7 +358,7 @@ void TileCache::CacheThread::run()
     if (tile != nullptr) {
       if (!tile->Failed()) {
         if (tile->Layer() == p->m_currentLayer) {
-          if (p->IsNear(*tile, 3)) {
+          if (p->IsNear(*tile, p->m_loadRadius)) {
             if (!tile->TextureLoaded()) {
               if (tile->LoadImageToMemory()) {
                 p->LoadTexture(tile);
@@ -405,7 +406,7 @@ void TileCache::CacheThread::run()
       p->m_precacheRequestsLock.unlock();
 
       if (tile != nullptr && !tile->Failed() && !tile->TextureLoaded()) {
-        if (p->IsNear(*tile, 3)) {
+        if (p->IsNear(*tile, p->m_loadRadius)) {
           if (tile->LoadImageToMemory()) {
             p->LoadTexture(tile);
 
@@ -444,7 +445,7 @@ void TileCache::FreeThread::run()
 
     for (iter = tiles->begin(); iter != tiles->end(); ++iter) {
       Tile * tile = iter->second;
-      if (!p->IsNear(*tile, 6)) {
+      if (!p->IsNear(*tile, p->m_loadRadius + KEEP_MARGIN)) {
         p->m_renderRequestSetLock.lock();
         p->m_renderRequestSet.erase(tile->TileID());
         p->m_renderRequestSetLock.unlock();
