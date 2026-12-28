@@ -43,6 +43,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>

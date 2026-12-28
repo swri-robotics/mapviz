@@ -38,6 +38,7 @@
 // C++ Standard Libraries
 #include <functional>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>

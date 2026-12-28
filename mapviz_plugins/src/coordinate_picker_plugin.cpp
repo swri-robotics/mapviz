@@ -51,6 +51,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 // ROS Libraries

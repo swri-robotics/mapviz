@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 
 // ROS libraries
 #include <mapviz/status_label.hpp>

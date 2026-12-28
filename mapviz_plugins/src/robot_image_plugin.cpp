@@ -70,6 +70,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <mapviz/select_frame_dialog.hpp>

@@ -44,6 +44,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <mapviz/color_button.hpp>
 #include <mapviz/qt_font_compat.hpp>

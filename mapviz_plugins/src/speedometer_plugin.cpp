@@ -50,6 +50,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <mapviz/color_button.hpp>
