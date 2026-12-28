@@ -33,9 +33,9 @@
 namespace tile_map
 {
 /// Where Tile Map keeps the cache called @p name: under the user's cache
-/// directory, usually ~/.cache/mapviz/tile_map/@p name.  Unlike /tmp, it
-/// belongs to the user and lasts across reboots.  Standalone mapviz and mapviz
-/// in rqt share it.
+/// directory, usually ~/.cache/mapviz/tile_map/@p name, or in ~/Library/Caches on
+/// macOS.  Unlike /tmp, it belongs to the user and lasts across reboots.
+/// Standalone mapviz and mapviz in rqt share it.
 QString CacheDirectory(const QString & name);
 }  // namespace tile_map
 

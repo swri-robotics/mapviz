@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 #include <QCoreApplication>
+#include <QDir>  // IWYU pragma: keep
 #include <QString>
 #include <QTemporaryDir>
 
@@ -35,10 +36,19 @@
 
 #include <tile_map/cache_directory.hpp>
 
+// The caches used to be fixed directories in /tmp, shared by every user on the
+// machine and cleared on reboot (#1027).
+#ifdef __APPLE__
 TEST(CacheDirectory, IsInTheUsersCacheDirectory)
 {
-  // The caches used to be fixed directories in /tmp, shared by every user on
-  // the machine and cleared on reboot (#1027).
+  // macOS has no XDG_CACHE_HOME.
+  const QString caches = QDir::homePath() + "/Library/Caches";
+  EXPECT_EQ(caches + "/mapviz/tile_map/tiles", tile_map::CacheDirectory("tiles"));
+  EXPECT_EQ(caches + "/mapviz/tile_map/buildings", tile_map::CacheDirectory("buildings"));
+}
+#else
+TEST(CacheDirectory, IsInTheUsersCacheDirectory)
+{
   QTemporaryDir cache_home;
   ASSERT_TRUE(cache_home.isValid());
   const char * original = std::getenv("XDG_CACHE_HOME");
@@ -55,6 +65,7 @@ TEST(CacheDirectory, IsInTheUsersCacheDirectory)
     setenv("XDG_CACHE_HOME", saved.c_str(), 1);
   }
 }
+#endif
 
 TEST(CacheDirectory, IsNotInTmp)
 {
