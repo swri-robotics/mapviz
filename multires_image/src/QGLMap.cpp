@@ -36,12 +36,14 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <multires_image/tile.hpp>
 #include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_view.hpp>
+#include "swri_transform_util/frames.h"
 #include "swri_transform_util/georeference.h"
 
 namespace multires_image
@@ -51,6 +53,7 @@ QGLMap::QGLMap(QWidget * parent)
   , ui()
   , m_initialized(false)
   , m_scale(1.0)
+  , m_x_per_y(1.0)
   , m_fit_scene(true)
   , m_mouseDown(false)
   , m_mouseDownX(0)
@@ -79,7 +82,7 @@ void QGLMap::UpdateView()
     if (m_fit_scene && m_tileView != nullptr) {
       m_scale = ScaleToFit(
         width(), height(),
-        std::abs(m_scene_bottom_right.x() - m_scene_top_left.x()),
+        std::abs(m_scene_bottom_right.x() - m_scene_top_left.x()) / m_x_per_y,
         std::abs(m_scene_bottom_right.y() - m_scene_top_left.y()));
     }
     Recenter();
@@ -112,6 +115,7 @@ void QGLMap::SetTiles(TileSet * tiles)
   m_scene_top_left = tf2::Vector3(left, top, 0);
   m_scene_bottom_right = tf2::Vector3(right, bottom, 0);
   m_scene_center = (m_scene_top_left + m_scene_bottom_right) / 2.0;
+  m_x_per_y = XUnitsPerYUnit(tiles->Frame(), m_scene_center.y());
 
   m_view_center = m_scene_center;
 
@@ -247,7 +251,7 @@ void QGLMap::MousePan(int x, int y)
 {
   bool changed = false;
   if (m_mouseDown) {
-    double diffX = ((m_mouseDownX - x) * m_scale);
+    double diffX = ((m_mouseDownX - x) * m_scale * m_x_per_y);
     double diffY = ((m_mouseDownY - y) * m_scale);
 
     if (diffX != 0) {
@@ -280,6 +284,15 @@ double QGLMap::ClampViewCenter(
   return std::clamp(center, scene_min + view_size * 0.5, scene_max - view_size * 0.5);
 }
 
+double QGLMap::XUnitsPerYUnit(const std::string & frame, double y)
+{
+  if (frame != swri_transform_util::_wgs84_frame) {
+    return 1.0;
+  }
+  // Near the poles this would grow without limit.
+  return 1.0 / std::max(std::cos(y * M_PI / 180.0), 0.01);
+}
+
 double QGLMap::ScaleToFit(
   double view_width, double view_height, double scene_width, double scene_height)
 {
@@ -290,7 +303,7 @@ double QGLMap::ScaleToFit(
 
 void QGLMap::Recenter()
 {
-  const double view_width = width() * m_scale;
+  const double view_width = width() * m_scale * m_x_per_y;
   const double view_height = height() * m_scale;
 
   // The scene's top left is the image's first pixel, which can have either the
