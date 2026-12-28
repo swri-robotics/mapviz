@@ -36,7 +36,6 @@
 #include <QMutexLocker>
 #include <QObject>
 #include <QString>
-#include <QStringList>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -232,10 +231,12 @@ TEST_F(ImageCacheTest, DoesNotLogApiKeys)
   const QString uri = server.Url("/missing.png?key=secret");
   const size_t hash = std::hash<std::string>{}(uri.toStdString());
 
-  QStringList reported;
+  std::vector<std::string> reported;
   QObject::connect(
     &cache_, &tile_map::ImageCache::RequestFailed, &cache_,
-    [&reported](const QString & url, const QString & error) {reported << url << error;});
+    [&reported](const QString & url, const QString & error) {
+      reported.push_back(url.toStdString() + " " + error.toStdString());
+    });
 
   {
     std::lock_guard<std::mutex> lock(g_log_mutex);
@@ -255,8 +256,10 @@ TEST_F(ImageCacheTest, DoesNotLogApiKeys)
       }));
   rcutils_logging_set_output_handler(original);
 
-  EXPECT_FALSE(reported.isEmpty());
-  EXPECT_FALSE(reported.join(' ').contains("secret")) << reported.join(' ').toStdString();
+  EXPECT_FALSE(reported.empty());
+  for (const std::string & failure : reported) {
+    EXPECT_EQ(std::string::npos, failure.find("secret")) << failure;
+  }
 
   std::lock_guard<std::mutex> lock(g_log_mutex);
   EXPECT_FALSE(g_log.empty());
