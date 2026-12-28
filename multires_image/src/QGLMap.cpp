@@ -51,6 +51,7 @@ QGLMap::QGLMap(QWidget * parent)
   , ui()
   , m_initialized(false)
   , m_scale(1.0)
+  , m_fit_scene(true)
   , m_mouseDown(false)
   , m_mouseDownX(0)
   , m_mouseDownY(0)
@@ -75,26 +76,20 @@ void QGLMap::Exit()
 void QGLMap::UpdateView()
 {
   if (m_initialized) {
+    if (m_fit_scene && m_tileView != nullptr) {
+      m_scale = ScaleToFit(
+        width(), height(),
+        std::abs(m_scene_bottom_right.x() - m_scene_top_left.x()),
+        std::abs(m_scene_bottom_right.y() - m_scene_top_left.y()));
+    }
     Recenter();
 
     if (m_tileView != nullptr) {
       m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
     }
 
-    // The viewport is in device pixels, which differ from the widget's size
-    // on a scaled screen.
-    const qreal device_pixel_ratio = devicePixelRatioF();
-    glViewport(
-      0,
-      0,
-      static_cast<GLsizei>(width() * device_pixel_ratio),
-      static_cast<GLsizei>(height() * device_pixel_ratio));
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(
-      m_view_top_left.x(), m_view_bottom_right.x(),
-      m_view_bottom_right.y(), m_view_top_left.y(), -0.5f, 0.5f);
-
+    // paintGL() applies the view.  Mouse events get here without the OpenGL
+    // context being current, so this can't.
     update();
 
     // Signal a view change as occured.  The minimap listens for this
@@ -129,6 +124,7 @@ void QGLMap::SetTiles(TileSet * tiles)
   // Create connections for the texture loading functions which must
   // be executed on this object's thread.
 
+  m_fit_scene = true;
   m_tileView->SetView(m_view_center.x(), m_view_center.y(), 1, DeviceScale());
 }
 
@@ -144,6 +140,7 @@ void QGLMap::wheelEvent(QWheelEvent * e)
   float numDegrees = static_cast<float>(e->angleDelta().y()) / -8.0f;
 
   m_scale *= pow(1.1, numDegrees / 10.0);
+  m_fit_scene = false;
 
   UpdateView();
 }
@@ -205,6 +202,13 @@ void QGLMap::paintGL()
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   if (m_tileView != nullptr) {
+    // Qt has already set the viewport.
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(
+      m_view_top_left.x(), m_view_bottom_right.x(),
+      m_view_bottom_right.y(), m_view_top_left.y(), -0.5f, 0.5f);
+
     m_tileView->Draw();
   }
 }
@@ -252,13 +256,15 @@ void QGLMap::MousePan(int x, int y)
       changed = true;
     }
     if (diffY != 0) {
-      m_view_center.setY(m_view_center.y() + diffY);
+      // y goes down on the screen, and up in the scene.
+      m_view_center.setY(m_view_center.y() - diffY);
       m_mouseDownY = y;
       changed = true;
     }
   }
 
   if (changed) {
+    m_fit_scene = false;
     UpdateView();
   }
 }
@@ -272,6 +278,14 @@ double QGLMap::ClampViewCenter(
     return (scene_min + scene_max) * 0.5;
   }
   return std::clamp(center, scene_min + view_size * 0.5, scene_max - view_size * 0.5);
+}
+
+double QGLMap::ScaleToFit(
+  double view_width, double view_height, double scene_width, double scene_height)
+{
+  // A window can be laid out with no size before it is shown.
+  return std::max(
+    scene_width / std::max(view_width, 1.0), scene_height / std::max(view_height, 1.0));
 }
 
 void QGLMap::Recenter()
@@ -288,12 +302,11 @@ void QGLMap::Recenter()
     ClampViewCenter(
       m_view_center.y(), view_height, m_scene_top_left.y(), m_scene_bottom_right.y()));
 
-  // UpdateView() puts the view's top left at the top of the screen, which
-  // glOrtho() gives the smaller y.
+  // As on mapviz's canvas, y goes up, so that north is at the top.
   m_view_top_left.setX(m_view_center.x() - view_width * 0.5);
-  m_view_top_left.setY(m_view_center.y() - view_height * 0.5);
+  m_view_top_left.setY(m_view_center.y() + view_height * 0.5);
   m_view_bottom_right.setX(m_view_center.x() + view_width * 0.5);
-  m_view_bottom_right.setY(m_view_center.y() + view_height * 0.5);
+  m_view_bottom_right.setY(m_view_center.y() - view_height * 0.5);
 }
 
 }  // namespace multires_image

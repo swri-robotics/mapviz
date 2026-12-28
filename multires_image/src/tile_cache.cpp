@@ -29,9 +29,9 @@
 #include <multires_image/tile_cache.hpp>
 
 // QT libraries
-#include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QMetaObject>
 #include <QOpenGLContext>
 #include <QThread>
 #include <Qt>
@@ -100,7 +100,8 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
 : QObject()
   , m_tileSet(tileSet)
   , m_widget(widget)
-  , m_currentLayer(0)
+  // Like the views, which only say when they change layers.
+  , m_currentLayer(tileSet->LayerCount() - 1)
   , m_currentPosition(0, 0, 0)
   , m_exit(false)
   , m_workQueued(false)
@@ -318,7 +319,8 @@ void TileCache::LoadTexture(Tile * tile)
 
   QOpenGLWidget * widget = m_widget;
   if (tile->Layer() == m_currentLayer && widget != nullptr) {
-    QApplication::postEvent(widget, new QEvent(QEvent::UpdateRequest));
+    // This is the cache thread, so have the widget's own thread repaint it.
+    QMetaObject::invokeMethod(widget, "update", Qt::QueuedConnection);
   }
 }
 

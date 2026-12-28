@@ -66,6 +66,11 @@ public:
   static double ClampViewCenter(
     double center, double view_size, double scene_edge1, double scene_edge2);
 
+  /// The scale, in scene units per pixel, that shows a whole scene of
+  /// @p scene_width by @p scene_height units in a view that many pixels in size.
+  static double ScaleToFit(
+    double view_width, double view_height, double scene_width, double scene_height);
+
 signals:
   void SignalZoomChange(double z);
   void SignalViewChange(double x1, double y1, double x2, double y2);
@@ -92,7 +97,10 @@ private:
 
   bool m_initialized;
 
+  /// Scene units per logical pixel.
   double m_scale;
+  /// Whether to keep showing the whole scene, until the user zooms or pans.
+  bool m_fit_scene;
 
   bool m_mouseDown;
   int m_mouseDownX;
@@ -109,7 +117,7 @@ private:
   tf2::Vector3 m_scene_center;
 
   void Recenter();
-  /// The view scale in meters per device pixel.
+  /// The view scale in scene units per device pixel.
   double DeviceScale() const;
   void MousePan(int x, int y);
 };
