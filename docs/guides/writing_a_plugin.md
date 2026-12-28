@@ -97,6 +97,14 @@ display-list icon, and `ClearHistory()` to drop buffered data.
 Use the base class `GetTransform(...)` to look up transforms, and the
 `LoadQosConfig`/`SaveQosConfig` helpers to persist subscription QoS.
 
+In `LoadConfig()`, read each setting with `ReadSetting<T>(node, "key")`, which
+returns a `std::optional<T>`. It is empty if the setting is missing or can't be
+read, such as a word where a number belongs. `node["key"].as<T>()` throws
+instead, which skips the settings after it, and mapviz then saves their
+defaults. Mapviz tells the user which settings couldn't be read. Call
+`ReportUnreadableSetting(key, reason)` to report anything else that is wrong,
+such as a list with a bad entry.
+
 The rendering and config hooks (`Draw`, `Paint`, `Transform`, `LoadConfig`,
 `SaveConfig`) are protected virtual methods. Override them, but do not call
 them directly; the framework invokes them through public wrappers

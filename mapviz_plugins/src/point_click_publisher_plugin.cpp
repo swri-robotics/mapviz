@@ -38,6 +38,7 @@
 // C++ Standard Libraries
 #include <functional>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -99,16 +100,13 @@ void PointClickPublisherPlugin::Draw(double /*x*/, double /*y*/, double /*scale*
 
 void PointClickPublisherPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  std::string tmp;
-  if (node["topic"]) {
-    tmp = node["topic"].as<std::string>();
-    ui_.topic->setText(QString(tmp.c_str()));
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(QString::fromStdString(*topic));
     topicChanged(ui_.topic->text());
   }
 
-  if (node["output_frame"]) {
-    tmp = node["output_frame"].as<std::string>();
-    ui_.outputframe->addItem(QString(tmp.c_str()));
+  if (const auto output_frame = ReadSetting<std::string>(node, "output_frame")) {
+    ui_.outputframe->addItem(QString::fromStdString(*output_frame));
   }
 }
 

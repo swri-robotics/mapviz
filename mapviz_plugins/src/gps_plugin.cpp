@@ -45,6 +45,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -294,61 +295,53 @@ void GpsPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
 
-  if (node["color"]) {
-    std::string color = node["color"].as<std::string>();
-    QColor qcolor(color.c_str());
+  if (const auto color = ReadSetting<std::string>(node, "color")) {
+    QColor qcolor(color->c_str());
     SetColor(qcolor);
     ui_.color->setColor(qcolor);
   }
 
-  if (node["draw_style"]) {
-    std::string draw_style = node["draw_style"].as<std::string>();
-
-    if (draw_style == "lines") {
+  if (const auto draw_style = ReadSetting<std::string>(node, "draw_style")) {
+    if (*draw_style == "lines") {
       ui_.drawstyle->setCurrentIndex(0);
       SetDrawStyle(LINES);
-    } else if (draw_style == "points") {
+    } else if (*draw_style == "points") {
       ui_.drawstyle->setCurrentIndex(1);
       SetDrawStyle(POINTS);
-    } else if (draw_style == "arrows") {
+    } else if (*draw_style == "arrows") {
       ui_.drawstyle->setCurrentIndex(2);
       SetDrawStyle(ARROWS);
     }
   }
 
-  if (node["position_tolerance"]) {
-    double position_tolerance = node["position_tolerance"].as<double>();
-    ui_.positiontolerance->setValue(position_tolerance);
-    PositionToleranceChanged(position_tolerance);
+  if (const auto position_tolerance = ReadSetting<double>(node, "position_tolerance")) {
+    ui_.positiontolerance->setValue(*position_tolerance);
+    PositionToleranceChanged(*position_tolerance);
   }
 
-  if (node["buffer_size"]) {
+  if (const auto value = ReadSetting<int>(node, "buffer_size")) {
     // The widget clamps the value to its range; use what it holds.
-    ui_.buffersize->setValue(node["buffer_size"].as<int>());
+    ui_.buffersize->setValue(*value);
     BufferSizeChanged(ui_.buffersize->value());
   }
 
-  if (node["show_laps"]) {
-    bool show_laps = node["show_laps"].as<bool>();
-    ui_.show_laps->setChecked(show_laps);
-    LapToggled(show_laps);
+  if (const auto show_laps = ReadSetting<bool>(node, "show_laps")) {
+    ui_.show_laps->setChecked(*show_laps);
+    LapToggled(*show_laps);
   }
 
-  if (node["static_arrow_sizes"]) {
-    bool static_arrow_sizes = node["static_arrow_sizes"].as<bool>();
-    ui_.static_arrow_sizes->setChecked(static_arrow_sizes);
-    SetStaticArrowSizes(static_arrow_sizes);
+  if (const auto static_arrow_sizes = ReadSetting<bool>(node, "static_arrow_sizes")) {
+    ui_.static_arrow_sizes->setChecked(*static_arrow_sizes);
+    SetStaticArrowSizes(*static_arrow_sizes);
   }
 
-  if (node["arrow_size"]) {
-    int arrow_size = node["arrow_size"].as<int>();
-    ui_.arrow_size->setValue(arrow_size);
-    SetArrowSize(arrow_size);
+  if (const auto arrow_size = ReadSetting<int>(node, "arrow_size")) {
+    ui_.arrow_size->setValue(*arrow_size);
+    SetArrowSize(*arrow_size);
   }
 
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);

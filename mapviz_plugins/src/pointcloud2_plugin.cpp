@@ -58,6 +58,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -818,84 +819,78 @@ void PointCloud2Plugin::LoadConfig(
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
 
-  if (node["topic"]) {
-    std::string topic = TrimString(node["topic"].as<std::string>());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    std::string topic = TrimString(*value);
     ui_.topic->setText(topic.c_str());
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node["size"]) {
+  if (const auto value = ReadSetting<size_t>(node, "size")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.pointSize->setValue(static_cast<int>(node["size"].as<size_t>()));
+    ui_.pointSize->setValue(static_cast<int>(*value));
     point_size_ = static_cast<size_t>(ui_.pointSize->value());
   }
 
-  if (node["buffer_size"]) {
-    ui_.bufferSize->setValue(static_cast<int>(node["buffer_size"].as<size_t>()));
+  if (const auto value = ReadSetting<size_t>(node, "buffer_size")) {
+    ui_.bufferSize->setValue(static_cast<int>(*value));
     buffer_size_ = static_cast<size_t>(ui_.bufferSize->value());
   }
 
-  if (node["color_transformer"]) {
+  if (const auto transformer = ReadSetting<std::string>(node, "color_transformer")) {
     // Applied now if it is in the list, as when the config is loaded into a
     // display already showing clouds.  Otherwise it waits for a cloud with its
     // field, and so does one loaded with a new topic, whose clouds may have
     // other fields; until then the display shows the flat color, as a new
     // display would, rather than the field selected before.
     // ColorTransformerChanged() below recolors.
-    const std::string transformer = node["color_transformer"].as<std::string>();
-    const int index = ui_.color_transformer->findText(QString::fromStdString(transformer));
+    const int index = ui_.color_transformer->findText(QString::fromStdString(*transformer));
     const bool apply_now = index == COLOR_FLAT || (index > COLOR_FLAT && !need_new_list_);
     const QSignalBlocker blocker(ui_.color_transformer);
     ui_.color_transformer->setCurrentIndex(apply_now ? index : static_cast<int>(COLOR_FLAT));
     if (apply_now) {
       saved_color_transformer_.clear();
     } else {
-      saved_color_transformer_ = transformer;
+      saved_color_transformer_ = *transformer;
     }
   }
 
-  if (node["min_color"]) {
-    std::string min_color_str = node["min_color"].as<std::string>();
-    ui_.min_color->setColor(QColor(min_color_str.c_str()));
+  if (const auto min_color_str = ReadSetting<std::string>(node, "min_color")) {
+    ui_.min_color->setColor(QColor(min_color_str->c_str()));
   }
 
-  if (node["max_color"]) {
-    std::string max_color_str = node["max_color"].as<std::string>();
-    ui_.max_color->setColor(QColor(max_color_str.c_str()));
+  if (const auto max_color_str = ReadSetting<std::string>(node, "max_color")) {
+    ui_.max_color->setColor(QColor(max_color_str->c_str()));
   }
 
-  if (node["value_min"]) {
-    ui_.minValue->setValue(node["value_min"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "value_min")) {
+    ui_.minValue->setValue(*value);
     min_value_ = ui_.minValue->value();
   }
 
-  if (node["value_max"]) {
-    ui_.maxValue->setValue(node["value_max"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "value_max")) {
+    ui_.maxValue->setValue(*value);
     max_value_ = ui_.maxValue->value();
   }
 
-  if (node["alpha"]) {
-    ui_.alpha->setValue(node["alpha"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*value);
     alpha_ = ui_.alpha->value();
   }
 
-  if (node["use_rainbow"]) {
-    bool use_rainbow = node["use_rainbow"].as<bool>();
-    ui_.use_rainbow->setChecked(use_rainbow);
+  if (const auto use_rainbow = ReadSetting<bool>(node, "use_rainbow")) {
+    ui_.use_rainbow->setChecked(*use_rainbow);
   }
 
-  if (node["unpack_rgb"]) {
-    bool unpack_rgb = node["unpack_rgb"].as<bool>();
-    ui_.unpack_rgb->setChecked(unpack_rgb);
+  if (const auto unpack_rgb = ReadSetting<bool>(node, "unpack_rgb")) {
+    ui_.unpack_rgb->setChecked(*unpack_rgb);
   }
 
   // UseRainbowChanged must be called *before* ColorTransformerChanged
   UseRainbowChanged(ui_.use_rainbow->checkState());
 
-  if (node["use_automaxmin"]) {
-    bool use_automaxmin = node["use_automaxmin"].as<bool>();
-    ui_.use_automaxmin->setChecked(use_automaxmin);
+  if (const auto use_automaxmin = ReadSetting<bool>(node, "use_automaxmin")) {
+    ui_.use_automaxmin->setChecked(*use_automaxmin);
   }
   // UseRainbowChanged must be called *before* ColorTransformerChanged
   UseAutomaxminChanged(ui_.use_automaxmin->checkState());

@@ -59,6 +59,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 // Declare plugin
@@ -468,43 +469,40 @@ void DisparityPlugin::LoadConfig(const YAML::Node & node, const std::string & /*
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
 
-  if (node["topic"]) {
-    std::string topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node["anchor"]) {
-    std::string anchor = node["anchor"].as<std::string>();
-    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor.c_str()));
-    SetAnchor(anchor.c_str());
+  if (const auto anchor = ReadSetting<std::string>(node, "anchor")) {
+    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor->c_str()));
+    SetAnchor(anchor->c_str());
   }
 
-  if (node["units"]) {
-    std::string units = node["units"].as<std::string>();
-    ui_.units->setCurrentIndex(ui_.units->findText(units.c_str()));
-    SetUnits(units.c_str());
+  if (const auto units = ReadSetting<std::string>(node, "units")) {
+    ui_.units->setCurrentIndex(ui_.units->findText(units->c_str()));
+    SetUnits(units->c_str());
   }
 
-  if (node["offset_x"]) {
+  if (const auto value = ReadSetting<int>(node, "offset_x")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offsetx->setValue(node["offset_x"].as<int>());
+    ui_.offsetx->setValue(*value);
     offset_x_ = ui_.offsetx->value();
   }
 
-  if (node["offset_y"]) {
-    ui_.offsety->setValue(node["offset_y"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "offset_y")) {
+    ui_.offsety->setValue(*value);
     offset_y_ = ui_.offsety->value();
   }
 
-  if (node["width"]) {
-    ui_.width->setValue(node["width"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "width")) {
+    ui_.width->setValue(*value);
     width_ = ui_.width->value();
   }
 
-  if (node["height"]) {
-    ui_.height->setValue(node["height"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "height")) {
+    ui_.height->setValue(*value);
     height_ = ui_.height->value();
   }
 }

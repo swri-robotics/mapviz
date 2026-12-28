@@ -50,6 +50,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <mapviz/color_button.hpp>
@@ -343,16 +344,16 @@ void SpeedometerPlugin::LoadConfig(const YAML::Node & node, const std::string & 
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
 
-  if (node["topic"]) {
-    ui_.topic->setText(node["topic"].as<std::string>().c_str());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(value->c_str());
   }
 
-  if (node["max_speed"]) {
-    ui_.max_speed->setValue(node["max_speed"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "max_speed")) {
+    ui_.max_speed->setValue(*value);
   }
 
-  if (node["color"]) {
-    ui_.color->setColor(QColor(node["color"].as<std::string>().c_str()));
+  if (const auto value = ReadSetting<std::string>(node, "color")) {
+    ui_.color->setColor(QColor(value->c_str()));
   }
 
   QRect current = placer_.rect();
@@ -361,20 +362,20 @@ void SpeedometerPlugin::LoadConfig(const YAML::Node & node, const std::string & 
   int width = current.width();
   int height = current.height();
 
-  if (node["x"]) {
-    x = node["x"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "x")) {
+    x = *value;
   }
 
-  if (node["y"]) {
-    y = node["y"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "y")) {
+    y = *value;
   }
 
-  if (node["width"]) {
-    width = node["width"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "width")) {
+    width = *value;
   }
 
-  if (node["height"]) {
-    height = node["height"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "height")) {
+    height = *value;
   }
 
   const QRect position = PlaceableWindowProxy::RectFromConfig(x, y, width, height);

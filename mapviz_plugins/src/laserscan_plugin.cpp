@@ -52,6 +52,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <mapviz_plugins/topic_select.hpp>
@@ -552,69 +553,65 @@ void LaserScanPlugin::LoadConfig(
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string trimmed = TrimString(node["topic"].as<std::string>());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    std::string trimmed = TrimString(*value);
     ui_.topic->setText(trimmed.c_str());
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node["size"]) {
+  if (const auto value = ReadSetting<size_t>(node, "size")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.pointSize->setValue(static_cast<int>(node["size"].as<size_t>()));
+    ui_.pointSize->setValue(static_cast<int>(*value));
     point_size_ = static_cast<size_t>(ui_.pointSize->value());
   }
 
-  if (node["buffer_size"]) {
-    ui_.bufferSize->setValue(static_cast<int>(node["buffer_size"].as<size_t>()));
+  if (const auto value = ReadSetting<size_t>(node, "buffer_size")) {
+    ui_.bufferSize->setValue(static_cast<int>(*value));
     buffer_size_ = static_cast<size_t>(ui_.bufferSize->value());
   }
 
-  if (node["color_transformer"]) {
-    std::string color_transformer = node["color_transformer"].as<std::string>();
-    if (color_transformer == "Intensity") {
+  if (const auto color_transformer = ReadSetting<std::string>(node, "color_transformer")) {
+    if (*color_transformer == "Intensity") {
       ui_.color_transformer->setCurrentIndex(COLOR_INTENSITY);
-    } else if (color_transformer == "Range") {
+    } else if (*color_transformer == "Range") {
       ui_.color_transformer->setCurrentIndex(COLOR_RANGE);
-    } else if (color_transformer == "X Axis") {
+    } else if (*color_transformer == "X Axis") {
       ui_.color_transformer->setCurrentIndex(COLOR_X);
-    } else if (color_transformer == "Y Axis") {
+    } else if (*color_transformer == "Y Axis") {
       ui_.color_transformer->setCurrentIndex(COLOR_Y);
-    } else if (color_transformer == "Z Axis") {
+    } else if (*color_transformer == "Z Axis") {
       ui_.color_transformer->setCurrentIndex(COLOR_Z);
     } else {
       ui_.color_transformer->setCurrentIndex(COLOR_FLAT);
     }
   }
 
-  if (node["min_color"]) {
-    std::string min_color_str = node["min_color"].as<std::string>();
-    ui_.min_color->setColor(QColor(min_color_str.c_str()));
+  if (const auto min_color_str = ReadSetting<std::string>(node, "min_color")) {
+    ui_.min_color->setColor(QColor(min_color_str->c_str()));
   }
 
-  if (node["max_color"]) {
-    std::string max_color_str = node["max_color"].as<std::string>();
-    ui_.max_color->setColor(QColor(max_color_str.c_str()));
+  if (const auto max_color_str = ReadSetting<std::string>(node, "max_color")) {
+    ui_.max_color->setColor(QColor(max_color_str->c_str()));
   }
 
-  if (node["value_min"]) {
-    ui_.minValue->setValue(node["value_min"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "value_min")) {
+    ui_.minValue->setValue(*value);
     min_value_ = ui_.minValue->value();
   }
 
-  if (node["value_max"]) {
-    ui_.maxValue->setValue(node["value_max"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "value_max")) {
+    ui_.maxValue->setValue(*value);
     max_value_ = ui_.maxValue->value();
   }
 
-  if (node["alpha"]) {
-    ui_.alpha->setValue(node["alpha"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*value);
     alpha_ = ui_.alpha->value();
   }
 
-  if (node["use_rainbow"]) {
-    bool use_rainbow = node["use_rainbow"].as<bool>();
-    ui_.use_rainbow->setChecked(use_rainbow);
+  if (const auto use_rainbow = ReadSetting<bool>(node, "use_rainbow")) {
+    ui_.use_rainbow->setChecked(*use_rainbow);
   }
 
   // UseRainbowChanged must be called *before* ColorTransformerChanged

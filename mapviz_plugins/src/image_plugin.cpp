@@ -43,6 +43,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -577,8 +578,8 @@ void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   // Note that image_transport should be loaded before the
   // topic to make sure the transport is set appropriately before we
   // subscribe.
-  if (node["image_transport"]) {
-    transport_ = node["image_transport"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "image_transport")) {
+    transport_ = *value;
     int index = ui_.transport_combo_box->findText(QString::fromStdString(transport_) );
     if (index != -1) {
       ui_.transport_combo_box->setCurrentIndex(index);
@@ -589,57 +590,49 @@ void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
     }
   }
 
-  if (node["topic"]) {
-    std::string topic;
-    topic = node["topic"].as<std::string>();
-    ui_.topic->setText(topic.c_str());
+  if (const auto topic = ReadSetting<std::string>(node, "topic")) {
+    ui_.topic->setText(topic->c_str());
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node["anchor"]) {
-    std::string anchor;
-    anchor = node["anchor"].as<std::string>();
-    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor.c_str()));
-    SetAnchor(anchor.c_str());
+  if (const auto anchor = ReadSetting<std::string>(node, "anchor")) {
+    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor->c_str()));
+    SetAnchor(anchor->c_str());
   }
 
-  if (node["units"]) {
-    std::string units;
-    units = node["units"].as<std::string>();
-    ui_.units->setCurrentIndex(ui_.units->findText(units.c_str()));
-    SetUnits(units.c_str());
+  if (const auto units = ReadSetting<std::string>(node, "units")) {
+    ui_.units->setCurrentIndex(ui_.units->findText(units->c_str()));
+    SetUnits(units->c_str());
   }
 
-  if (node["offset_x"]) {
+  if (const auto value = ReadSetting<int>(node, "offset_x")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offsetx->setValue(node["offset_x"].as<int>());
+    ui_.offsetx->setValue(*value);
     offset_x_ = ui_.offsetx->value();
   }
 
-  if (node["offset_y"]) {
-    ui_.offsety->setValue(node["offset_y"].as<int>());
+  if (const auto value = ReadSetting<int>(node, "offset_y")) {
+    ui_.offsety->setValue(*value);
     offset_y_ = ui_.offsety->value();
   }
 
-  if (node["width"]) {
-    ui_.width->setValue(node["width"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "width")) {
+    ui_.width->setValue(*value);
     width_ = ui_.width->value();
   }
 
-  if (node["height"]) {
-    ui_.height->setValue(node["height"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "height")) {
+    ui_.height->setValue(*value);
     height_ = ui_.height->value();
   }
 
-  if (node["keep_ratio"]) {
-    bool keep;
-    keep = node["keep_ratio"].as<bool>();
-    ui_.keep_ratio->setChecked(keep);
+  if (const auto keep = ReadSetting<bool>(node, "keep_ratio")) {
+    ui_.keep_ratio->setChecked(*keep);
   }
 
-  if (node["rotation"]) {
-    rotation_ = node["rotation"].as<int>();
+  if (const auto value = ReadSetting<int>(node, "rotation")) {
+    rotation_ = *value;
     int index = ui_.rotation->findText(QString::number(rotation_));
     if (index != -1) {
       ui_.rotation->setCurrentIndex(index);

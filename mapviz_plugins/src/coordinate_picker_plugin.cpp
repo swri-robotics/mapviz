@@ -51,6 +51,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 // ROS Libraries
@@ -242,16 +243,12 @@ void CoordinatePickerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void CoordinatePickerPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["frame"]) {
-    std::string frame;
-    frame = node["frame"].as<std::string>();
-    ui_.frame->setText(QString::fromStdString(frame));
+  if (const auto frame = ReadSetting<std::string>(node, "frame")) {
+    ui_.frame->setText(QString::fromStdString(*frame));
   }
 
-  if (node["copy"]) {
-    bool copy;
-    copy = node["copy"].as<bool>();
-    if (copy) {
+  if (const auto copy = ReadSetting<bool>(node, "copy")) {
+    if (*copy) {
       ui_.copyCheckBox->setCheckState(Qt::Checked);
     } else {
       ui_.copyCheckBox->setCheckState(Qt::Unchecked);

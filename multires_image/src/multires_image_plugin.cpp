@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 
 // ROS libraries
 #include <mapviz/status_label.hpp>
@@ -314,8 +315,8 @@ std::filesystem::path MultiresImagePlugin::MakePathRelative(
 
 void MultiresImagePlugin::LoadConfig(const YAML::Node & node, const std::string & path)
 {
-  if (node["path"]) {
-    std::string path_string = node["path"].as<std::string>();
+  if (const auto saved_path = ReadSetting<std::string>(node, "path")) {
+    std::string path_string = *saved_path;
 
     if (!path_string.empty()) {
       std::filesystem::path image_path(path_string);
@@ -331,12 +332,12 @@ void MultiresImagePlugin::LoadConfig(const YAML::Node & node, const std::string 
     }
   }
 
-  if (node["offset_x"]) {
-    offset_x_ = node["offset_x"].as<double>();
+  if (const auto value = ReadSetting<double>(node, "offset_x")) {
+    offset_x_ = *value;
     ui_.x_offset_spin_box->setValue(offset_x_);
   }
-  if (node["offset_y"]) {
-    offset_y_ = node["offset_y"].as<double>();
+  if (const auto value = ReadSetting<double>(node, "offset_y")) {
+    offset_y_ = *value;
     ui_.y_offset_spin_box->setValue(offset_y_);
   }
 }

@@ -54,6 +54,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -399,38 +400,32 @@ void MeasuringPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
 
 void MeasuringPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["main_color"]) {
-    std::string color = node["main_color"].as<std::string>();
-    ui_.main_color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "main_color")) {
+    ui_.main_color->setColor(QColor(color->c_str()));
   }
 
-  if (node["bkgnd_color"]) {
-    std::string color = node["bkgnd_color"].as<std::string>();
-    ui_.bkgnd_color->setColor(QColor(color.c_str()));
+  if (const auto color = ReadSetting<std::string>(node, "bkgnd_color")) {
+    ui_.bkgnd_color->setColor(QColor(color->c_str()));
   }
 
-  if (node["show_bkgnd_color"]) {
-    bool show_bkgnd_color = node["show_bkgnd_color"].as<bool>();
-    ui_.show_bkgnd_color->setChecked(show_bkgnd_color);
-    BkgndColorToggled(show_bkgnd_color);
+  if (const auto show_bkgnd_color = ReadSetting<bool>(node, "show_bkgnd_color")) {
+    ui_.show_bkgnd_color->setChecked(*show_bkgnd_color);
+    BkgndColorToggled(*show_bkgnd_color);
   }
 
-  if (node["show_measurements"]) {
-    bool show_measurements = node["show_measurements"].as<bool>();
-    ui_.show_measurements->setChecked(show_measurements);
-    MeasurementsToggled(show_measurements);
+  if (const auto show_measurements = ReadSetting<bool>(node, "show_measurements")) {
+    ui_.show_measurements->setChecked(*show_measurements);
+    MeasurementsToggled(*show_measurements);
   }
 
-  if (node["font_size"]) {
-    int font_size = node["font_size"].as<int>();
-    ui_.font_size->setValue(font_size);
-    FontSizeChanged(font_size);
+  if (const auto font_size = ReadSetting<int>(node, "font_size")) {
+    ui_.font_size->setValue(*font_size);
+    FontSizeChanged(*font_size);
   }
 
-  if (node["alpha"]) {
-    double alpha = node["alpha"].as<double>();
-    ui_.alpha->setValue(alpha);
-    AlphaChanged(alpha);
+  if (const auto alpha = ReadSetting<double>(node, "alpha")) {
+    ui_.alpha->setValue(*alpha);
+    AlphaChanged(*alpha);
   }
 }
 

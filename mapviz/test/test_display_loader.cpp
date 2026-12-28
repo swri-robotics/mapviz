@@ -40,6 +40,7 @@
 #include <vector>
 
 #include <mapviz/display_loader.hpp>
+#include <mapviz/read_setting.hpp>
 #include <pluginlib/exceptions.hpp>
 #include <rclcpp/rclcpp.hpp>
 
@@ -217,6 +218,16 @@ TEST(TryLoadDisplay, ReportsNothingWhenTheDisplayLoads)
   EXPECT_TRUE(loaded);
 }
 
+TEST(TryLoadDisplay, NamesTheSettingsADisplayWasLoadedWithout)
+{
+  const std::optional<std::string> failure = TryLoadDisplay(
+    []() {throw mapviz::UnreadableSettings("size (bad conversion)");});
+
+  ASSERT_TRUE(failure);
+  EXPECT_EQ(
+    "was loaded without settings that can't be read: size (bad conversion)", *failure);
+}
+
 TEST(TryLoadDisplay, ReportsAServicePropertyOfTheWrongType)
 {
   // add_mapviz_display passes every property as a string, so a word where a
@@ -273,20 +284,50 @@ TEST(DisplayLoader, ReportsADisplayWithoutAType)
   EXPECT_EQ(std::vector<std::string>{"display 1"}, load.failures);
 }
 
-TEST(DisplayLoader, ReportsAnUnreadableSetting)
+TEST(DisplayLoader, LoadsADisplayWithoutItsUnreadableSettings)
 {
+  // One bad value used to keep the display from loading at all (see #1182).
   const Load load(
     "displays:\n"
     "  - type: mapviz_plugins/grid\n"
     "    name: grid\n"
     "  - type: mapviz_plugins/pose\n"
     "    name: pose\n"
-    "    config: {visible: sometimes}\n"
+    "    config: {visible: sometimes, collapsed: true, topic: /pose}\n"
     "  - type: mapviz_plugins/path\n"
-    "    name: path\n");
+    "    name: path\n"
+    "    config: {visible: false, collapsed: [1]}\n"
+    "  - type: mapviz_plugins/route\n"
+    "    name: {first: route}\n");
 
-  EXPECT_EQ((std::vector<std::string>{"grid", "path"}), load.Names());
-  EXPECT_EQ(std::vector<std::string>{"display 2"}, load.failures);
+  EXPECT_EQ(
+    (std::vector<std::string>{"grid", "pose", "path", "mapviz_plugins/route"}), load.Names());
+  ASSERT_EQ(4u, load.loaded.size());
+  EXPECT_TRUE(load.loaded[1].visible);
+  EXPECT_TRUE(load.loaded[1].collapsed);
+  EXPECT_EQ("/pose", load.loaded[1].config["topic"].as<std::string>());
+  EXPECT_FALSE(load.loaded[2].visible);
+  EXPECT_FALSE(load.loaded[2].collapsed);
+
+  EXPECT_EQ(
+    (std::vector<std::string>{
+    "mapviz_plugins/pose (pose)", "mapviz_plugins/path (path)",
+    "mapviz_plugins/route (mapviz_plugins/route)"}),
+    load.failures);
+}
+
+TEST(DisplayLoader, LoadsADisplayWhoseConfigIsNotAMap)
+{
+  const Load load(
+    "displays:\n"
+    "  - {type: mapviz_plugins/grid, name: grid, config: none}\n"
+    "  - {type: mapviz_plugins/path, name: path, config: }\n");
+
+  ASSERT_EQ(2u, load.loaded.size());
+  EXPECT_TRUE(load.loaded[0].config.IsMap());
+  EXPECT_TRUE(load.loaded[1].config.IsMap());
+  // An empty config is what a display with no settings has.
+  EXPECT_EQ(std::vector<std::string>{"mapviz_plugins/grid (grid)"}, load.failures);
 }
 
 TEST(DisplayLoader, ReportsDisplaysThatAreNotAList)

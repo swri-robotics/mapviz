@@ -70,6 +70,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <mapviz/select_frame_dialog.hpp>
@@ -421,44 +422,43 @@ void RobotImagePlugin::UploadTexture()
 
 void RobotImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)
 {
-  if (node["frame"]) {
-    source_frame_ = node["frame"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "frame")) {
+    source_frame_ = *value;
     ui_.frame->setText(source_frame_.c_str());
   }
-  if (node["offset_x"]) {
+  if (const auto value = ReadSetting<double>(node, "offset_x")) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offset_x->setValue(node["offset_x"].as<double>());
+    ui_.offset_x->setValue(*value);
     offset_x_ = ui_.offset_x->value();
   }
 
-  if (node["offset_y"]) {
-    ui_.offset_y->setValue(node["offset_y"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "offset_y")) {
+    ui_.offset_y->setValue(*value);
     offset_y_ = ui_.offset_y->value();
   }
 
-  if (node["image"]) {
-    filename_ = node["image"].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, "image")) {
+    filename_ = *value;
     ui_.image->setText(filename_.c_str());
   }
 
-  if (node["width"]) {
-    ui_.width->setValue(node["width"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "width")) {
+    ui_.width->setValue(*value);
     width_ = ui_.width->value();
   }
 
-  if (node["height"]) {
-    ui_.height->setValue(node["height"].as<double>());
+  if (const auto value = ReadSetting<double>(node, "height")) {
+    ui_.height->setValue(*value);
     height_ = ui_.height->value();
   }
 
-  if (node["ratio"]) {
-    std::string value = node["ratio"].as<std::string>();
-    if (value == "equal") {
+  if (const auto value = ReadSetting<std::string>(node, "ratio")) {
+    if (*value == "equal") {
       ui_.ratio_equal->setChecked(true);
-    } else if (value == "custom") {
+    } else if (*value == "custom") {
       ui_.ratio_custom->setChecked(true);
-    } else if (value == "original") {
+    } else if (*value == "original") {
       ui_.ratio_original->setChecked(true);
     }
   }

@@ -1032,7 +1032,13 @@ void Mapviz::Open(const std::string & filename)
         [this, &config_path](const DisplaySpec & display) {
           MapvizPluginPtr plugin =
           CreateNewDisplay(display.name, display.type, display.visible, display.collapsed);
-          plugin->LoadConfigPlugin(display.config, config_path);
+          try {
+            plugin->LoadConfigPlugin(display.config, config_path);
+          } catch (...) {
+            // The display stays in the list, so it needs its icon anyway.
+            plugin->DrawIcon();
+            throw;
+          }
           plugin->DrawIcon();
         },
         node_->get_logger());
@@ -1273,9 +1279,10 @@ void Mapviz::AddDisplay(
   }
 
   // A property of the wrong type, such as a word where a number belongs,
-  // makes the display's config throw while it loads.  This runs on the GUI
-  // thread, where that would end the event loop, so report it instead.  As
-  // with a config file, the display keeps whatever it loaded.
+  // makes the display's config throw once the other properties have been
+  // loaded.  This runs on the GUI thread, where that would end the event loop,
+  // so report it instead.  As with a config file, the display keeps whatever it
+  // loaded.
   auto respond = [this, &req, &resp](const std::optional<std::string> & failure) {
       resp->success = !failure;
       if (failure) {

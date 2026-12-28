@@ -67,6 +67,7 @@
 #include <mapviz_plugins/textured_marker_plugin.hpp>
 #include <mapviz_plugins/tf_frame_plugin.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/read_setting.hpp>
 
 namespace
 {
@@ -177,6 +178,45 @@ TEST_P(ConfigRoundTrip, SavesWhatItLoaded)
   for (const auto & entry : loaded) {
     const std::string key = entry.first.as<std::string>();
     EXPECT_TRUE(SameValue(entry.second, saved[key])) << "key: " << key;
+  }
+}
+
+TEST_P(ConfigRoundTrip, LosesOnlyTheSettingThatCannotBeRead)
+{
+  // A setting that couldn't be read used to keep the ones after it from
+  // loading, and their defaults were saved over them (see #1182).
+  const RoundTripCase & round_trip_case = GetParam();
+  const YAML::Node original = YAML::Load(round_trip_case.config());
+
+  for (const auto & broken : original) {
+    const std::string broken_key = broken.first.as<std::string>();
+    SCOPED_TRACE("unreadable key: " + broken_key);
+    YAML::Node config = YAML::Clone(original);
+    // No plugin reads a map with this key.
+    config[broken_key] = YAML::Load("{unexpected: map}");
+
+    std::unique_ptr<mapviz::MapvizPlugin> plugin = round_trip_case.create();
+    plugin->SetNode(*g_node);
+    try {
+      plugin->LoadConfigPlugin(config, "");
+      ADD_FAILURE() << "not reported";
+    } catch (const mapviz::UnreadableSettings & e) {
+      EXPECT_EQ(0u, std::string(e.what()).rfind(broken_key + " (", 0)) << e.what();
+      EXPECT_EQ(std::string::npos, std::string(e.what()).find("; ")) << e.what();
+    }
+
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    plugin->SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    const YAML::Node saved = YAML::Load(emitter.c_str());
+
+    for (const auto & entry : original) {
+      const std::string key = entry.first.as<std::string>();
+      if (key != broken_key) {
+        EXPECT_TRUE(SameValue(entry.second, saved[key])) << "key: " << key;
+      }
+    }
   }
 }
 
@@ -366,7 +406,7 @@ INSTANTIATE_TEST_SUITE_P(
     Case<mapviz_plugins::RobotModelPlugin>(
       "robot_model", [] {
         return Join(
-          "source_type: 0\ntopic: /robot_description\n",
+          "source_type: 0\ntopic: /robot_description\nfile_path: /robot.urdf\n",
           "alpha: 0.25\nrender_25d: true\n",
           Qos());
       }),
@@ -406,6 +446,39 @@ INSTANTIATE_TEST_SUITE_P(
           "arrow_size: 33\n");
       })),
   [](const ::testing::TestParamInfo<RoundTripCase> & info) {return info.param.name;});
+
+template<typename PluginType>
+void ExpectSettingsKeptAfterANegativePointSize()
+{
+  // Loading these settings repaints the canvas.
+  WithCanvas<PluginType> plugin;
+  plugin.SetNode(*g_node);
+  try {
+    plugin.LoadConfigPlugin(YAML::Load("size: -4\nbuffer_size: 17\nalpha: 0.25\n"), "");
+  } catch (const mapviz::UnreadableSettings &) {
+    // Whether yaml-cpp reads a negative number as unsigned depends on its
+    // version.
+  }
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin.SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+  const YAML::Node saved = YAML::Load(emitter.c_str());
+  EXPECT_EQ(17, saved["buffer_size"].as<int>());
+  EXPECT_DOUBLE_EQ(0.25, saved["alpha"].as<double>());
+  EXPECT_GT(saved["size"].as<int>(), 0);
+}
+
+TEST(LaserScanConfig, KeepsTheSettingsAfterANegativePointSize)
+{
+  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::LaserScanPlugin>();
+}
+
+TEST(PointCloud2Config, KeepsTheSettingsAfterANegativePointSize)
+{
+  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::PointCloud2Plugin>();
+}
 
 struct ClampCase
 {

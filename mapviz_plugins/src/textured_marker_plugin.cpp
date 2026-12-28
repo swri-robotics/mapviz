@@ -44,6 +44,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -567,8 +568,8 @@ void TexturedMarkerPlugin::LoadConfig(const YAML::Node & node, const std::string
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node["topic"]) {
-    std::string topic = TrimString(node["topic"].as<std::string>());
+  if (const auto value = ReadSetting<std::string>(node, "topic")) {
+    std::string topic = TrimString(*value);
     ui_.topic->setText(topic.c_str());
   }
 

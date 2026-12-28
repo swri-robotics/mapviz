@@ -41,6 +41,7 @@
 
 #include <rclcpp/logger.hpp>  // IWYU pragma: keep
 #include <rclcpp/rclcpp.hpp>
+#include <mapviz/read_setting.hpp>
 
 namespace mapviz
 {
@@ -92,15 +93,16 @@ bool IsRequestedDisplay(
  * Loads every entry of a config file's "displays" list with @p load_display.
  *
  * Each display is loaded on its own: whatever one of them throws is logged
- * and recorded, and the rest are still loaded.  Missing settings fall back to
- * what a new display gets (visible, not collapsed, named after its type, and
- * an empty config); only a display with no type fails, since there is nothing
- * to create.
+ * and recorded, and the rest are still loaded.  Settings that are missing or
+ * can't be read fall back to what a new display gets (visible, not collapsed,
+ * named after its type, and an empty config); only a display with no type
+ * fails, since there is nothing to create.
  *
  * @param[in] displays     The "displays" node of a config file.
  * @param[in] load_display Creates and configures one display.
  * @param[in] logger       Where failures are logged, with their details.
- * @return One entry per display that failed, suitable for showing the user.
+ * @return One entry per display that failed, or was loaded without some of its
+ *         settings, suitable for showing the user.
  */
 std::vector<std::string> LoadDisplays(
   const YAML::Node & displays,
@@ -108,12 +110,8 @@ std::vector<std::string> LoadDisplays(
   const rclcpp::Logger & logger);
 
 /**
- * Reads the setting @p key of a config as a @p T.
- *
- * A missing setting gives nothing.  So does one that can't be read as a
- * @p T, such as a word where a number belongs or a number too big for a
- * float; it is logged, and the caller goes on to the config's other settings
- * instead of dropping the rest of the config.
+ * Reads the setting @p key of a config as a @p T, as the overload in
+ * read_setting.hpp does, and logs it if it can't be read.
  *
  * @param[in] config The config's settings.
  * @param[in] key    The setting to read.
@@ -126,16 +124,12 @@ std::optional<T> ReadSetting(
   const std::string & key,
   const rclcpp::Logger & logger)
 {
-  const YAML::Node value = config[key];
-  if (!value) {
-    return std::nullopt;
-  }
-  try {
-    return value.as<T>();
-  } catch (const YAML::Exception & e) {
-    RCLCPP_ERROR(logger, "Ignoring the config's %s: %s", key.c_str(), e.what());
-    return std::nullopt;
-  }
+  return ReadSetting<T>(
+    config, key,
+    [&logger](const std::string & unreadable_key, const std::string & reason) {
+      RCLCPP_ERROR(
+        logger, "Ignoring the config's %s: %s", unreadable_key.c_str(), reason.c_str());
+    });
 }
 
 /**
@@ -184,7 +178,8 @@ bool SaveConfigFile(
  *                        config map.
  * @return The display, with a config holding what @p save_config wrote.
  * @throws YAML::Exception if @p save_config leaves the emitter in an error state
- *         or writes something that can't be read back.
+ *         or writes something that can't be parsed.
+ * @throws UnreadableSettings if what was written can't be read as a display.
  */
 DisplaySpec CopyDisplay(
   const DisplaySpec & display,

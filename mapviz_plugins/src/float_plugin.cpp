@@ -44,6 +44,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <mapviz/color_button.hpp>
 #include <mapviz/qt_font_compat.hpp>
@@ -211,48 +212,46 @@ void FloatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  if (node[TOPIC_KEY]) {
-    ui_.topic->setText(QString(node[TOPIC_KEY].as<std::string>().c_str()));
+  if (const auto value = ReadSetting<std::string>(node, TOPIC_KEY)) {
+    ui_.topic->setText(QString(value->c_str()));
   }
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 
-  if (node[FONT_KEY]) {
-    mapviz::FontFromString(QString(node[FONT_KEY].as<std::string>().c_str()), font_);
+  if (const auto value = ReadSetting<std::string>(node, FONT_KEY)) {
+    mapviz::FontFromString(QString(value->c_str()), font_);
     ui_.font_button->setFont(font_);
     ui_.font_button->setText(font_.family());
   }
 
-  if (node[COLOR_KEY]) {
-    color_ = QColor(node[COLOR_KEY].as<std::string>().c_str());
+  if (const auto value = ReadSetting<std::string>(node, COLOR_KEY)) {
+    color_ = QColor(value->c_str());
     ui_.color->setColor(QColor(color_.name().toStdString().c_str()));
   }
 
-  if (node[ANCHOR_KEY]) {
-    std::string anchor = node[ANCHOR_KEY].as<std::string>();
-    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor.c_str()));
-    SetAnchor(anchor.c_str());
+  if (const auto anchor = ReadSetting<std::string>(node, ANCHOR_KEY)) {
+    ui_.anchor->setCurrentIndex(ui_.anchor->findText(anchor->c_str()));
+    SetAnchor(anchor->c_str());
   }
 
-  if (node[UNITS_KEY]) {
-    std::string units = node[UNITS_KEY].as<std::string>();
-    ui_.units->setCurrentIndex(ui_.units->findText(units.c_str()));
-    SetUnits(units.c_str());
+  if (const auto units = ReadSetting<std::string>(node, UNITS_KEY)) {
+    ui_.units->setCurrentIndex(ui_.units->findText(units->c_str()));
+    SetUnits(units->c_str());
   }
 
-  if (node[OFFSET_X_KEY]) {
+  if (const auto value = ReadSetting<int>(node, OFFSET_X_KEY)) {
     // The widget clamps a hand-edited value to its range, but only signals
     // when what it shows changes, so take the value back from it.
-    ui_.offsetx->setValue(node[OFFSET_X_KEY].as<int>());
+    ui_.offsetx->setValue(*value);
     offset_x_ = ui_.offsetx->value();
   }
 
-  if (node[OFFSET_Y_KEY]) {
-    ui_.offsety->setValue(node[OFFSET_Y_KEY].as<int>());
+  if (const auto value = ReadSetting<int>(node, OFFSET_Y_KEY)) {
+    ui_.offsety->setValue(*value);
     offset_y_ = ui_.offsety->value();
   }
 
-  if (node[POSTFIX_KEY]) {
-    postfix_ = node[POSTFIX_KEY].as<std::string>();
+  if (const auto value = ReadSetting<std::string>(node, POSTFIX_KEY)) {
+    postfix_ = *value;
     ui_.postfix->setText(QString(postfix_.c_str()));
   }
 }
