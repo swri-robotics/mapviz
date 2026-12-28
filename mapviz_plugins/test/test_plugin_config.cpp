@@ -1234,6 +1234,8 @@ TEST(RouteTopics, KeepsRouteAndPositionSubscriptionsApart)
     "");
 
   // One subscription each; a mix-up puts both on the same topic.
+  EXPECT_TRUE(HasSubscribers("/test_route_topics/apart/route"));
+  EXPECT_TRUE(HasSubscribers("/test_route_topics/apart/position"));
   EXPECT_EQ(1u, g_node->count_subscribers("/test_route_topics/apart/route"));
   EXPECT_EQ(1u, g_node->count_subscribers("/test_route_topics/apart/position"));
 }
