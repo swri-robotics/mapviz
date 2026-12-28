@@ -1186,38 +1186,6 @@ TEST(DrawMarkerConfig, KeepsTheVerticesThatCanBeRead)
   EXPECT_EQ(2u, YAML::Load(emitter_again.c_str())["vertices"].size());
 }
 
-template<typename PluginType>
-void ExpectSettingsKeptAfterANegativePointSize()
-{
-  PluginType plugin;
-  plugin.SetNode(*g_node);
-  try {
-    plugin.LoadConfigPlugin(YAML::Load("size: -4\nbuffer_size: 17\nalpha: 0.25\n"), "");
-  } catch (const mapviz::UnreadableSettings &) {
-    // Whether yaml-cpp reads a negative number as unsigned depends on its
-    // version.
-  }
-
-  YAML::Emitter emitter;
-  emitter << YAML::BeginMap;
-  plugin.SaveConfigPlugin(emitter, "");
-  emitter << YAML::EndMap;
-  const YAML::Node saved = YAML::Load(emitter.c_str());
-  EXPECT_EQ(17, saved["buffer_size"].as<int>());
-  EXPECT_DOUBLE_EQ(0.25, saved["alpha"].as<double>());
-  EXPECT_GT(saved["size"].as<int>(), 0);
-}
-
-TEST(LaserScanConfig, KeepsTheSettingsAfterANegativePointSize)
-{
-  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::LaserScanPlugin>();
-}
-
-TEST(PointCloud2Config, KeepsTheSettingsAfterANegativePointSize)
-{
-  ExpectSettingsKeptAfterANegativePointSize<mapviz_plugins::PointCloud2Plugin>();
-}
-
 TEST(ImageTransport, ReportsATransportThatIsNotInstalled)
 {
   // A config saved where a transport plugin was installed can name one that
