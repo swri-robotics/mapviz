@@ -209,13 +209,13 @@ void ImagePlugin::SetUnits(QString units)
 
 void ImagePlugin::SetSubscription(bool visible)
 {
-  if (topic_.empty()) {
-    return;
-  } else if (!visible) {
+  if (visible) {
+    // Not Resubscribe(), which leaves other transports than the default alone.
+    force_resubscribe_ = true;
+    TopicEdited();
+  } else if (!topic_.empty()) {
     image_sub_.shutdown();
     RCLCPP_INFO(Logger(), "Dropped subscription to %s", topic_.c_str());
-  } else {
-    Resubscribe();
   }
 }
 
@@ -250,6 +250,7 @@ void ImagePlugin::SetRotation(QString rotation)
 
 void ImagePlugin::Resubscribe()
 {
+  // Mapviz calls this when its default transport changes.
   if (transport_ == "default") {
     force_resubscribe_ = true;
     TopicEdited();
@@ -282,10 +283,8 @@ void ImagePlugin::connectCallback(const std::string & topic, const rmw_qos_profi
     has_message_ = false;
     // Force it to resubscribe next time it's made visible
     force_resubscribe_ = true;
-    if (!topic.empty()) {
-      topic_ = topic;
-      qos_ = qos;
-    }
+    topic_ = topic;
+    qos_ = qos;
     image_sub_.shutdown();
     return;
   }

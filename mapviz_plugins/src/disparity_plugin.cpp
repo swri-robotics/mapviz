@@ -159,6 +159,11 @@ void DisparityPlugin::SetUnits(QString units)
 }
 void DisparityPlugin::SetSubscription(bool visible)
 {
+  if (visible && !has_message_) {
+    // The topic may have been changed or cleared while the display was hidden.
+    PrintWarning("No messages received");
+  }
+
   if (topic_.empty()) {
     return;
   } else if (!visible) {
@@ -201,10 +206,8 @@ void DisparityPlugin::connectCallback(const std::string & topic, const rmw_qos_p
     PrintWarning("Topic is Hidden");
     initialized_ = false;
     has_message_ = false;
-    if (!topic.empty()) {
-      topic_ = topic;
-      qos_ = qos;
-    }
+    topic_ = topic;
+    qos_ = qos;
     disparity_sub_.reset();
     return;
   }

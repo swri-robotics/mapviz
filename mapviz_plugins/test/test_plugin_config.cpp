@@ -1206,6 +1206,81 @@ TEST(DrawMarkerConfig, KeepsTheVerticesThatCanBeRead)
   EXPECT_EQ(2u, YAML::Load(emitter_again.c_str())["vertices"].size());
 }
 
+/// A display that records its last warning, which its status then shows.
+template<typename PluginT>
+class WarningCapture : public PluginT
+{
+public:
+  std::string warning;
+
+protected:
+  void PrintWarning(const std::string & message) override
+  {
+    warning = message;
+    PluginT::PrintWarning(message);
+  }
+};
+
+template<typename PluginT>
+void ExpectTopicFollowedWhileHidden(const std::string & prefix)
+{
+  WarningCapture<PluginT> plugin;
+  plugin.SetNode(*g_node);
+  LoadTopic(plugin, "topic", prefix + "/first");
+  ASSERT_TRUE(HasSubscribers(prefix + "/first"));
+
+  plugin.SetVisible(false);
+  LoadTopic(plugin, "topic", prefix + "/second");
+  EXPECT_TRUE(HasNoSubscribers(prefix + "/first"));
+  EXPECT_TRUE(HasNoSubscribers(prefix + "/second"));
+  plugin.SetVisible(true);
+  EXPECT_TRUE(HasSubscribers(prefix + "/second"));
+  EXPECT_EQ("No messages received", plugin.warning);
+
+  // Disparity kept the old topic when it was cleared, and subscribed to it
+  // again when it was shown (#1222).
+  plugin.SetVisible(false);
+  EXPECT_TRUE(HasNoSubscribers(prefix + "/second"));
+  LoadTopic(plugin, "topic", "");
+  plugin.SetVisible(true);
+  // Give a wrong subscription time to show up.
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  EXPECT_EQ(0u, g_node->count_subscribers(prefix + "/second"));
+  EXPECT_EQ("No messages received", plugin.warning);
+}
+
+TEST(HiddenDisplay, ImageFollowsItsTopic)
+{
+  ExpectTopicFollowedWhileHidden<mapviz_plugins::ImagePlugin>("/test_hidden/image");
+}
+
+TEST(HiddenDisplay, DisparityFollowsItsTopic)
+{
+  ExpectTopicFollowedWhileHidden<mapviz_plugins::DisparityPlugin>("/test_hidden/disparity");
+}
+
+TEST(ImageTransport, SubscribesAgainWhenShown)
+{
+  // Only a display with the default transport did (#1222).
+  for (const std::string transport : {"default", "raw"}) {
+    SCOPED_TRACE(transport);
+    const std::string topic = "/test_image_transport/hidden_" + transport;
+    mapviz_plugins::ImagePlugin plugin;
+    plugin.SetNode(*g_node);
+    plugin.LoadConfigPlugin(
+      YAML::Load("topic: " + topic + "\nimage_transport: " + transport + "\n"), "");
+    ASSERT_TRUE(HasSubscribers(topic));
+
+    for (int i = 0; i < 2; i++) {
+      plugin.SetVisible(false);
+      EXPECT_TRUE(HasNoSubscribers(topic));
+      plugin.SetVisible(true);
+      EXPECT_TRUE(HasSubscribers(topic));
+      EXPECT_EQ(1u, g_node->count_subscribers(topic));
+    }
+  }
+}
+
 TEST(ImageTransport, ReportsATransportThatIsNotInstalled)
 {
   // A config saved where a transport plugin was installed can name one that
