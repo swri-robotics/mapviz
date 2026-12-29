@@ -151,6 +151,11 @@ void DisparityPlugin::SetUnits(QString units)
   } else if (units == "percent") {
     units_ = PERCENT;
   }
+
+  // Lowering the maximum also lowers a value above it.
+  const int maximum = units_ == PERCENT ? 100 : 10000;
+  ui_.width->setMaximum(maximum);
+  ui_.height->setMaximum(maximum);
 }
 void DisparityPlugin::SetSubscription(bool visible)
 {
@@ -347,6 +352,18 @@ bool DisparityPlugin::Initialize(QOpenGLWidget * canvas)
   return true;
 }
 
+cv::Size2d DisparityPlugin::DrawnSize() const
+{
+  double width = width_;
+  double height = height_;
+  if (units_ == PERCENT) {
+    width = width_ * canvas_->width() / 100.0;
+    height = height_ * canvas_->height() / 100.0;
+  }
+
+  return LimitDrawnSize(width, height);
+}
+
 void DisparityPlugin::ScaleImage(double width, double height)
 {
   if (!has_image_) {
@@ -402,14 +419,13 @@ void DisparityPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   // Calculate the correct offsets and dimensions
   double x_offset = offset_x_;
   double y_offset = offset_y_;
-  double width = width_;
-  double height = height_;
   if (units_ == PERCENT) {
     x_offset = offset_x_ * canvas_->width() / 100.0;
     y_offset = offset_y_ * canvas_->height() / 100.0;
-    width = width_ * canvas_->width() / 100.0;
-    height = height_ * canvas_->height() / 100.0;
   }
+  const cv::Size2d size = DrawnSize();
+  const double width = size.width;
+  const double height = size.height;
 
   // Scale the source image if necessary
   if (width != last_width_ || height != last_height_) {

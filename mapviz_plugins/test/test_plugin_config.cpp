@@ -541,12 +541,32 @@ TEST(DisparityConfig, ClampsSizesAndOffsetsToTheWidgetsRange)
   plugin.SetNode(*g_node);
 
   YAML::Node saved = SaveAfterLoading(
-    plugin, "offset_x: 2147483647\noffset_y: -5\nwidth: 2147483647\nheight: 120\n");
+    plugin, "offset_x: 2147483647\noffset_y: -5\nwidth: 2147483647\nheight: 0\n");
 
   EXPECT_EQ(2000, saved["offset_x"].as<int>());
   EXPECT_EQ(0, saved["offset_y"].as<int>());
-  EXPECT_EQ(2000, saved["width"].as<int>());
-  EXPECT_EQ(120, saved["height"].as<int>());
+  EXPECT_EQ(10000, saved["width"].as<int>());
+  // A height of 0 stopped the canvas from being drawn (#1221).
+  EXPECT_EQ(1, saved["height"].as<int>());
+}
+
+TEST(DisparityConfig, LimitsPercentagesTo100)
+{
+  mapviz_plugins::DisparityPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  YAML::Node saved = SaveAfterLoading(plugin, "units: percent\nwidth: 2000\nheight: 40\n");
+  EXPECT_EQ(100, saved["width"].as<int>());
+  EXPECT_EQ(40, saved["height"].as<int>());
+
+  saved = SaveAfterLoading(plugin, "units: pixels\nwidth: 320\nheight: 240\n");
+  EXPECT_EQ(320, saved["width"].as<int>());
+  EXPECT_EQ(240, saved["height"].as<int>());
+
+  // Changing the units lowers sizes that are now too large.
+  saved = SaveAfterLoading(plugin, "units: percent\n");
+  EXPECT_EQ(100, saved["width"].as<int>());
+  EXPECT_EQ(100, saved["height"].as<int>());
 }
 
 template<typename PluginType>
