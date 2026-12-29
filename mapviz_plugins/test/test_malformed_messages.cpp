@@ -31,6 +31,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QOpenGLWidget>
+#include <QSpinBox>
 #include <QString>
 #include <Qt>
 #include <yaml-cpp/yaml.h>
@@ -73,6 +74,7 @@
 #include <mapviz_plugins/path_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "ui_laserscan_config.h"  // NOLINT(build/include_subdir)
 #include "ui_path_config.h"  // NOLINT(build/include_subdir)
 #include "ui_pointcloud2_config.h"  // NOLINT(build/include_subdir)
 
@@ -361,6 +363,9 @@ protected:
 
   void UseLatestTransforms() {plugin_.SetUseLatestTransforms(true);}
   bool UsesLatestTransforms() const {return plugin_.use_latest_transforms_;}
+
+  size_t KeptScans() const {return plugin_.scans_.size();}
+  QSpinBox * BufferSize() {return plugin_.ui_.bufferSize;}
 
   /// The ranges of the points kept from the last scan.
   std::vector<float> KeptRanges() const
@@ -980,6 +985,32 @@ TEST_F(LaserScanPluginTest, DropsInfiniteRangesWhenTheLimitIsInfinite)
   Receive(scan);
 
   EXPECT_EQ((std::vector<float>{1.0f, 1000.0f}), KeptRanges());
+}
+
+TEST_F(LaserScanPluginTest, KeepsAsManyScansAsTheBufferSizeShown)
+{
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "map";
+  scan->ranges = {1.0f};
+  // A new display kept every scan, until its buffer size was edited (#1218).
+  ASSERT_EQ(1, BufferSize()->value());
+  for (int i = 0; i < 5; i++) {
+    Receive(scan);
+  }
+  EXPECT_EQ(1u, KeptScans());
+
+  BufferSize()->setValue(3);
+  for (int i = 0; i < 5; i++) {
+    Receive(scan);
+  }
+  EXPECT_EQ(3u, KeptScans());
+
+  // Zero keeps every scan.
+  BufferSize()->setValue(0);
+  for (int i = 0; i < 5; i++) {
+    Receive(scan);
+  }
+  EXPECT_EQ(8u, KeptScans());
 }
 
 TEST_F(PathPluginTest, KeepsTheFrameIdOfEachPose)
