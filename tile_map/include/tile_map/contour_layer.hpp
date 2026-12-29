@@ -67,6 +67,10 @@ namespace tile_map
  */
 class ContourLayer : protected QOpenGLFunctions_1_1
 {
+  /// Drawing the lines needs OpenGL, but working them out doesn't, so the unit
+  /// test does that directly.
+  friend class ContourLayerTest;
+
 public:
   /// The most elevation tiles joined into one grid.
   static constexpr size_t MAX_TILES = 100;
@@ -209,6 +213,9 @@ private:
   /// Starts tracing what is in view on the worker thread.
   void StartBuild(double interval);
 
+  /// Takes the lines of a finished build, and starts the next one if needed.
+  void UpdateLines();
+
   /// Refits each chunk's placement to the current transform.
   void Place(Built & built) const;
 
@@ -254,7 +261,8 @@ private:
   std::future<Built> build_;
   std::optional<uint64_t> started_revision_;
   QElapsedTimer since_build_;
-  /// The last build finished, which is drawn until the next one is ready.
+  /// The last build finished, which is drawn until the next one is ready, or
+  /// the view has no elevation.
   std::unique_ptr<Built> drawn_;
 
   bool gl_initialized_ = false;

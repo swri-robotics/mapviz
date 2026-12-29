@@ -30,14 +30,20 @@
 
 #include <QDir>
 #include <QFile>
+#include <QIODevice>
 #include <QImage>
 #include <QRgb>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <future>
 #include <memory>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include <tile_map/contour_layer.hpp>
@@ -47,6 +53,7 @@
 using tile_map::ContourLayer;
 using tile_map::ElevationLibrary;
 using tile_map::ElevationSet;
+using tile_map::ElevationSource;
 
 namespace
 {
@@ -98,6 +105,49 @@ QString WriteWgs84Set(const QString & folder, const QString & name, double degre
   return folder + "/" + name + ".geo";
 }
 }  // namespace
+
+namespace tile_map
+{
+/// Contours from the elevation set "site" only.
+class ContourLayerTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    WriteWgs84Set(folder_.path(), "site");
+    auto library = std::make_shared<ElevationLibrary>();
+    library->SetDirectory(folder_.path());
+    ASSERT_EQ(1u, library->Sets().size());
+    layer_.SetElevationSource(ElevationSource::LocalOnly, library);
+  }
+
+  void ViewTheSite() {layer_.SetView(29.4685, -98.6285, 2.0, 400, 300);}
+  void ViewElsewhere() {layer_.SetView(10.0, 10.0, 2.0, 400, 300);}
+
+  /// Does what each frame does before drawing.
+  void UpdateLines() {layer_.UpdateLines();}
+
+  bool Tracing() const {return layer_.build_.valid();}
+  void WaitForTracing() {layer_.build_.wait();}
+
+  bool HasLines() const {return layer_.drawn_ && !layer_.drawn_->chunks.empty();}
+
+  /// Draws frames until there are lines, or for at most two seconds.
+  bool GetsLines()
+  {
+    for (int tries = 0; tries < 200 && !HasLines(); ++tries) {
+      UpdateLines();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return HasLines();
+  }
+
+  QTemporaryDir folder_;
+  ContourLayer layer_;
+};
+}  // namespace tile_map
+
+using tile_map::ContourLayerTest;
 
 TEST(ElevationSet, LoadsAWgs84Set)
 {
@@ -278,6 +328,43 @@ TEST(ContourLayer, LocalBlockPicksALayerForTheScale)
 
   // A view nowhere near the set.
   EXPECT_EQ(0, ContourLayer::LocalBlockFor(set, 10.0, 10.0, 2.0, 400, 300).columns);
+}
+
+TEST_F(ContourLayerTest, DropsTheLinesWhereThereIsNoElevation)
+{
+  ViewTheSite();
+  ASSERT_TRUE(GetsLines());
+
+  // The lines used to stay until there were others to replace them (#1229).
+  ViewElsewhere();
+  EXPECT_FALSE(HasLines());
+  UpdateLines();
+  EXPECT_FALSE(HasLines());
+  EXPECT_FALSE(layer_.Status().isEmpty());
+
+  ViewTheSite();
+  EXPECT_TRUE(GetsLines());
+  EXPECT_TRUE(layer_.Status().isEmpty());
+
+  // The same when the source changes instead of the view.
+  layer_.SetElevationSource(ElevationSource::LocalOnly, std::make_shared<ElevationLibrary>());
+  EXPECT_FALSE(HasLines());
+}
+
+TEST_F(ContourLayerTest, DropsLinesFinishedAfterLeavingTheirArea)
+{
+  ViewTheSite();
+  UpdateLines();
+  ASSERT_TRUE(Tracing());
+
+  ViewElsewhere();
+  WaitForTracing();
+  UpdateLines();
+  EXPECT_FALSE(Tracing());
+  EXPECT_FALSE(HasLines());
+
+  ViewTheSite();
+  EXPECT_TRUE(GetsLines());
 }
 
 // The same places as test_make_elevation_set.py's credit test, so the two
