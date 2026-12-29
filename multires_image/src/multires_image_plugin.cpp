@@ -46,7 +46,6 @@
 #include <cstdio>
 #include <functional>
 #include <initializer_list>
-#include <memory>
 #include <optional>
 
 // ROS libraries
@@ -58,7 +57,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include "swri_transform_util/georeference.h"
 #include "swri_transform_util/transform.h"
-#include "swri_transform_util/transform_manager.h"
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Transform.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
@@ -217,10 +215,15 @@ bool MultiresImagePlugin::Initialize(QOpenGLWidget * canvas)
   return true;
 }
 
+tf2::Vector3 MultiresImagePlugin::ToTileSet(double x, double y) const
+{
+  // Undoes what Transform() does to the tiles, so the offset goes first.
+  return inverse_transform_ * tf2::Vector3(x - offset_x_, y - offset_y_, 0.0);
+}
+
 void MultiresImagePlugin::GetCenterPoint(double x, double y)
 {
-  tf2::Vector3 point(x, y, 0);
-  tf2::Vector3 center = inverse_transform_ * point;
+  const tf2::Vector3 center = ToTileSet(x, y);
   center_x_ = center.getX();
   center_y_ = center.getY();
 }
@@ -239,7 +242,7 @@ void MultiresImagePlugin::Draw(double x, double y, double scale)
     double half_height = 0.0;
     for (const double corner_x : {x - radius, x + radius}) {
       for (const double corner_y : {y - radius, y + radius}) {
-        const tf2::Vector3 corner = inverse_transform_ * tf2::Vector3(corner_x, corner_y, 0.0);
+        const tf2::Vector3 corner = ToTileSet(corner_x, corner_y);
         half_width = std::max(half_width, std::abs(corner.x() - center_x_));
         half_height = std::max(half_height, std::abs(corner.y() - center_y_));
       }
@@ -349,12 +352,13 @@ void MultiresImagePlugin::LoadConfig(const YAML::Node & node, const std::string 
   }
 
   if (const auto value = ReadSetting<double>(node, "offset_x")) {
-    offset_x_ = *value;
-    ui_.x_offset_spin_box->setValue(offset_x_);
+    // Use the value the widget shows, which it limits and rounds.
+    ui_.x_offset_spin_box->setValue(*value);
+    offset_x_ = ui_.x_offset_spin_box->value();
   }
   if (const auto value = ReadSetting<double>(node, "offset_y")) {
-    offset_y_ = *value;
-    ui_.y_offset_spin_box->setValue(offset_y_);
+    ui_.y_offset_spin_box->setValue(*value);
+    offset_y_ = ui_.y_offset_spin_box->value();
   }
 }
 
