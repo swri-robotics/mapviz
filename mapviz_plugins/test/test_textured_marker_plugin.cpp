@@ -126,6 +126,13 @@ protected:
     plugin_.tf_buf_->setTransform(transform, "test", time.nanoseconds() == 0);
   }
 
+  /// Whether TF still knows where "odom" was at @p time.
+  bool HasOdomAt(const rclcpp::Time & time) const
+  {
+    return plugin_.tf_buf_->canTransform(
+      "odom", "map", tf2::TimePoint(std::chrono::nanoseconds(time.nanoseconds())), nullptr);
+  }
+
   /// Works out where markers are drawn, as is done before each frame.
   void Transform() {plugin_.Transform();}
 
@@ -411,9 +418,7 @@ TEST_F(TexturedMarkerPluginTest, KeepsAMarkerFromBeforeTheOldestTransform)
   ASSERT_TRUE(Data(1).transformed);
 
   MoveOdom(20.0, stamp + rclcpp::Duration::from_seconds(60.0));
-  ASSERT_FALSE(
-    plugin_.tf_buf_->canTransform(
-      "odom", "map", tf2::TimePoint(std::chrono::nanoseconds(stamp.nanoseconds())), nullptr));
+  ASSERT_FALSE(HasOdomAt(stamp));
   Transform();
   EXPECT_TRUE(Data(1).transformed);
   EXPECT_DOUBLE_EQ(-11.0, Data(1).transformed_quad_.at(0).x());
