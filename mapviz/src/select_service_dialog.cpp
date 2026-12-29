@@ -30,14 +30,16 @@
 
 #include <QDebug>
 #include <QHBoxLayout>
-#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMessageBox>
-#include <QModelIndex>
+#include <QObject>
 #include <QPushButton>
+#include <QString>
+#include <QThread>
 #include <QTimerEvent>
 #include <QVBoxLayout>
 #include <Qt>
@@ -56,9 +58,46 @@
 
 namespace mapviz
 {
+namespace
+{
+/// How long closing the dialog waits for a fetch, in milliseconds.
+constexpr unsigned int kFetchWaitMs = 500;
+
+/**
+ * Deletes @p thread, or if it is still running, has it delete itself once it
+ * finishes.  Deleting a running QThread ends the program, and so can forcing
+ * one to stop.  The thread only uses its own copies of what it was given, so it
+ * can outlive the dialog.
+ */
+void ReleaseThread(ServiceUpdaterThread * thread)
+{
+  if (thread->wait(kFetchWaitMs)) {
+    delete thread;
+    return;
+  }
+  // Otherwise the dialog deletes it along with its other children.
+  thread->setParent(nullptr);
+  QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+  if (thread->isFinished()) {
+    // It finished before it was connected.
+    thread->deleteLater();
+  }
+}
+}  // namespace
+
 void ServiceUpdaterThread::run()
 {
-  std::map<std::string, std::vector<std::string>> service_map = services_();
+  // An exception that leaves the thread would end the program.
+  std::map<std::string, std::vector<std::string>> service_map;
+  try {
+    service_map = services_();
+  } catch (const std::exception & e) {
+    Q_EMIT fetchingFailed(QString("Unable to list the services: ") + e.what());
+    return;
+  } catch (...) {
+    Q_EMIT fetchingFailed("Unable to list the services.");
+    return;
+  }
 
   if (allowed_datatype_.empty()) {
     std::vector<std::string> service_list;
@@ -144,27 +183,16 @@ SelectServiceDialog::SelectServiceDialog(
   fetchServices();
 }
 
-SelectServiceDialog::~SelectServiceDialog()
-{
-  if (worker_thread_) {
-    // If the thread's parent is destroyed before the thread has finished,
-    // it will cause a segmentation fault.  We'll wait a few seconds for
-    // it to finish cleanly, and if that doesn't work, try to force it to
-    // die and wait a few more.
-    worker_thread_->wait(5000);
-    if (worker_thread_->isRunning()) {
-      worker_thread_->terminate();
-      worker_thread_->wait(2000);
-    }
-  }
-}
+// Releases worker_thread_; see ReleaseThread().
+SelectServiceDialog::~SelectServiceDialog() = default;
 
 void SelectServiceDialog::fetchServices()
 {
   // If we don't currently have a worker thread or the previous one has
   // finished, start a new one.
   if (!worker_thread_ || worker_thread_->isFinished()) {
-    worker_thread_.reset(new ServiceUpdaterThread(source_.services, allowed_datatype_, this));
+    worker_thread_.reset(
+      new ServiceUpdaterThread(source_.services, allowed_datatype_, this), ReleaseThread);
     QObject::connect(
       worker_thread_.get(), &ServiceUpdaterThread::servicesFetched,
       this, &SelectServiceDialog::updateKnownServices);
@@ -195,6 +223,8 @@ void SelectServiceDialog::updateKnownServices(ServiceStringVector services, QStr
 void SelectServiceDialog::displayUpdateError(const QString & error_msg)
 {
   killTimer(fetch_services_timer_id_);
+  // closeEvent() also stops the timer, and Qt warns when one is stopped twice.
+  fetch_services_timer_id_ = 0;
   QMessageBox mbox(this->parentWidget());
   mbox.setIcon(QMessageBox::Warning);
   mbox.setText(error_msg);
@@ -287,11 +317,11 @@ void SelectServiceDialog::setDatatypeFilter(const std::string & datatype)
 
 std::string SelectServiceDialog::selectedService() const
 {
-  QModelIndex qt_selection = list_widget_->selectionModel()->currentIndex();
-
-  if (qt_selection.isValid()) {
-    int row = qt_selection.row();
-    if (row < static_cast<int>(displayed_services_.size())) {
+  // Not the current item, which stays current when it is deselected.
+  const QList<QListWidgetItem *> selection = list_widget_->selectedItems();
+  if (!selection.isEmpty()) {
+    const int row = list_widget_->row(selection.first());
+    if (row >= 0 && static_cast<size_t>(row) < displayed_services_.size()) {
       return displayed_services_[row];
     }
   }
@@ -310,6 +340,7 @@ void SelectServiceDialog::closeEvent(QCloseEvent * event)
 {
   // We don't need to keep making requests from the ROS master.
   killTimer(fetch_services_timer_id_);
+  fetch_services_timer_id_ = 0;
   QDialog::closeEvent(event);
 }
 }   // namespace mapviz
