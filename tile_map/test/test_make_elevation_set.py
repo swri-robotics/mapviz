@@ -25,14 +25,13 @@
 
 import importlib.util
 import math
-import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 import yaml
 
-SCRIPT = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), '..', 'scripts', 'make_elevation_set.py')
+SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'make_elevation_set.py'
 spec = importlib.util.spec_from_file_location('make_elevation_set', SCRIPT)
 mes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mes)
@@ -41,6 +40,11 @@ if mes.gdal is not None:
     mes.gdal.UseExceptions()
 
 needs_gdal = pytest.mark.skipif(mes.gdal is None, reason='GDAL Python bindings not installed')
+
+
+def names_in(folder):
+    """Return the sorted names of what is in `folder`."""
+    return sorted(path.name for path in folder.iterdir())
 
 
 def test_encoding_round_trips_to_a_256th_of_a_meter():
@@ -123,11 +127,10 @@ def test_written_set_has_tiles_and_corner_tiepoints(tmp_path):
     heights[:, 512:] = np.nan
     transform = (-98.6, 0.0001, 0.0, 29.5, 0.0, -0.0001)
     written, size = mes.write_set(
-        heights, transform, {'projection': 'wgs84'}, str(tmp_path), 'site', 256, 'Me "too"')
+        heights, transform, {'projection': 'wgs84'}, tmp_path, 'site', 256, 'Me "too"')
     assert size > 0
 
-    with open(tmp_path / 'site.geo') as geo:
-        info = yaml.safe_load(geo)
+    info = yaml.safe_load((tmp_path / 'site.geo').read_text())
     assert info['image_path'] == 'site'
     assert (info['image_width'], info['image_height']) == (columns, rows)
     assert info['encoding'] == 'terrarium' and info['extension'] == 'png'
@@ -137,11 +140,11 @@ def test_written_set_has_tiles_and_corner_tiepoints(tmp_path):
     assert corners[(columns, rows)] == pytest.approx([-98.6 + 0.06, 29.5 - 0.03])
 
     # Layer 0 is 3 x 2 tiles, but the column of tiles from 512 on has no data.
-    layer0 = sorted(os.listdir(tmp_path / 'site' / 'layer0'))
+    layer0 = names_in(tmp_path / 'site' / 'layer0')
     assert layer0 == ['tile00000x00000.png', 'tile00000x00001.png',
                       'tile00001x00000.png', 'tile00001x00001.png']
-    assert sorted(os.listdir(tmp_path / 'site' / 'layer1')) == ['tile00000x00000.png']
-    assert sorted(os.listdir(tmp_path / 'site' / 'layer2')) == ['tile00000x00000.png']
+    assert names_in(tmp_path / 'site' / 'layer1') == ['tile00000x00000.png']
+    assert names_in(tmp_path / 'site' / 'layer2') == ['tile00000x00000.png']
     assert written == 6
 
     tile = mes.gdal.Open(str(tmp_path / 'site' / 'layer0' / 'tile00001x00001.png'))
@@ -169,12 +172,10 @@ def test_dem_in_feet_and_utm_comes_out_in_meters_and_wgs84(tmp_path):
 
     assert mes.main(['dem', path, '--output', str(tmp_path), '--name', 'dem_set',
                      '--attribution', 'Données © Exemple']) == 0
-    with open(tmp_path / 'dem_set.geo', encoding='utf-8') as geo:
-        info = yaml.safe_load(geo)
+    info = yaml.safe_load((tmp_path / 'dem_set.geo').read_text(encoding='utf-8'))
     assert info['projection'] == 'wgs84'
     assert info['attribution'] == 'Données © Exemple'
-    with open(tmp_path / 'dem_set' / 'ATTRIBUTION.md', encoding='utf-8') as credits:
-        text = credits.read()
+    text = (tmp_path / 'dem_set' / 'ATTRIBUTION.md').read_text(encoding='utf-8')
     assert 'Données © Exemple' in text
     assert '- dem.tif' in text
     assert 'converted to meters' in text
@@ -202,8 +203,7 @@ def test_dem_to_utm_at_a_set_resolution(tmp_path):
 
     assert mes.main(['dem', path, '--output', str(tmp_path), '--name', 'utm_set',
                      '--projection', 'utm', '--resolution', '5']) == 0
-    with open(tmp_path / 'utm_set.geo') as geo:
-        info = yaml.safe_load(geo)
+    info = yaml.safe_load((tmp_path / 'utm_set.geo').read_text())
     assert (info['projection'], info['utm_zone'], info['utm_band']) == ('utm', 14, 'R')
     points = {tuple(p['point'][:2]): p['point'][2:] for p in info['tiepoints']}
     width = info['image_width']
@@ -213,12 +213,11 @@ def test_dem_to_utm_at_a_set_resolution(tmp_path):
 
 
 def test_terrarium_attribution_lists_every_source(tmp_path):
-    os.makedirs(tmp_path / 'site')
+    (tmp_path / 'site').mkdir()
     path = mes.write_attribution(
-        str(tmp_path), 'site', 'Elevation: Mapzen Terrain Tiles', mes.terrarium_sources(15),
+        tmp_path, 'site', 'Elevation: Mapzen Terrain Tiles', mes.terrarium_sources(15),
         ['Reprojected.'])
-    with open(path, encoding='utf-8') as credits:
-        text = credits.read()
+    text = path.read_text(encoding='utf-8')
     assert 'Elevation: Mapzen Terrain Tiles' in text
     assert mes.TERRARIUM_ATTRIBUTION_URL in text
     for _, _, credit in mes.TERRARIUM_SOURCES:
@@ -316,6 +315,98 @@ def test_good_bounds_are_taken():
     args = mes.parse_args(['terrarium', '--bounds', '-90', '-180', '90', '180',
                            '--output', 'o', '--name', 'n'])
     assert args.bounds == [-90.0, -180.0, 90.0, 180.0]
+
+
+@pytest.mark.parametrize('source', ['terrarium', 'dem'])
+@pytest.mark.parametrize('name', ['', '.', '..', '../site', 'sub/site', 'site/', '/tmp/site',
+                                  'sub\\site'])
+def test_names_that_are_not_a_plain_folder_name_are_refused(source, name, capsys):
+    # The set's folder is deleted before it is written, so '.' would delete
+    # everything in --output (#1217).
+    files = ['a.tif'] if source == 'dem' else []
+    with pytest.raises(SystemExit):
+        mes.parse_args([source, *files, '--bounds', '1', '2', '3', '4', '--output', 'o',
+                        '--name', name])
+    assert '--name must be' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('name', ['site', '.site', 'site.v1..2', 'Site 1', 'Zürich'])
+def test_plain_names_are_taken(name):
+    assert mes.parse_args(['dem', 'a.tif', '--output', 'o', '--name', name]).name == name
+
+
+def test_a_folder_that_is_not_an_elevation_set_is_kept(tmp_path, capsys):
+    (tmp_path / 'site').mkdir()
+    (tmp_path / 'site' / 'notes.txt').write_text('keep')
+    assert mes.main(['dem', 'a.tif', '--output', str(tmp_path), '--name', 'site']) == 1
+    assert 'was not made by make_elevation_set' in capsys.readouterr().err
+    assert (tmp_path / 'site' / 'notes.txt').read_text() == 'keep'
+
+
+@pytest.mark.parametrize('with_folder', [True, False])
+def test_an_imagery_set_is_kept(with_folder, tmp_path, capsys):
+    # Imagery and elevation sets can share a folder.
+    if with_folder:
+        (tmp_path / 'site' / 'layer0').mkdir(parents=True)
+    (tmp_path / 'site.geo').write_text('image_path: site\n')
+    assert mes.main(['dem', 'a.tif', '--output', str(tmp_path), '--name', 'site']) == 1
+    assert 'site.geo exists' in capsys.readouterr().err
+    assert (tmp_path / 'site.geo').read_text() == 'image_path: site\n'
+    assert (tmp_path / 'site').exists() == with_folder
+
+
+@pytest.mark.parametrize('kind', ['link', 'file'])
+def test_a_link_or_file_in_place_of_the_folder_is_kept(kind, tmp_path):
+    # Even next to a .geo file made here: neither can be replaced by a folder.
+    (tmp_path / 'site.geo').write_text(mes.SET_HEADER + '\n')
+    (tmp_path / 'target').mkdir()
+    if kind == 'link':
+        (tmp_path / 'site').symlink_to(tmp_path / 'target')
+    else:
+        (tmp_path / 'site').touch()
+    assert f"{tmp_path / 'site'} exists" in mes.replace_problem(tmp_path, 'site')
+
+
+@pytest.mark.parametrize('kind', ['link', 'folder'])
+def test_a_link_or_folder_in_place_of_the_geo_file_is_kept(kind, tmp_path):
+    if kind == 'link':
+        (tmp_path / 'site.geo').symlink_to(tmp_path / 'missing')
+    else:
+        (tmp_path / 'site.geo').mkdir()
+    assert 'site.geo exists' in mes.replace_problem(tmp_path, 'site')
+
+
+@pytest.mark.parametrize('output, name', [('file', 'site'), ('file/sub', 'site'),
+                                          ('new', 'n' * 300)])
+def test_paths_that_cannot_be_used_are_reported(output, name, tmp_path, capsys):
+    # Before downloading anything, and without a traceback.
+    (tmp_path / 'file').touch()
+    assert mes.main(['dem', 'a.tif', '--output', str(tmp_path / output), '--name', name]) == 1
+    assert "Can't use --output" in capsys.readouterr().err
+
+
+def test_new_names_empty_folders_and_elevation_sets_can_be_written(tmp_path):
+    assert mes.replace_problem(tmp_path / 'new', 'site') is None
+    assert mes.replace_problem(tmp_path, 'site') is None
+    (tmp_path / 'site').mkdir()
+    assert mes.replace_problem(tmp_path, 'site') is None
+    (tmp_path / 'site' / 'layer0').mkdir()
+    assert mes.replace_problem(tmp_path, 'site') is not None
+    # The line that sets made by earlier versions start with.
+    (tmp_path / 'site.geo').write_text(
+        '# Elevation for mapviz tile_map, made by make_elevation_set.\nimage_path: site\n')
+    assert mes.replace_problem(tmp_path, 'site') is None
+
+
+@needs_gdal
+def test_a_set_made_here_is_replaced(tmp_path):
+    heights = np.full((10, 10), 5.0, dtype=np.float32)
+    transform = (-98.6, 0.0001, 0.0, 29.5, 0.0, -0.0001)
+    for _ in range(2):
+        assert mes.replace_problem(tmp_path, 'site') is None
+        mes.write_set(heights, transform, {'projection': 'wgs84'}, tmp_path, 'site')
+        assert not (tmp_path / 'site' / 'old').exists()
+        (tmp_path / 'site' / 'old').touch()
 
 
 @pytest.mark.parametrize('attribution', [
