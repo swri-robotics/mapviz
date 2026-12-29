@@ -42,7 +42,7 @@ Needs GDAL's Python bindings (apt install python3-gdal) and numpy.
 import argparse
 import concurrent.futures
 import math
-import os
+from pathlib import Path
 import shutil
 import sys
 import time
@@ -54,6 +54,10 @@ try:
     from osgeo import gdal
 except ImportError:  # Reported by main(), so the module can still be imported.
     gdal = None
+
+# The first line of every .geo file written here, which marks a set that can be
+# replaced.  Sets that are already out there have it, so don't change it.
+SET_HEADER = '# Elevation for mapviz tile_map, made by make_elevation_set.'
 
 TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
 TERRARIUM_MAX_ZOOM = 15
@@ -368,7 +372,7 @@ def write_png(path, rgba):
     memory = gdal.GetDriverByName('MEM').Create('', columns, rows, 4, gdal.GDT_Byte)
     for band in range(4):
         memory.GetRasterBand(band + 1).WriteArray(rgba[..., band])
-    gdal.GetDriverByName('PNG').CreateCopy(path, memory, options=['ZLEVEL=9'])
+    gdal.GetDriverByName('PNG').CreateCopy(str(path), memory, options=['ZLEVEL=9'])
 
 
 def yaml_string(text):
@@ -397,17 +401,17 @@ def write_set(heights, transform, keys, output, name, tile_size=256, attribution
     """
     gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
     rows, columns = heights.shape
-    folder = os.path.join(output, name)
-    if os.path.isdir(folder):
+    folder = output / name
+    if folder.is_dir():
         shutil.rmtree(folder)
-    os.makedirs(folder)
+    folder.mkdir(parents=True)
 
     written = 0
     size = 0
     layer = heights
     for index in range(layer_count(columns, rows, tile_size)):
-        directory = os.path.join(folder, f'layer{index}')
-        os.makedirs(directory)
+        directory = folder / f'layer{index}'
+        directory.mkdir()
         layer_rows, layer_columns = layer.shape
         for row in range(int(math.ceil(layer_rows / tile_size))):
             for column in range(int(math.ceil(layer_columns / tile_size))):
@@ -417,10 +421,10 @@ def write_set(heights, transform, keys, output, name, tile_size=256, attribution
                 tile[:part.shape[0], :part.shape[1]] = part
                 if not np.isfinite(tile).any():
                     continue
-                path = os.path.join(directory, f'tile{row:05d}x{column:05d}.png')
+                path = directory / f'tile{row:05d}x{column:05d}.png'
                 write_png(path, encode(tile))
                 written += 1
-                size += os.path.getsize(path)
+                size += path.stat().st_size
         layer = downsample(layer)
 
     def corner(x, y):
@@ -428,7 +432,7 @@ def write_set(heights, transform, keys, output, name, tile_size=256, attribution
                 transform[3] + x * transform[4] + y * transform[5])
 
     lines = [
-        '# Elevation for mapviz tile_map, made by make_elevation_set.',
+        SET_HEADER,
         f'image_path: {name}',
         f'image_width: {columns}',
         f'image_height: {rows}',
@@ -444,8 +448,7 @@ def write_set(heights, transform, keys, output, name, tile_size=256, attribution
     for x, y in ((0, 0), (columns, 0), (0, rows), (columns, rows)):
         cx, cy = corner(x, y)
         lines.append(f'  - point: [{x}, {y}, {cx!r}, {cy!r}]')
-    with open(os.path.join(output, name + '.geo'), 'w', encoding='utf-8') as geo:
-        geo.write('\n'.join(lines) + '\n')
+    (output / f'{name}.geo').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return written, size
 
 
@@ -473,9 +476,8 @@ def write_attribution(output, name, credit, sources, processing):
     lines += sources
     lines += ['', '## Changes made to the source data', '']
     lines += [f'- {step}' for step in processing]
-    path = os.path.join(output, name, 'ATTRIBUTION.md')
-    with open(path, 'w', encoding='utf-8') as out:
-        out.write('\n'.join(lines) + '\n')
+    path = output / name / 'ATTRIBUTION.md'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return path
 
 
@@ -554,7 +556,7 @@ def describe(heights, transform, keys, written, size, output, name):
     """Print a summary of the set written."""
     rows, columns = heights.shape
     finite = heights[np.isfinite(heights)]
-    print(f'Wrote {os.path.join(output, name)}.geo: {columns} x {rows} pixels, '
+    print(f'Wrote {output / name}.geo: {columns} x {rows} pixels, '
           f'{keys["projection"]}, {written} tiles, {size / 1e6:.1f} MB')
     if finite.size:
         print(f'Heights from {finite.min():.1f} to {finite.max():.1f} m')
@@ -569,9 +571,11 @@ def parse_args(argv):
     sub = parser.add_subparsers(dest='source', required=True)
 
     def common(command):
-        command.add_argument('--output', required=True, help='folder to write the set into')
+        command.add_argument('--output', type=Path, required=True,
+                             help='folder to write the set into')
         command.add_argument('--name', required=True,
-                             help='name of the .geo file and its tile folder')
+                             help='name of the .geo file and its tile folder, which are '
+                                  'replaced if this tool made them')
         command.add_argument('--projection', choices=('wgs84', 'utm'), default='wgs84',
                              help='coordinates of the set (default wgs84)')
         command.add_argument('--resolution', type=float,
@@ -599,11 +603,69 @@ def parse_args(argv):
                      help='height unit of the files (default: what they say, else meters)')
     common(dem)
     args = parser.parse_args(argv)
+    problem = name_problem(args.name)
+    if problem:
+        parser.error(f'--name {problem}')
     if args.bounds is not None:
         problem = bounds_problem(args.bounds)
         if problem:
             parser.error(f'--bounds {problem}')
     return args
+
+
+def name_problem(name):
+    """
+    Return what is wrong with the name of a set, or None if nothing.
+
+    write_set() deletes the folder of that name in the output folder, so it
+    must not be the output folder itself or a folder outside it.
+    """
+    if name in ('', '.', '..') or '/' in name or '\\' in name:
+        return "must be a folder name, not empty, '.', '..' or a path"
+    return None
+
+
+def path_exists(path):
+    """
+    Whether anything is at `path`, including a link to something missing.
+
+    Other errors are raised.  Path.exists() hides some, depending on the version
+    of Python.
+    """
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def replace_problem(output, name):
+    """
+    Return why output/name can't be replaced by a new set, or None if it can.
+
+    write_set() deletes the folder and overwrites the .geo file, so they must be
+    a set made by this tool, or not exist.  Raises OSError if they can't be read.
+    """
+    folder = output / name
+    geo_path = output / f'{name}.geo'
+    made_here = False
+    existing = None
+    if path_exists(geo_path):
+        if geo_path.is_file():
+            with geo_path.open(encoding='utf-8', errors='replace') as geo:
+                made_here = geo.readline().strip() == SET_HEADER
+        if not made_here:
+            existing = geo_path
+    if existing is None and path_exists(folder):
+        # A link to a folder can't be replaced: rmtree() refuses to delete it.
+        if folder.is_symlink() or not folder.is_dir():
+            existing = folder
+        elif not made_here and any(folder.iterdir()):
+            existing = folder
+    if existing is None:
+        return None
+    return (f'{existing} exists and was not made by make_elevation_set, or was left by a run '
+            'that did not finish.  Use another --name, or move or delete it first.')
 
 
 def bounds_problem(bounds):
@@ -622,11 +684,18 @@ def bounds_problem(bounds):
 
 def main(argv=None):
     args = parse_args(argv)
+    try:
+        args.output.mkdir(parents=True, exist_ok=True)
+        problem = replace_problem(args.output, args.name)
+    except OSError as error:
+        problem = f"Can't use --output {args.output} with --name {args.name}: {error}"
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
     if gdal is None:
         print('make_elevation_set needs GDAL: apt install python3-gdal', file=sys.stderr)
         return 1
     gdal.UseExceptions()
-    os.makedirs(args.output, exist_ok=True)
 
     if args.source == 'terrarium':
         if not 0 <= args.zoom <= TERRARIUM_MAX_ZOOM:
@@ -682,7 +751,7 @@ def main(argv=None):
         heights, transform = warp(datasets, srs, resolution, args.bounds)
         heights *= scale
         attribution = args.attribution or ''
-        sources = [f'- {os.path.basename(path)}' for path in args.files]
+        sources = [f'- {Path(path).name}' for path in args.files]
         processing = [
             f'Reprojected to {srs} with bilinear resampling'
             + (f', at {args.resolution:g} m pixels' if args.resolution else '')
