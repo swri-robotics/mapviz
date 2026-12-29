@@ -444,7 +444,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_point_drawing_plugin test/test_point_drawing_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_point_drawing_plugin)
-    target_link_libraries(test_point_drawing_plugin ${PROJECT_NAME})
+    target_link_libraries(test_point_drawing_plugin ${PROJECT_NAME} tf2_ros::tf2_ros)
     target_include_directories(test_point_drawing_plugin
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()

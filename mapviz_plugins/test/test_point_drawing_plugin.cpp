@@ -30,11 +30,18 @@
 #include <QColor>
 
 #include <cstddef>
+#include <deque>
+#include <initializer_list>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 #include <mapviz_plugins/pose_plugin.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include "swri_transform_util/transform_manager.h"
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tf2_ros/buffer.hpp>
 
 namespace
 {
@@ -50,23 +57,52 @@ public:
   using mapviz_plugins::PointDrawingPlugin::laps;
   using mapviz_plugins::PointDrawingPlugin::points;
 
-  /// Receives a point and collects laps, as each draw does.
-  void Visit(double x, double y)
+  void Receive(double x, double y)
   {
     StampedPoint point;
     point.point = tf2::Vector3(x, y, 0.0);
     pushPoint(point);
+  }
+
+  /// Receives a point and collects laps, as each draw does.
+  void Visit(double x, double y)
+  {
+    Receive(x, y);
     CollectLaps();
   }
 
-  /// Drives once around a loop that starts and ends at the origin.  A lap
-  /// ends on coming back within 3 m of the start after being more than 25 m
-  /// away.
-  void DriveLap()
+  /// Drives once around a loop that starts and ends at (@p start, @p start).
+  /// A lap ends on coming back within 3 m of the start after being more than
+  /// 25 m away.
+  void DriveLap(double start = 0.0)
   {
     for (double d : {10.0, 30.0, 50.0, 30.0, 10.0, 0.0}) {
-      Visit(d, d);
+      Visit(start + d, start + d);
     }
+  }
+
+  /// Gives the plugin what it needs to look up transforms.
+  void InitializeTransforms(const rclcpp::Node::SharedPtr & node)
+  {
+    SetNode(*node);
+    tf_buf_ = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(node, tf_buf_);
+    initialized_ = true;
+  }
+
+  /// How many points are given a place on the map when a frame is drawn.
+  int CountPlacedPoints()
+  {
+    placed_ = 0;
+    Transform();
+    return placed_;
+  }
+
+  void TransformPoint(
+    StampedPoint & point, const swri_transform_util::Transform & transform) override
+  {
+    placed_++;
+    PosePlugin::TransformPoint(point, transform);
   }
 
   std::vector<size_t> LapSizes() const
@@ -77,6 +113,9 @@ public:
     }
     return sizes;
   }
+
+private:
+  int placed_ = 0;
 };
 }  // namespace
 
@@ -120,6 +159,50 @@ TEST(PointDrawingLaps, ClearingStartsLapsOver)
   EXPECT_EQ(50, plugin.bufferSize());
 }
 
+TEST(PointDrawingLaps, FindsLapsWhenDrawnBetweenClearingAndTheNextPoint)
+{
+  // The lap then started at a position that was never received, and might
+  // never be passed again (#1227).
+  LapPlugin plugin;
+  plugin.BufferSizeChanged(50);
+  plugin.Visit(0.0, 0.0);
+  plugin.ClearPoints();
+  plugin.CollectLaps();
+  EXPECT_EQ(50, plugin.bufferSize());
+
+  plugin.Visit(1000.0, 1000.0);
+  plugin.DriveLap(1000.0);
+  EXPECT_EQ((std::vector<size_t>{5}), plugin.LapSizes());
+  EXPECT_EQ(50, plugin.bufferSize());
+}
+
+TEST(PointDrawingLaps, FindsLapsWithABufferSizeOfOne)
+{
+  // No point is kept in the buffer before laps are collected.
+  LapPlugin plugin;
+  plugin.BufferSizeChanged(1);
+  plugin.Visit(0.0, 0.0);
+  plugin.DriveLap();
+  EXPECT_EQ((std::vector<size_t>{5}), plugin.LapSizes());
+}
+
+TEST(PointDrawing, DrawsNoPointAfterClearing)
+{
+  // The last point is drawn along with the buffered ones.  Its frame is blank
+  // after a clear, which matches the fixed frame while that isn't set.
+  LapPlugin plugin;
+  plugin.InitializeTransforms(std::make_shared<rclcpp::Node>("test_point_drawing_plugin"));
+  plugin.SetTargetFrame("");
+  EXPECT_EQ(0, plugin.CountPlacedPoints());
+
+  plugin.Receive(1.0, 2.0);
+  // Once in the buffer, and once as the last point.
+  EXPECT_EQ(2, plugin.CountPlacedPoints());
+
+  plugin.ClearPoints();
+  EXPECT_EQ(0, plugin.CountPlacedPoints());
+}
+
 TEST(PointDrawingLaps, LapColorsStayValid)
 {
   // Each lap turns the hue by 10 * pi degrees.  Hues past 359 used to be
@@ -152,6 +235,9 @@ int main(int argc, char ** argv)
   // QApplication has to exist first.  The test runs headless; see the ENV set
   // on this target in CMakeLists.txt.
   QApplication app(argc, argv);
+  rclcpp::init(argc, argv);
   testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
+  const int result = RUN_ALL_TESTS();
+  rclcpp::shutdown();
+  return result;
 }

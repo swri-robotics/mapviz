@@ -172,6 +172,7 @@ void PointDrawingPlugin::ResetTransformedPoints()
 void PointDrawingPlugin::pushPoint(StampedPoint point)
 {
   cur_point_ = point;
+  has_cur_point_ = true;
 
   if (points_.empty() ||
     (point.point.distance(points_.back().point)) >=
@@ -195,6 +196,7 @@ void PointDrawingPlugin::ClearPoints()
   // DrawCovariance()), so it has to be reset as well or the last point
   // received would keep being rendered after a clear.
   cur_point_ = StampedPoint();
+  has_cur_point_ = false;
 
   // Start lap collection over too.  Give back the buffer size it parked, or
   // the next collection would park INT_MAX in its place.
@@ -283,6 +285,11 @@ bool PointDrawingPlugin::DrawPoints(double scale)
 
 void PointDrawingPlugin::CollectLaps()
 {
+  if (!has_cur_point_) {
+    // The first lap starts at the first point.
+    return;
+  }
+
   if (!got_begin_) {
     begin_ = cur_point_.point;
     points_.clear();
@@ -495,7 +502,9 @@ void PointDrawingPlugin::Transform()
     project(pt);
   }
 
-  project(cur_point_);
+  if (has_cur_point_) {
+    project(cur_point_);
+  }
 
   for (auto & lap : laps_) {
     for (auto & pt : lap) {
