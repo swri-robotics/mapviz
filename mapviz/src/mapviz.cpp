@@ -41,8 +41,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <ctime>
@@ -107,6 +109,7 @@
 // Other Project libraries
 #include "swri_math_util/constants.h"
 #include "swri_transform_util/frames.h"
+#include <mapviz/auto_setup.hpp>
 #include <mapviz/config_item.hpp>
 #include <mapviz/display_loader.hpp>
 #include <mapviz/lean_25d.hpp>
@@ -201,6 +204,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
   capture_directory_("~"),
   vid_writer_(nullptr),
   updating_frames_(false),
+  choose_fixed_frame_(true),
   node_(nullptr),
   canvas_(nullptr),
   pin_button_(nullptr),
@@ -360,6 +364,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
     this,
     SLOT(SelectBackgroundColor(const QColor&)));
 
+  connect(ui_.autobutton, &QPushButton::clicked, this, &Mapviz::AutoSetup);
   connect(ui_.duplicatebutton, SIGNAL(clicked()), this, SLOT(DuplicateDisplay()));
   connect(ui_.renamebutton, SIGNAL(clicked()), this, SLOT(RenameDisplay()));
 
@@ -734,7 +739,38 @@ void Mapviz::SpinOnce()
   }
 }
 
+std::map<std::string, std::string> Mapviz::FrameParents() const
+{
+  std::vector<std::string> frames;
+  tf_buf_->_getFrameStrings(frames);
+  std::map<std::string, std::string> parents;
+  for (const std::string & frame : frames) {
+    std::string parent;
+    if (!tf_buf_->_getParent(frame, tf2::TimePointZero, parent)) {
+      parent.clear();
+    }
+    parents[frame] = parent;
+  }
+  return parents;
+}
+
 void Mapviz::UpdateFrames()
+{
+  UpdateFrameLists();
+
+  // The frames may have been connected since, even if there are no new ones.
+  if (choose_fixed_frame_) {
+    const std::string current = ui_.fixedframe->currentText().toStdString();
+    const std::string fixed = DefaultFixedFrame(FrameParents(), current);
+    if (fixed != current) {
+      ui_.fixedframe->setEditText(QString::fromStdString(fixed));
+      // FixedFrameSelected() took that for a choice of the user's.
+      choose_fixed_frame_ = true;
+    }
+  }
+}
+
+void Mapviz::UpdateFrameLists()
 {
   std::vector<std::string> frames;
   tf_buf_->_getFrameStrings(frames);
@@ -773,6 +809,9 @@ void Mapviz::UpdateFrames()
 
     index = ui_.fixedframe->findText(current_fixed.c_str());
     ui_.fixedframe->setCurrentIndex(index);
+  } else {
+    // Adding the first frame selected it.
+    ui_.fixedframe->setCurrentIndex(-1);
   }
 
   std::string current_target = ui_.targetframe->currentText().toStdString();
@@ -797,10 +836,6 @@ void Mapviz::UpdateFrames()
 
   if (current_target != ui_.targetframe->currentText().toStdString()) {
     TargetFrameSelected(ui_.targetframe->currentText());
-  }
-
-  if (current_fixed != ui_.fixedframe->currentText().toStdString()) {
-    FixedFrameSelected(ui_.fixedframe->currentText());
   }
 }
 
@@ -926,6 +961,7 @@ void Mapviz::Open(const std::string & filename)
 
     if (const auto fixed_frame = ReadSetting<std::string>(doc, "fixed_frame", logger)) {
       ui_.fixedframe->setEditText(fixed_frame->c_str());
+      choose_fixed_frame_ = fixed_frame->empty();
     }
 
     if (const auto target_frame = ReadSetting<std::string>(doc, "target_frame", logger)) {
@@ -1029,18 +1065,7 @@ void Mapviz::Open(const std::string & filename)
       // whose config fails to load stays in the list with what it did load.
       failed_plugins = LoadDisplays(
         doc["displays"],
-        [this, &config_path](const DisplaySpec & display) {
-          MapvizPluginPtr plugin =
-          CreateNewDisplay(display.name, display.type, display.visible, display.collapsed);
-          try {
-            plugin->LoadConfigPlugin(display.config, config_path);
-          } catch (...) {
-            // The display stays in the list, so it needs its icon anyway.
-            plugin->DrawIcon();
-            throw;
-          }
-          plugin->DrawIcon();
-        },
+        [this, &config_path](const DisplaySpec & display) {LoadDisplay(display, config_path);},
         node_->get_logger());
     }
   } catch (const YAML::ParserException & e) {
@@ -1262,6 +1287,141 @@ void Mapviz::SelectNewDisplay()
       RCLCPP_ERROR(node_->get_logger(), "%s", e.what());
     }
   }
+}
+
+void Mapviz::LoadDisplay(
+  const DisplaySpec & display, const std::string & config_path, int draw_order)
+{
+  MapvizPluginPtr plugin = CreateNewDisplay(
+    display.name, display.type, display.visible, display.collapsed, draw_order);
+  try {
+    plugin->LoadConfigPlugin(display.config, config_path);
+  } catch (...) {
+    // The display stays in the list, so it needs its icon anyway.
+    plugin->DrawIcon();
+    throw;
+  }
+  plugin->DrawIcon();
+}
+
+void Mapviz::AutoSetup()
+{
+  if (!plugins_.empty()) {
+    const QMessageBox::StandardButton answer = QMessageBox::warning(
+      this, "Set up automatically?",
+      "This may reset how your displays are shown: it can change the fixed and target "
+      "frames, move the view, and add more displays.  The displays you have are kept.\n\n"
+      "Do you want to continue?",
+      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (answer != QMessageBox::Yes) {
+      return;
+    }
+  }
+
+  UpdateFrames();
+  const AutoFrames chosen = ChooseFrames(FrameParents());
+
+  std::vector<PublishedTopic> topics;
+  for (const auto & [name, types] : node_->get_topic_names_and_types()) {
+    // A topic can have more than one type, and the types include those that are
+    // only subscribed to, so go by the publishers of each one.
+    std::map<std::string, PublishedTopic> by_type;
+    for (const auto & publisher : node_->get_publishers_info_by_topic(name)) {
+      const auto [found, is_new] = by_type.try_emplace(publisher.topic_type());
+      PublishedTopic & topic = found->second;
+      if (is_new) {
+        topic.name = name;
+        topic.type = publisher.topic_type();
+        topic.is_transient_local = true;
+      }
+      const rmw_qos_profile_t qos = publisher.qos_profile().get_rmw_qos_profile();
+      topic.is_reliable &= qos.reliability == RMW_QOS_POLICY_RELIABILITY_RELIABLE;
+      topic.is_transient_local &= qos.durability == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
+    }
+    for (const auto & [type, topic] : by_type) {
+      topics.push_back(topic);
+    }
+  }
+
+  // What is shown already, so that pressing the button again adds nothing.
+  std::set<ShownTopic> shown;
+  bool has_map = false;
+  for (const auto & [item, plugin] : plugins_) {
+    has_map |= plugin->Type() == MAP_PLUGIN_TYPE;
+    if (!IsAutoDisplayType(plugin->Type())) {
+      continue;
+    }
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    plugin->SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    const auto topic = ReadSetting<std::string>(
+      YAML::Load(emitter.c_str()), "topic", node_->get_logger());
+    if (!topic || topic->empty()) {
+      continue;
+    }
+    try {
+      shown.emplace(
+        plugin->Type(), node_->get_node_topics_interface()->resolve_topic_name(*topic));
+    } catch (const std::exception &) {
+      // An invalid name can't be the name of a topic that is being published.
+    }
+  }
+
+  const std::vector<DisplaySpec> displays = ChooseDisplays(topics, shown);
+  if (!chosen.fixed && !chosen.target && displays.empty() && shown.empty()) {
+    auto * box = new QMessageBox(
+      QMessageBox::Information, "Nothing found",
+      "Nothing is publishing a point cloud, a path, a route, a GPS fix, or a map, odom or "
+      "base_link frame.  "
+      "If something was just started, wait a few seconds and try again.",
+      QMessageBox::Ok, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+    return;
+  }
+
+  if (chosen.fixed) {
+    ui_.fixedframe->setEditText(QString::fromStdString(*chosen.fixed));
+    choose_fixed_frame_ = false;
+  }
+  if (chosen.target) {
+    ui_.targetframe->setEditText(QString::fromStdString(*chosen.target));
+  }
+
+  size_t added = 0;
+  std::vector<std::string> failures;
+  const auto add = [this, &added, &failures](const DisplaySpec & display, int draw_order) {
+      const std::optional<std::string> failure =
+        TryLoadDisplay([&]() {LoadDisplay(display, "", draw_order);});
+      if (failure) {
+        RCLCPP_ERROR(
+          node_->get_logger(), "%s (%s) %s", display.type.c_str(), display.name.c_str(),
+          failure->c_str());
+        failures.push_back(display.type + " (" + display.name + ")");
+      } else {
+        added++;
+      }
+    };
+
+  // tile_map is a package of its own, so it may not be installed.
+  if (!has_map && loader_->isClassAvailable(std::string(MAP_PLUGIN_TYPE))) {
+    // Below everything else.
+    add(MapDisplay(), 1);
+  }
+  for (const DisplaySpec & display : displays) {
+    add(display, 0);
+  }
+
+  if (!failures.empty()) {
+    ShowLoadFailures(this, failures);
+  }
+  const QString fixed_frame = ui_.fixedframe->currentText();
+  const QString summary = QString("Fixed frame: %1.  Target frame: %2.  Displays added: %3.")
+    .arg(fixed_frame.isEmpty() ? "<none>" : fixed_frame, ui_.targetframe->currentText())
+    .arg(added);
+  RCLCPP_INFO(node_->get_logger(), "%s", summary.toStdString().c_str());
+  ui_.statusbar->showMessage(summary, 10000);
 }
 
 void Mapviz::AddDisplay(
@@ -1567,6 +1727,7 @@ void Mapviz::ToggleShowPlugin(QListWidgetItem * item, bool visible)
 void Mapviz::FixedFrameSelected(const QString & text)
 {
   if (!updating_frames_) {
+    choose_fixed_frame_ = false;
     RCLCPP_INFO(
       node_->get_logger(),
       "fixed frame selected: %s",

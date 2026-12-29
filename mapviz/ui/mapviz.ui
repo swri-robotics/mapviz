@@ -386,6 +386,16 @@
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="autobutton">
+          <property name="toolTip">
+           <string>Choose the frames, and add a map and the point clouds, paths, routes and GPS fixes being published</string>
+          </property>
+          <property name="text">
+           <string>Auto</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <widget class="QPushButton" name="duplicatebutton">
           <property name="toolTip">
            <string>Duplicate the selected display (Ctrl + D)</string>
