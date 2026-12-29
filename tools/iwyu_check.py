@@ -39,8 +39,10 @@ The build must export compile commands:
     colcon build --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 By default the findings are advice and the exit status is 0; --strict exits 1
-when there are findings, and --strict-on DISTRO does so only for builds against
-that ROS distro.
+when there are findings, and --strict-on DISTRO does so only for Linux builds
+against that ROS distro.
+On macOS (brew install include-what-you-use), findings about the C and C++
+standard headers are left out, since they don't hold for Linux.
 Silence a finding that is wrong for another distro with `// IWYU pragma: keep`.
 Nothing is run (exit 0) when IWYU or the compile commands are missing, so the
 hook doesn't get in the way of a fresh clone.
@@ -67,6 +69,11 @@ C_HEADERS = {f'{name}.h': f'c{name}' for name in (
     'stdlib', 'string', 'time')}
 # Directories of system C headers, which keep their angle brackets.
 C_HEADER_DIRS = ('sys/', 'GL/', 'linux/', 'arpa/', 'netinet/', 'net/', 'asm/')
+MACOS = sys.platform == 'darwin'
+# <memory>, <string.h> and other headers without a directory, except Qt's <QString>.  On macOS,
+# IWYU's advice about these is wrong for Linux: it follows how Apple's C++ library is split up.
+# <qopenglext.h> is only needed where the system's OpenGL headers lack its names.
+IGNORED_ON_MACOS = re.compile(r'^#include <([a-z0-9_]+(\.h)?)>')
 # Libraries whose headers are included through one umbrella header, as the
 # repository already does, instead of the many headers they are split into.
 UMBRELLAS = {
@@ -128,8 +135,15 @@ def qt_mappings(dirs):
     lines = []
     for module_dir in dirs:
         module = os.path.basename(module_dir)
-        if not re.match(r'^Qt[A-Za-z]+$', module) or not re.search(r'/qt[56]/', module_dir):
+        # Linux has these in .../qt6/QtCore, and Homebrew in .../include/QtCore.
+        if not re.match(r'^Qt[A-Za-z]+$', module) or not (
+                MACOS or re.search(r'/qt[56]/', module_dir)):
             continue
+        # Homebrew's headers there only forward to the ones in .../lib/QtCore.framework.
+        framework = os.path.join(os.path.dirname(os.path.dirname(module_dir)), 'lib',
+                                 module + '.framework', 'Headers')
+        if MACOS and os.path.isdir(framework):
+            module_dir = framework
         headers = [h for h in os.listdir(module_dir) if re.match(r'^q[a-z0-9_]+\.h$', h)]
         forwarders = collections.defaultdict(list)
         includers = collections.defaultdict(list)
@@ -253,6 +267,38 @@ def interface_mappings(dirs):
     return list(dict.fromkeys(lines))
 
 
+def marti_mappings(dirs):
+    """
+    Map marti_common 4's headers to the ones to include: <swri_x/y.hpp> -> "swri_x/y.h".
+
+    Its .h headers only include the .hpp ones, but are what the released versions
+    have.  Remove this once the repository includes the .hpp headers (#1198).
+    """
+    lines = []
+    for include_dir in dirs:
+        for path in glob.glob(os.path.join(include_dir, 'swri_*', '*.hpp')):
+            old = path[:-len('.hpp')] + '.h'
+            header = os.path.relpath(path, include_dir)
+            if not os.path.isfile(old):
+                continue
+            with open(old, errors='replace') as f:
+                if not re.search(r'#\s*include\s*[<"]%s[>"]' % re.escape(header), f.read()):
+                    continue
+            target = json.dumps(f'"{header[:-len(".hpp")]}.h"')
+            for spelling in spellings(header):
+                lines.append(f'  {{ include: [{json.dumps(spelling)}, "private", '
+                             f'{target}, "public"] }},')
+    return list(dict.fromkeys(lines))
+
+
+def macos_mappings():
+    """Map Apple's OpenGL headers to <QOpenGLFunctions>, as iwyu.imp does qopengl.h."""
+    if not MACOS:
+        return []
+    pattern = json.dumps(r'@["<](.*/)?OpenGL(\.framework/Headers)?/gl[a-z]*\.h[">]')
+    return [f'  {{ include: [{pattern}, "private", "<QOpenGLFunctions>", "public"] }},']
+
+
 # The header or symbol a mapping line is about.
 KEY = r'(?:include|symbol): \[("(?:[^"\\]|\\.)*")'
 
@@ -263,7 +309,7 @@ def write_mappings(path, commands):
     with open(MAPPING) as f:
         overridden = set(re.findall(KEY, f.read()))
     generated = (qt_mappings(dirs) + umbrella_mappings(dirs) + opencv_mappings(dirs) +
-                 interface_mappings(dirs))
+                 interface_mappings(dirs) + marti_mappings(dirs) + macos_mappings())
     lines = [line for line in generated
              if re.search(KEY, line).group(1) not in overridden]
     with open(path, 'w') as f:
@@ -295,6 +341,11 @@ def ros_distro(commands):
                 if match:
                     return match.group(1)
     return os.environ.get('ROS_DISTRO')
+
+
+def find_iwyu_tool():
+    """Return the path of iwyu_tool, which Homebrew installs as iwyu_tool.py, or None."""
+    return shutil.which('iwyu_tool') or shutil.which('iwyu_tool.py')
 
 
 def toolchain_args():
@@ -393,6 +444,10 @@ def parse(output):
         same = {header_name(line) for line in add} & {header_name(line) for line in remove}
         add[:] = [line for line in add if header_name(line) not in same]
         remove[:] = [line for line in remove if header_name(line) not in same]
+        if MACOS:
+            add[:] = [line for line in add if not IGNORED_ON_MACOS.match(line)]
+            remove[:] = [line for line in remove
+                         if not IGNORED_ON_MACOS.match(line.replace('- ', '', 1))]
     return {path: change for path, change in findings.items()
             if (change[0] or change[1]) and path.startswith(REPO + os.sep)}
 
@@ -412,15 +467,17 @@ def main():
     parser.add_argument('--strict', action='store_true', help='exit 1 when there are findings')
     parser.add_argument('--strict-on', metavar='DISTRO', action='append', default=[],
                         help='--strict when the build is for this ROS distro (IWYU versions '
-                        'differ between distros, so only one of them should fail commits)')
+                        'differ between distros, so only one of them should fail commits); '
+                        'ignored on macOS')
     parser.add_argument('--summary', action='store_true',
                         help='print only the number of findings per package')
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count())
     args = parser.parse_args()
 
-    if not shutil.which('include-what-you-use') or not shutil.which('iwyu_tool'):
-        print('iwyu_check: include-what-you-use is not installed, skipping '
-              '(apt install iwyu)')
+    iwyu_tool = find_iwyu_tool()
+    if not shutil.which('include-what-you-use') or not iwyu_tool:
+        install = 'brew install include-what-you-use' if MACOS else 'apt install iwyu'
+        print(f'iwyu_check: include-what-you-use is not installed, skipping ({install})')
         return 0
     build_dir = args.build_dir or default_build_dir()
     commands = load_compile_commands(build_dir)
@@ -430,7 +487,8 @@ def main():
               '  or set IWYU_BUILD_DIR to the colcon build directory.')
         return 0
 
-    args.strict = args.strict or ros_distro(commands) in args.strict_on
+    # The includes are kept right for Linux, so findings on macOS don't fail a commit.
+    args.strict = args.strict or (not MACOS and ros_distro(commands) in args.strict_on)
 
     sources = sorted(commands) if args.all else to_sources(args.files, commands)
     if not sources:
@@ -445,7 +503,7 @@ def main():
         with open(os.path.join(tmp, 'compile_commands.json'), 'w') as f:
             json.dump([commands[s] for s in sources], f)
         result = subprocess.run(
-            ['iwyu_tool', '-j', str(args.jobs), '-p', tmp] + sources + ['--'] + iwyu_args,
+            [iwyu_tool, '-j', str(args.jobs), '-p', tmp] + sources + ['--'] + iwyu_args,
             capture_output=True, text=True)
     output = result.stdout + result.stderr
     errors = [line for line in output.splitlines()
