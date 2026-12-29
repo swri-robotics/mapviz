@@ -82,6 +82,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -93,6 +94,7 @@
 #include <QList>
 #include <QListWidget>
 #include <QMargins>
+#include <QPushButton>
 #include <QRect>
 #include <QShortcut>
 #include <QSize>
@@ -1271,10 +1273,21 @@ void Mapviz::SelectNewDisplay()
   }
   ui.displaylist->setCurrentRow(0);
 
+  // The list can be empty, and Ctrl-clicking the selected display deselects it.
+  QListWidget * list = ui.displaylist;
+  QPushButton * ok_button = ui.buttonBox->button(QDialogButtonBox::Ok);
+  const auto update_ok_button = [list, ok_button]() {
+      ok_button->setEnabled(!list->selectedItems().isEmpty());
+    };
+  connect(list, &QListWidget::itemSelectionChanged, ok_button, update_ok_button);
+  update_ok_button();
+
   dialog.exec();
 
-  if (dialog.result() == QDialog::Accepted) {
-    std::string type_name = ui.displaylist->selectedItems().first()->text().toStdString();
+  // Double-clicking accepts the dialog without the button, so check again.
+  const QList<QListWidgetItem *> selection = list->selectedItems();
+  if (dialog.result() == QDialog::Accepted && !selection.isEmpty()) {
+    std::string type_name = selection.first()->text().toStdString();
     std::string type = plugin_types[type_name];
     std::string name = "new display";
     try {
