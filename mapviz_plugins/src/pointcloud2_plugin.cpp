@@ -260,10 +260,10 @@ void PointCloud2Plugin::DrawIcon()
 
 void PointCloud2Plugin::ResetTransformedPointClouds()
 {
+  // Transform() works out the new positions.  The colors stay, as they don't
+  // depend on the fixed frame.
   for (Scan & scan : scans_) {
     scan.transformed = false;
-    scan.gl_color.clear();
-    scan.gl_point.clear();
   }
 }
 
@@ -624,21 +624,13 @@ void PointCloud2Plugin::handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Pl
     need_new_list_ = false;
   }
 
+  // A cloud without a transform is kept, since it may be the only one sent.
+  // Transform() tries again before each frame is drawn.
   swri_transform_util::Transform transform;
-  if (!GetTransform(scan->source_frame, scan->stamp, transform)) {
+  if (GetTransform(scan->source_frame, scan->stamp, transform)) {
+    TransformScan(*scan, transform);
+  } else {
     PrintError("No transform between " + scan->source_frame + " and " + target_frame_);
-    return;
-  }
-  scan->transformed = true;
-
-  scan->gl_point.clear();
-  scan->gl_point.reserve(scan->points.size() * 2);
-  scan->gl_color.clear();
-
-  for (const StampedPoint & point : scan->points) {
-    const tf2::Vector3 transformed_point = transform * point.point;
-    scan->gl_point.push_back(transformed_point.getX() );
-    scan->gl_point.push_back(transformed_point.getY() );
   }
 
   if (buffer_size_ > 0) {
@@ -649,7 +641,7 @@ void PointCloud2Plugin::handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Pl
   scans_.push_back(std::move(*scan) );
 
   // Colors are deferred until the new cloud is in the buffer, so an auto range
-  // covers exactly what is on screen.  A range that moved invalidates every
+  // covers every buffered cloud.  A range that moved invalidates every
   // buffered scan's colors, not just the new one's; otherwise only the scans
   // still lacking colors need them.
   const bool range_changed = UpdateAutoRange();
@@ -660,6 +652,19 @@ void PointCloud2Plugin::handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Pl
   }
 
   canvas_->update();
+}
+
+void PointCloud2Plugin::TransformScan(
+  Scan & scan, const swri_transform_util::Transform & transform)
+{
+  scan.gl_point.clear();
+  scan.gl_point.reserve(scan.points.size() * 2);
+  for (const StampedPoint & point : scan.points) {
+    const tf2::Vector3 transformed_point = transform * point.point;
+    scan.gl_point.push_back(transformed_point.getX());
+    scan.gl_point.push_back(transformed_point.getY());
+  }
+  scan.transformed = true;
 }
 
 float PointCloud2Plugin::PointFeature(const uint8_t * data, const FieldInfo & feature_info)
@@ -737,8 +742,10 @@ void PointCloud2Plugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   glEnableClientState(GL_VERTEX_ARRAY);
   glEnableClientState(GL_COLOR_ARRAY);
 
+  bool all_transformed = true;
   {
     for (Scan & scan : scans_) {
+      all_transformed = all_transformed && scan.transformed;
       if (scan.transformed && !scan.gl_color.empty()) {
         point_buffer_.bind();
         point_buffer_.allocate(
@@ -762,7 +769,10 @@ void PointCloud2Plugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   glDisableClientState(GL_COLOR_ARRAY);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-  PrintInfo("OK");
+  // Otherwise Transform() has reported the error.
+  if (all_transformed) {
+    PrintInfo("OK");
+  }
 }
 
 void PointCloud2Plugin::UseRainbowChanged([[maybe_unused]] int check_state)
@@ -785,29 +795,20 @@ void PointCloud2Plugin::UseAutomaxminChanged(int check_state)
 
 void PointCloud2Plugin::Transform()
 {
-  {
-    bool was_using_latest_transforms = use_latest_transforms_;
-    use_latest_transforms_ = false;
-    for (Scan & scan : scans_) {
-      if (!scan.transformed) {
-        swri_transform_util::Transform transform;
-        if (GetTransform(scan.source_frame, scan.stamp, transform)) {
-          scan.gl_point.clear();
-          scan.gl_point.reserve(scan.points.size() * 2);
-
-          scan.transformed = true;
-          for (StampedPoint & point : scan.points) {
-            const tf2::Vector3 transformed_point = transform * point.point;
-            scan.gl_point.push_back(transformed_point.getX() );
-            scan.gl_point.push_back(transformed_point.getY() );
-          }
-        } else {
-          RCLCPP_WARN(Logger(), "Unable to get transform.");
-          scan.transformed = false;
-        }
-      }
+  for (Scan & scan : scans_) {
+    if (scan.transformed) {
+      continue;
     }
-    use_latest_transforms_ = was_using_latest_transforms;
+    // Buffered clouds can be from different times, so prefer the transform at
+    // each cloud's own time.  TF may no longer have it for an old cloud.
+    swri_transform_util::Transform transform;
+    if (GetTransform(scan.source_frame, scan.stamp, transform, false) ||
+      (use_latest_transforms_ && GetTransform(scan.source_frame, scan.stamp, transform)))
+    {
+      TransformScan(scan, transform);
+    } else {
+      PrintError("No transform between " + scan.source_frame + " and " + target_frame_);
+    }
   }
 }
 
