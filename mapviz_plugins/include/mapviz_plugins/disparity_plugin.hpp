@@ -141,6 +141,8 @@ private:
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDisparity(const stereo_msgs::msg::DisparityImage::ConstSharedPtr disparity);
 
+  /// The size to draw the image at, in pixels, within LimitDrawnSize().
+  cv::Size2d DrawnSize() const;
   void ScaleImage(double width, double height);
   void DrawIplImage(cv::Mat * image);
 

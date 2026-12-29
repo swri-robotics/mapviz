@@ -158,6 +158,8 @@ private:
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   void imageCallback(const sensor_msgs::msg::Image::ConstSharedPtr & image);
 
+  /// The size to draw the image at, in pixels, within LimitDrawnSize().
+  cv::Size2d DrawnSize() const;
   void ScaleImage(double width, double height);
   void DrawIplImage(cv::Mat * image);
 

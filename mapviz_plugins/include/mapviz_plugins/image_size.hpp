@@ -27,10 +27,12 @@
 #ifndef MAPVIZ_PLUGINS__IMAGE_SIZE_HPP_
 #define MAPVIZ_PLUGINS__IMAGE_SIZE_HPP_
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 
+#include <opencv2/core.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include <sensor_msgs/msg/image.hpp>
 
@@ -68,6 +70,22 @@ inline std::string CheckImageSize(const sensor_msgs::msg::Image & image)
            " bytes of data, but has " + std::to_string(image.data.size());
   }
   return "";
+}
+
+/// Limits the size to draw an image at, in pixels, to one it can be scaled to.
+///
+/// Each side is at least 1, as cv::resize() throws for a side that rounds to 0.
+/// A size with a side over 10000 is shrunk to fit, keeping its shape: a tall,
+/// narrow image that keeps its aspect ratio could otherwise need more memory
+/// than there is.
+inline cv::Size2d LimitDrawnSize(double width, double height)
+{
+  constexpr double max_side = 10000.0;
+  // In this order, std::max() also takes 1 over NaN.
+  width = std::max(1.0, width);
+  height = std::max(1.0, height);
+  const double scale = std::min(1.0, max_side / std::max(width, height));
+  return {std::max(1.0, width * scale), std::max(1.0, height * scale)};
 }
 }  // namespace mapviz_plugins
 

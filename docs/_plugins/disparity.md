@@ -12,9 +12,9 @@ parameters:
   - name: "Offset Y"
     description: "Display offset from the top."
   - name: "Width"
-    description: "Display width."
+    description: "Display width, from 1 to 10000 pixels, or 1 to 100 percent of the canvas."
   - name: "Height"
-    description: "Display height."
+    description: "Display height, from 1 to 10000 pixels, or 1 to 100 percent of the canvas."
   - name: "Units"
     description: "(pixels | percent of window)"
 ---

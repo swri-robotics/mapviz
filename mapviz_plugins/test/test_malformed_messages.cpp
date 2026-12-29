@@ -371,6 +371,20 @@ protected:
   /// The color pixel @p col of the image is drawn with.
   cv::Vec3b Color(int col) const {return plugin_.disparity_color_(0, col);}
 
+  /// The size the image is scaled to on a 60 by 40 canvas with @p config.
+  cv::Size ScaledSize(const std::string & config)
+  {
+    QOpenGLWidget canvas;
+    canvas.resize(60, 40);
+    plugin_.SetNode(*g_node);
+    plugin_.canvas_ = &canvas;
+    plugin_.LoadConfigPlugin(YAML::Load(config), "");
+    const cv::Size2d size = plugin_.DrawnSize();
+    plugin_.ScaleImage(size.width, size.height);
+    plugin_.canvas_ = nullptr;
+    return plugin_.scaled_image_.size();
+  }
+
   DisparityPlugin plugin_;
 };
 
@@ -1005,6 +1019,16 @@ TEST_F(DisparityPluginTest, RejectsAnEmptyImage)
   EXPECT_FALSE(HasImage());
 }
 
+TEST_F(DisparityPluginTest, ScalesToAtLeastOnePixel)
+{
+  // Scaling to 0 pixels threw from cv::resize() on every frame, so nothing on
+  // the canvas was drawn (#1221).
+  Receive(Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
+  EXPECT_EQ(cv::Size(30, 20), ScaledSize("{units: percent, width: 50, height: 50}"));
+  EXPECT_EQ(cv::Size(1, 1), ScaledSize("{units: percent, width: 0, height: 0}"));
+  EXPECT_EQ(cv::Size(1, 1), ScaledSize("{units: pixels, width: 0, height: 0}"));
+}
+
 TEST_F(DisparityPluginTest, ShowsAGoodImageAfterABadOne)
 {
   auto bad = std::make_shared<DisparityImage>(*Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
@@ -1148,6 +1172,19 @@ public:
   {
     plugin.handleImage(image);
   }
+
+  /// The size the image is scaled to on a 60 by 40 canvas with @p config.
+  static cv::Size ScaledSize(ImagePlugin & plugin, const std::string & config)
+  {
+    QOpenGLWidget canvas;
+    canvas.resize(60, 40);
+    plugin.canvas_ = &canvas;
+    plugin.LoadConfigPlugin(YAML::Load(config), "");
+    const cv::Size2d size = plugin.DrawnSize();
+    plugin.ScaleImage(size.width, size.height);
+    plugin.canvas_ = nullptr;
+    return plugin.scaled_image_.size();
+  }
 };
 }  // namespace mapviz_plugins
 
@@ -1215,6 +1252,34 @@ TEST(ImagePlugin, ReportsAnEncodingWithNoChannelCount)
     ASSERT_EQ(1u, plugin.errors.size());
     EXPECT_EQ(0u, plugin.errors[0].rfind("Could not convert the image", 0)) << plugin.errors[0];
   }
+}
+
+TEST(ImagePlugin, ScalesToAtLeastOnePixel)
+{
+  // Scaling to 0 pixels threw from cv::resize() on every frame, so nothing on
+  // the canvas was drawn (#1221).
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  auto image = std::make_shared<sensor_msgs::msg::Image>();
+  image->encoding = sensor_msgs::image_encodings::BGR8;
+  image->width = 100;
+  image->height = 10;
+  image->step = 300;
+  image->data.assign(3000, 128);
+  plugin.handleImage(image);
+
+  using mapviz_plugins::ImageFeeder;
+  EXPECT_EQ(
+    cv::Size(20, 2),
+    ImageFeeder::ScaledSize(plugin, "{units: pixels, width: 20, height: 9, keep_ratio: true}"));
+  // The height would be 0.2.
+  EXPECT_EQ(
+    cv::Size(2, 1),
+    ImageFeeder::ScaledSize(plugin, "{units: pixels, width: 2, height: 9, keep_ratio: true}"));
+  // The size would be 0.6 by 0.4, and rounds to 1 by 0.
+  EXPECT_EQ(
+    cv::Size(1, 1),
+    ImageFeeder::ScaledSize(plugin, "{units: percent, width: 1, height: 1, keep_ratio: false}"));
 }
 
 TEST(ImagePlugin, RejectsAnEmptyImage)
@@ -1299,6 +1364,25 @@ TEST(ImageSize, RejectsTooLittleData)
   using sensor_msgs::image_encodings::BGR8;
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 23)));
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 1, 2, 0x80000002u, 4)));
+}
+
+TEST(ImageSize, LimitsTheDrawnSize)
+{
+  using mapviz_plugins::LimitDrawnSize;
+  EXPECT_EQ(cv::Size2d(320.0, 240.5), LimitDrawnSize(320.0, 240.5));
+  EXPECT_EQ(cv::Size2d(10000.0, 10000.0), LimitDrawnSize(10000.0, 10000.0));
+  EXPECT_EQ(cv::Size2d(1.0, 1.0), LimitDrawnSize(0.0, 0.0));
+  EXPECT_EQ(cv::Size2d(1.0, 1.0), LimitDrawnSize(-1.0, -1.0));
+  EXPECT_EQ(cv::Size2d(20.0, 1.0), LimitDrawnSize(20.0, 0.2));
+
+  // A 4 by 4000 image that keeps its aspect ratio, 10000 pixels wide, would
+  // take 300 GB.
+  EXPECT_EQ(cv::Size2d(10.0, 10000.0), LimitDrawnSize(10000.0, 10000000.0));
+  EXPECT_EQ(cv::Size2d(10000.0, 5000.0), LimitDrawnSize(20000.0, 10000.0));
+  EXPECT_EQ(cv::Size2d(1.0, 10000.0), LimitDrawnSize(1.0, 1e9));
+
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(cv::Size2d(1.0, 1.0), LimitDrawnSize(nan, nan));
 }
 
 int main(int argc, char ** argv)
