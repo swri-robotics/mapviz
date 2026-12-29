@@ -68,4 +68,6 @@ These directions assume you have already set up a `colcon` workspace. If not, se
     $ colcon build
     ```
 
+To see Mapviz working without a robot, [try it with a simulated car]({{ site.baseurl }}/guides/example_car).
+
 Once installed or built, see the [Usage]({{ site.baseurl }}/usage/) guide for launching Mapviz, configuring coordinate frames and `local_xy_origin`, and using the built-in tools.

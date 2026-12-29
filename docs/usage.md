@@ -30,13 +30,19 @@ An example launch file that starts Mapviz alongside `swri_transform_util`'s `ini
 ros2 launch mapviz mapviz.launch.py
 ```
 
+To try Mapviz without a robot, run the simulated car in `mapviz_example`. See [Try Mapviz with a simulated car]({{ site.baseurl }}/guides/example_car):
+
+```bash
+ros2 launch mapviz_example example.launch.py
+```
+
 Mapviz can also be embedded inside `rqt` via **Plugins > Visualization > Mapviz** (or `rqt --standalone mapviz`).
 
 ## Coordinate Frames and `local_xy_origin`
 
 At the top of the configuration panel, Mapviz provides two frame selectors:
 
-- **Fixed Frame**: The world-aligned reference frame in which all displays are rendered (for example, `map`, `odom`, or `wgs84`).
+- **Fixed Frame**: The world-aligned reference frame in which all displays are rendered (for example, `map`, `odom`, or `wgs84`). Until you choose one, Mapviz picks `map`, `odom`, or the root of the robot's TF tree.
 - **Target Frame**: An optional frame that the camera tracks as it moves (for example, `base_link`). Choose `<none>` to keep the camera stationary while panning manually.
 
 Plugins that project geographic coordinates (`tile_map`, `navsat`, `gps`, `multires_image`) require a local tangent-plane origin published on `/local_xy_origin` by `swri_transform_util/initialize_origin.py`. See `mapviz/launch/mapviz.launch.py` for a complete launch setup:
@@ -98,6 +104,21 @@ It succeeds if at least one display was removed.
 - `Ctrl+D`: Duplicate the selected display
 - `Ctrl+R`: Rename the selected display
 - `Ctrl+X`: Remove the selected display
+
+### Automatic Setup
+
+Click **Auto** below the display list to set up Mapviz for what's running now:
+
+- **Fixed Frame** becomes `map`, or `odom` if there's no `map` connected to the robot. Without either, it becomes the root of the robot's TF tree.
+- **Target Frame** becomes `base_link` or `base_footprint`, so the view follows the robot.
+- A [Tile Map]({{ site.baseurl }}/plugins/tile_map/) display showing OpenStreetMap is added below the others, if the `tile_map` package is installed and there isn't one already. The map appears once `/local_xy_origin` is published; see [Setting up the Tile Map]({{ site.baseurl }}/guides/tile_map_setup).
+- A display is added for each point cloud (`sensor_msgs/PointCloud2`), path (`nav_msgs/Path`), route (`marti_nav_msgs/Route`), and GPS fix (`gps_msgs/GPSFix`, `gps_msgs/GNSSFix`, or `sensor_msgs/NavSatFix`) being published, with a QoS that matches its publishers. Topics that already have a display are skipped, so you can click **Auto** again after starting something new.
+
+Point clouds are colored by height: the `z` field, from red at the lowest point to violet at the highest. Paths are blue, routes green, `gps` tracks orange, and `navsat` tracks purple. GPS fixes, like the map, appear once `/local_xy_origin` is published.
+
+If you have displays already, Mapviz asks before it changes anything, because new frames also move the view. Your displays are kept.
+
+Frame names in a namespace, such as `robot1/base_link`, are used when there are none without one. If TF has no frames with these names, the frames don't change.
 
 ### Display Panel and Menus
 

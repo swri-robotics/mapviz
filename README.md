@@ -10,6 +10,8 @@ Usage
 
 [View the documentation](https://swri-robotics.github.io/mapviz/) for usage information.
 
+To see Mapviz working without a robot, [try it with a simulated car](https://swri-robotics.github.io/mapviz/guides/example_car).
+
 Carto API Key
 -----
 The Tile Map plugin's default `Carto` source requires an API key.

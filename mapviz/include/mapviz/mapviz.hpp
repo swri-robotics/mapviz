@@ -67,6 +67,7 @@
 #include "swri_transform_util/transform_manager.h"
 #include <mapviz_interfaces/srv/add_mapviz_display.hpp>  // Service
 #include <mapviz_interfaces/srv/remove_mapviz_display.hpp>  // Service
+#include <mapviz/display_loader.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/video_writer.hpp>
@@ -116,6 +117,10 @@ public Q_SLOTS:
   void SaveConfig();
   void ClearConfig();
   void SelectNewDisplay();
+  /// Sets the frames, and adds a map, and displays for the point clouds, paths,
+  /// routes and GPS fixes that are being published and not shown yet.  Asks first
+  /// if there are displays already.
+  void AutoSetup();
   void RemoveDisplay();
   void RemoveDisplay(QListWidgetItem * item);
   void DuplicateDisplay();
@@ -177,6 +182,16 @@ protected:
     bool visible,
     bool collapsed,
     int draw_order = 0);
+
+  /// Every TF frame, with its parent, or an empty string for one without.
+  std::map<std::string, std::string> FrameParents() const;
+  /// Lists TF's frames in the fixed and target frame boxes.
+  void UpdateFrameLists();
+
+  /// Creates and configures a display.  Throws if that fails, or some of its
+  /// settings can't be read, in which case the display stays in the list.
+  void LoadDisplay(
+    const DisplaySpec & display, const std::string & config_path, int draw_order = 0);
 
   void AddDisplay(
     const mapviz_interfaces::srv::AddMapvizDisplay::Request::SharedPtr req,
@@ -248,6 +263,8 @@ protected:
   VideoWriter * vid_writer_;
 
   bool updating_frames_;
+  /// Whether Mapviz still chooses the fixed frame, because nothing has set it.
+  bool choose_fixed_frame_;
 
   std::shared_ptr<rclcpp::Node> node_;
 

@@ -162,6 +162,7 @@ set(HEADER_FILES
 # Source files for mapviz core library
 set(SRC_FILES
   src/${PROJECT_NAME}.cpp
+  src/auto_setup.cpp
   src/color_button.cpp
   src/config_item.cpp
   src/display_loader.cpp
@@ -376,6 +377,11 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_map_canvas_lean)
     target_link_libraries(test_map_canvas_lean ${PROJECT_NAME}_core)
+  endif()
+
+  ament_add_gtest(test_auto_setup test/test_auto_setup.cpp)
+  if(TARGET test_auto_setup)
+    target_link_libraries(test_auto_setup ${PROJECT_NAME}_core)
   endif()
 
   ament_add_gtest(test_display_loader test/test_display_loader.cpp)
