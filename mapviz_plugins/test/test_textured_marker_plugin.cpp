@@ -27,11 +27,14 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QLabel>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
+#include <QString>
 
 #include <chrono>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <memory>
@@ -45,8 +48,10 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include "swri_transform_util/transform_manager.h"
+#include <tf2/LinearMath/Vector3.hpp>
 #include <tf2/time.hpp>
 #include <tf2_ros/buffer.hpp>
+#include "ui_textured_marker_config.h"  // NOLINT(build/include_subdir)
 
 using marti_visualization_msgs::msg::TexturedMarker;
 
@@ -417,7 +422,9 @@ TEST_F(TexturedMarkerPluginTest, KeepsAMarkerFromBeforeTheOldestTransform)
   Receive(marker);
   ASSERT_TRUE(Data(1).transformed);
 
+  // Some versions of TF only drop old transforms when another one arrives.
   MoveOdom(20.0, stamp + rclcpp::Duration::from_seconds(60.0));
+  MoveOdom(20.0, stamp + rclcpp::Duration::from_seconds(61.0));
   ASSERT_FALSE(HasOdomAt(stamp));
   Transform();
   EXPECT_TRUE(Data(1).transformed);
