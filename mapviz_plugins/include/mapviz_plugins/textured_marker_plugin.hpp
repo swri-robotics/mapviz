@@ -125,9 +125,12 @@ private:
 
     std::vector<tf2::Vector3> quad_;
     std::vector<tf2::Vector3> transformed_quad_;
+    /// The fixed frame that transformed_quad_ is in.
+    std::string transformed_frame_;
 
     std::string source_frame_;
 
+    /// transformed_quad_ is where to draw the marker.
     bool transformed{false};
   };
 
@@ -136,6 +139,8 @@ private:
   /// takes up to 256 MiB.
   static constexpr size_t MAX_TEXTURE_SIZE = 8192;
 
+  /// Works out where to draw @p marker, or reports that it has no transform.
+  void TransformMarker(MarkerData & marker);
   /// Queues @p marker's texture for Draw() to delete.
   void ReleaseTexture(MarkerData & marker);
   /// Drops every marker, queueing their textures for deletion.

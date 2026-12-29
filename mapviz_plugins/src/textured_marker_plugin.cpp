@@ -206,15 +206,8 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     MarkerData & markerData = markers_[marker.ns][marker.id];
     markerData.stamp = MessageTime(marker.header.stamp);
 
-    markerData.transformed = true;
     markerData.alpha_ = marker.alpha;
     markerData.source_frame_ = marker.header.frame_id;
-
-    swri_transform_util::Transform transform;
-    if (!GetTransform(markerData.source_frame_, markerData.stamp, transform)) {
-      markerData.transformed = false;
-      PrintError("No transform between " + markerData.source_frame_ + " and " + target_frame_);
-    }
 
     markerData.expire_time = MarkerExpireTime(Now(), marker.lifetime);
 
@@ -253,10 +246,8 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     markerData.quad_.push_back(bottom_right);
     markerData.quad_.push_back(bottom_left);
 
-    markerData.transformed_quad_.clear();
-    for (size_t i = 0; i < markerData.quad_.size(); i++) {
-      markerData.transformed_quad_.push_back(transform * markerData.quad_[i]);
-    }
+    markerData.transformed = false;
+    TransformMarker(markerData);
 
     size_t bpp = 0;
     if (marker.image.encoding == sensor_msgs::image_encodings::BGRA8) {
@@ -359,6 +350,32 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       }
     }
   }
+}
+
+void TexturedMarkerPlugin::TransformMarker(MarkerData & marker)
+{
+  swri_transform_util::Transform transform;
+  if (GetTransform(marker.source_frame_, marker.stamp, transform)) {
+    marker.transformed_quad_.clear();
+    for (const tf2::Vector3 & corner : marker.quad_) {
+      marker.transformed_quad_.push_back(transform * corner);
+    }
+    marker.transformed = true;
+    marker.transformed_frame_ = target_frame_;
+    return;
+  }
+
+  // Without the latest transforms, a marker is placed by the transform at its
+  // own time.  TF forgets that one after a while, but it doesn't change, so
+  // the marker is still in the right place.
+  if (marker.transformed && !use_latest_transforms_ &&
+    marker.transformed_frame_ == target_frame_)
+  {
+    return;
+  }
+
+  marker.transformed = false;
+  PrintError("No transform between " + marker.source_frame_ + " and " + target_frame_);
 }
 
 void TexturedMarkerPlugin::ReleaseTexture(MarkerData & marker)
@@ -496,6 +513,8 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   DeleteReleasedTextures();
 
   float alphaVal = alphaVal_;   // Set all markers to same alpha value
+  bool drawn = false;
+  bool all_transformed = true;
 
   std::map<std::string, std::map<int, MarkerData>>::iterator nsIter;
   for (nsIter = markers_.begin(); nsIter != markers_.end(); ++nsIter) {
@@ -508,6 +527,7 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
         UploadTexture(marker);
       }
 
+      all_transformed = all_transformed && marker.transformed;
       if (marker.transformed && marker.texture_id_ != -1) {
         glEnable(GL_TEXTURE_2D);
 
@@ -540,25 +560,22 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
         glDisable(GL_TEXTURE_2D);
 
-        PrintInfo("OK");
+        drawn = true;
       }
     }
+  }
+
+  // If a marker has no transform, TransformMarker() has reported it.
+  if (drawn && all_transformed) {
+    PrintInfo("OK");
   }
 }
 
 void TexturedMarkerPlugin::Transform()
 {
-  std::map<std::string, std::map<int, MarkerData>>::iterator nsIter;
-  for (nsIter = markers_.begin(); nsIter != markers_.end(); ++nsIter) {
-    std::map<int, MarkerData>::iterator markerIter;
-    for (markerIter = nsIter->second.begin(); markerIter != nsIter->second.end(); ++markerIter) {
-      swri_transform_util::Transform transform;
-      if (GetTransform(markerIter->second.source_frame_, markerIter->second.stamp, transform)) {
-        markerIter->second.transformed_quad_.clear();
-        for (size_t i = 0; i < markerIter->second.quad_.size(); i++) {
-          markerIter->second.transformed_quad_.push_back(transform * markerIter->second.quad_[i]);
-        }
-      }
+  for (auto & ns : markers_) {
+    for (auto & marker : ns.second) {
+      TransformMarker(marker.second);
     }
   }
 }

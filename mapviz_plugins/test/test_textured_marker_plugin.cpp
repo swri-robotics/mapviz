@@ -27,10 +27,14 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QLabel>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
+#include <QString>
 
+#include <chrono>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <memory>
@@ -38,12 +42,16 @@
 #include <utility>
 #include <vector>
 
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
 #include <mapviz_plugins/textured_marker_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include "swri_transform_util/transform_manager.h"
+#include <tf2/LinearMath/Vector3.hpp>
+#include <tf2/time.hpp>
 #include <tf2_ros/buffer.hpp>
+#include "ui_textured_marker_config.h"  // NOLINT(build/include_subdir)
 
 using marti_visualization_msgs::msg::TexturedMarker;
 
@@ -84,8 +92,9 @@ protected:
     // Receiving a marker looks up its transform, which Mapviz normally makes
     // possible through Initialize().  That also needs an OpenGL context, so
     // hand over a transform manager and canvas directly.
+    plugin_.tf_buf_ = std::make_shared<tf2_ros::Buffer>(g_node->get_clock());
     plugin_.tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
-      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+      g_node, plugin_.tf_buf_);
     plugin_.canvas_ = &canvas_;
     plugin_.SetTargetFrame("map");
   }
@@ -108,6 +117,31 @@ protected:
     Data(id).texture_id_ = texture;
     Data(id).texture_dirty_ = false;
   }
+
+  /// Puts the origin of "odom" at (@p x, 0) in "map", at @p time, or always if
+  /// it is 0.
+  void MoveOdom(double x, const rclcpp::Time & time = rclcpp::Time())
+  {
+    geometry_msgs::msg::TransformStamped transform;
+    transform.header.frame_id = "map";
+    transform.header.stamp = time;
+    transform.child_frame_id = "odom";
+    transform.transform.translation.x = x;
+    transform.transform.rotation.w = 1.0;
+    plugin_.tf_buf_->setTransform(transform, "test", time.nanoseconds() == 0);
+  }
+
+  /// Whether TF still knows where "odom" was at @p time.
+  bool HasOdomAt(const rclcpp::Time & time) const
+  {
+    return plugin_.tf_buf_->canTransform(
+      "odom", "map", tf2::TimePoint(std::chrono::nanoseconds(time.nanoseconds())), nullptr);
+  }
+
+  /// Works out where markers are drawn, as is done before each frame.
+  void Transform() {plugin_.Transform();}
+
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
 
   std::vector<GLuint> Released() const {return plugin_.textures_to_delete_;}
 
@@ -337,6 +371,80 @@ TEST_F(TexturedMarkerPluginTest, DropsTheTextureForAnUnsupportedEncoding)
   Receive(Marker());
   EXPECT_TRUE(Data(1).texture_dirty_);
   EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), Data(1).texture_);
+}
+
+TEST_F(TexturedMarkerPluginTest, DrawsAMarkerThatArrivedBeforeItsTransform)
+{
+  // It got a position once TF had the transform, but was still not drawn, so
+  // an image that is only sent once stayed missing (#1220).
+  plugin_.SetUseLatestTransforms(true);
+  plugin_.SetTargetFrame("odom");
+  Receive(Marker());
+  EXPECT_FALSE(Data(1).transformed);
+  EXPECT_EQ("No transform between map and odom", Status());
+
+  MoveOdom(10.0);
+  Transform();
+  EXPECT_TRUE(Data(1).transformed);
+  // The left edge of the 2 m wide image.
+  EXPECT_DOUBLE_EQ(-11.0, Data(1).transformed_quad_.at(0).x());
+}
+
+TEST_F(TexturedMarkerPluginTest, HidesAMarkerThatLosesItsTransform)
+{
+  // It was drawn where it had been in the last frame, without an error.
+  for (const bool use_latest : {true, false}) {
+    plugin_.SetUseLatestTransforms(use_latest);
+    plugin_.SetTargetFrame("map");
+    Receive(Marker());
+    ASSERT_TRUE(Data(1).transformed);
+
+    plugin_.SetTargetFrame("nowhere");
+    EXPECT_FALSE(Data(1).transformed);
+    EXPECT_EQ("No transform between map and nowhere", Status());
+
+    plugin_.SetTargetFrame("map");
+    EXPECT_TRUE(Data(1).transformed);
+  }
+}
+
+TEST_F(TexturedMarkerPluginTest, KeepsAMarkerFromBeforeTheOldestTransform)
+{
+  // Without the latest transforms, a marker is placed by the transform at its
+  // own time, which TF only keeps for some seconds.  An image that is only
+  // sent once has to stay after that.
+  plugin_.SetUseLatestTransforms(false);
+  plugin_.SetTargetFrame("odom");
+  TexturedMarker marker = Marker();
+  const rclcpp::Time stamp = Now() - rclcpp::Duration::from_seconds(5.0);
+  marker.header.stamp = stamp;
+  MoveOdom(10.0, stamp);
+  Receive(marker);
+  ASSERT_TRUE(Data(1).transformed);
+
+  // Some versions of TF only drop old transforms when another one arrives.
+  MoveOdom(20.0, stamp + rclcpp::Duration::from_seconds(60.0));
+  MoveOdom(20.0, stamp + rclcpp::Duration::from_seconds(61.0));
+  ASSERT_FALSE(HasOdomAt(stamp));
+  Transform();
+  EXPECT_TRUE(Data(1).transformed);
+  EXPECT_DOUBLE_EQ(-11.0, Data(1).transformed_quad_.at(0).x());
+
+  // But not when its place in a new fixed frame can't be found.
+  plugin_.SetTargetFrame("nowhere");
+  EXPECT_FALSE(Data(1).transformed);
+}
+
+TEST_F(TexturedMarkerPluginTest, DoesNotKeepTheOldPlaceForANewMarker)
+{
+  plugin_.SetUseLatestTransforms(false);
+  Receive(Marker());
+  ASSERT_TRUE(Data(1).transformed);
+
+  TexturedMarker replacement = Marker();
+  replacement.header.frame_id = "nowhere";
+  Receive(replacement);
+  EXPECT_FALSE(Data(1).transformed);
 }
 
 int main(int argc, char ** argv)
