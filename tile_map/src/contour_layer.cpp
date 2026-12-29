@@ -276,6 +276,10 @@ void ContourLayer::SetView(
     scale_ = scale;
     ++revision_;
   }
+  if (block_.columns == 0) {
+    // There is nothing to trace that would replace the last area's lines.
+    drawn_.reset();
+  }
   // Keep the heights read near the view; forget the rest.
   if (heights_.size() > 4 * MAX_TILES) {
     for (auto it = heights_.begin(); it != heights_.end(); ) {
@@ -464,19 +468,19 @@ void ContourLayer::Place(Built & built) const
   }
 }
 
-void ContourLayer::Draw(double pixel_ratio)
+void ContourLayer::UpdateLines()
 {
-  if (!gl_initialized_) {
-    initializeOpenGLFunctions();
-    gl_initialized_ = true;
-  }
-
   Update();
 
   if (build_.valid() && build_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    drawn_ = std::make_unique<Built>(build_.get());
-    Place(*drawn_);
-    transform_changed_ = false;
+    auto built = std::make_unique<Built>(build_.get());
+    // The view may have left the area these lines are for, for one without
+    // elevation.
+    if (block_.columns > 0) {
+      drawn_ = std::move(built);
+      Place(*drawn_);
+      transform_changed_ = false;
+    }
   }
   if (transform_changed_ && drawn_) {
     Place(*drawn_);
@@ -492,6 +496,16 @@ void ContourLayer::Draw(double pixel_ratio)
     started_revision_ = revision_;
     since_build_.restart();
   }
+}
+
+void ContourLayer::Draw(double pixel_ratio)
+{
+  if (!gl_initialized_) {
+    initializeOpenGLFunctions();
+    gl_initialized_ = true;
+  }
+
+  UpdateLines();
 
   if (!drawn_ || drawn_->chunks.empty()) {
     return;
