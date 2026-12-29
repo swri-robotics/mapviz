@@ -57,17 +57,15 @@ class PointDrawingPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctio
 public:
   struct StampedPoint
   {
-    StampedPoint()
-    : transformed(false) {}
-
-    tf2::Vector3 point;
-    tf2::Quaternion orientation;
-    tf2::Vector3 transformed_point;
-    tf2::Vector3 transformed_arrow_point;
-    tf2::Vector3 transformed_arrow_left;
-    tf2::Vector3 transformed_arrow_right;
+    // tf2's own default constructors leave these uninitialized.
+    tf2::Vector3 point{0.0, 0.0, 0.0};
+    tf2::Quaternion orientation{0.0, 0.0, 0.0, 1.0};
+    tf2::Vector3 transformed_point{0.0, 0.0, 0.0};
+    tf2::Vector3 transformed_arrow_point{0.0, 0.0, 0.0};
+    tf2::Vector3 transformed_arrow_left{0.0, 0.0, 0.0};
+    tf2::Vector3 transformed_arrow_right{0.0, 0.0, 0.0};
     std::string source_frame;
-    bool transformed;
+    bool transformed{false};
     rclcpp::Time stamp;
 
     std::vector<tf2::Vector3> cov_points;
@@ -136,6 +134,8 @@ private:
   int arrow_size_;
   DrawStyle draw_style_;
   StampedPoint cur_point_;
+  /// cur_point_ was received.  It is blank at first, and after ClearPoints().
+  bool has_cur_point_{false};
   std::deque<StampedPoint> points_;
   double position_tolerance_;
   int buffer_size_;
@@ -151,7 +151,7 @@ private:
 private:
   std::vector<std::deque<StampedPoint>> laps_;
   bool got_begin_;
-  tf2::Vector3 begin_;
+  tf2::Vector3 begin_{0.0, 0.0, 0.0};
 };
 }   // namespace mapviz_plugins
 
