@@ -155,6 +155,8 @@ MapCanvas::MapCanvas(QWidget * parent)
   RCLCPP_INFO(rclcpp::get_logger("mapviz"), "View scale: %f meters/pixel", view_scale_);
   setFormat(CreateMapCanvasFormat(enable_antialiasing_));
   setMouseTracking(true);
+  // The mouse can move over the canvas before it is first drawn.
+  transform_.setIdentity();
 
   QObject::connect(&frame_rate_timer_, SIGNAL(timeout()), this, SLOT(update()));
   setFrameRate(50.0);
@@ -524,6 +526,28 @@ bool MapCanvas::LookUpTargetTransform()
   return false;
 }
 
+void MapCanvas::UpdateTargetTransform()
+{
+  if (!tf_buf_ || fixed_frame_.empty() || target_frame_.empty() || target_frame_ == "<none>" ||
+    !LookUpTargetTransform())
+  {
+    // The map is drawn in the fixed frame.
+    transform_.setIdentity();
+    return;
+  }
+
+  // If the viewer orientation is fixed don't rotate the center point.
+  if (fix_orientation_) {
+    transform_.setRotation(tf2::Transform::getIdentity().getRotation());
+  }
+
+  if (rotate_90_) {
+    tf2::Quaternion yaw90;
+    yaw90.setRPY(0, 0, -swri_math_util::_half_pi);
+    transform_.setRotation(yaw90 * transform_.getRotation());
+  }
+}
+
 void MapCanvas::TransformTarget(QPainter * painter)
 {
   glTranslatef(offset_x_ + drag_x_, offset_y_ + drag_y_, 0);
@@ -536,69 +560,44 @@ void MapCanvas::TransformTarget(QPainter * painter)
   view_center_x_ = -offset_x_ - drag_x_;
   view_center_y_ = -offset_y_ - drag_y_;
 
-  if (!tf_buf_ || fixed_frame_.empty() || target_frame_.empty() || target_frame_ == "<none>") {
-    qtransform_ = qtransform_.scale(1, -1);
-    painter->setWorldTransform(qtransform_, false);
+  UpdateTargetTransform();
 
-    return;
-  }
+  double roll, pitch, yaw;
+  transform_.getBasis().getRPY(roll, pitch, yaw);
 
-  const bool success = LookUpTargetTransform();
-  if (success) {
-    // If the viewer orientation is fixed don't rotate the center point.
-    if (fix_orientation_) {
-      transform_.setRotation(tf2::Transform::getIdentity().getRotation());
-    }
+  glRotatef(-yaw * 57.2957795, 0, 0, 1);
+  qtransform_ = qtransform_.rotateRadians(yaw);
 
-    if (rotate_90_) {
-      tf2::Quaternion yaw90;
-      yaw90.setRPY(0, 0, -swri_math_util::_half_pi);
-      transform_.setRotation(yaw90 * transform_.getRotation());
-    }
+  glTranslatef(-transform_.getOrigin().getX(), -transform_.getOrigin().getY(), 0);
+  qtransform_ = qtransform_.translate(
+    -transform_.getOrigin().getX(),
+    transform_.getOrigin().getY());
 
-    double roll, pitch, yaw;
-    transform_.getBasis().getRPY(roll, pitch, yaw);
+  geometry_msgs::msg::PointStamped point =
+    make_point_stamped(view_center_x_, view_center_y_, 0.0);
+  geometry_msgs::msg::PointStamped center;
 
-    glRotatef(-yaw * 57.2957795, 0, 0, 1);
-    qtransform_ = qtransform_.rotateRadians(yaw);
+  auto tfm_temp = tf2_to_msg(transform_);
+  tf2::doTransform(point, center, tfm_temp);
 
-    glTranslatef(-transform_.getOrigin().getX(), -transform_.getOrigin().getY(), 0);
-    qtransform_ = qtransform_.translate(
-      -transform_.getOrigin().getX(),
-      transform_.getOrigin().getY());
+  view_center_x_ = center.point.x;
+  view_center_y_ = center.point.y;
 
-    geometry_msgs::msg::PointStamped point =
-      make_point_stamped(view_center_x_, view_center_y_, 0.0);
-    geometry_msgs::msg::PointStamped center;
+  qtransform_ = qtransform_.scale(1, -1);
+  painter->setWorldTransform(qtransform_, false);
 
-    auto tfm_temp = tf2_to_msg(transform_);
-    tf2::doTransform(point, center, tfm_temp);
+  if (mouse_hovering_) {
+    double center_x = -offset_x_ - drag_x_;
+    double center_y = -offset_y_ - drag_y_;
+    double x = center_x + (mouse_hover_x_ - width() / 2.0) * view_scale_;
+    double y = center_y + (height() / 2.0 - mouse_hover_y_) * view_scale_;
 
-    view_center_x_ = center.point.x;
-    view_center_y_ = center.point.y;
+    geometry_msgs::msg::PointStamped hover_in = make_point_stamped(x, y, 0.0);
+    geometry_msgs::msg::PointStamped hover_out;
 
-    qtransform_ = qtransform_.scale(1, -1);
-    painter->setWorldTransform(qtransform_, false);
+    tf2::doTransform(hover_in, hover_out, tfm_temp);
 
-    if (mouse_hovering_) {
-      double center_x = -offset_x_ - drag_x_;
-      double center_y = -offset_y_ - drag_y_;
-      double x = center_x + (mouse_hover_x_ - width() / 2.0) * view_scale_;
-      double y = center_y + (height() / 2.0 - mouse_hover_y_) * view_scale_;
-
-      geometry_msgs::msg::PointStamped hover_in = make_point_stamped(x, y, 0.0);
-      geometry_msgs::msg::PointStamped hover_out;
-
-      tfm_temp = tf2_to_msg(transform_);
-      tf2::doTransform(hover_in, hover_out, tfm_temp);
-
-      Q_EMIT Hover(hover_out.point.x, hover_out.point.y, view_scale_);
-    }
-  }
-
-  if (!success) {
-    qtransform_ = qtransform_.scale(1, -1);
-    painter->setWorldTransform(qtransform_, false);
+    Q_EMIT Hover(hover_out.point.x, hover_out.point.y, view_scale_);
   }
 }
 
