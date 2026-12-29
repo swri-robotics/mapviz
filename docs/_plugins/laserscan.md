@@ -6,7 +6,7 @@ parameters:
   - name: "Topic"
     description: "The `sensor_msgs/LaserScan` topic name."
   - name: "Buffer Size"
-    description: "Number of recent laser scan messages to keep on screen. Use *Clear* to discard buffered scans."
+    description: "Number of recent laser scan messages to keep on screen (0 for unlimited). Use *Clear* to discard buffered scans."
   - name: "Point Size"
     description: "Display size of laser scan points in pixels."
   - name: "Color Transformer"

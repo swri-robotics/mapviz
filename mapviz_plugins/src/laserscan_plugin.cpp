@@ -82,7 +82,7 @@ LaserScanPlugin::LaserScanPlugin()
   min_value_(0.0),
   max_value_(100.0),
   point_size_(3),
-  buffer_size_(0),
+  buffer_size_(1),
   has_message_(false),
   prev_ranges_size_(0),
   prev_angle_min_(0.0),
