@@ -16,7 +16,7 @@ parameters:
   - name: "All Covariances"
     description: "Draws covariance ellipses for every buffered pose instead of only the latest."
   - name: "Position Tolerance"
-    description: "Distance threshold in meters for adding new odometry points to the buffer."
+    description: "Distance threshold in meters for adding new odometry points to the buffer. 0 adds one for every message."
   - name: "Buffer Size"
     description: "Maximum number of odometry points to keep (0 for unlimited). Use *Clear* to reset the buffer."
   - name: "Show Laps"

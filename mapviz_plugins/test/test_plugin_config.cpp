@@ -30,16 +30,20 @@
 #include <QApplication>
 #include <QChar>
 #include <QCoreApplication>
+#include <QDoubleSpinBox>
 #include <QFont>
 #include <QImage>
 #include <QLabel>
+#include <QList>
 #include <QLocale>
+#include <QMetaObject>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QRect>
 #include <QRgb>
 #include <QStaticText>
 #include <QString>
+#include <QWidget>
 #include <Qt>
 #include <yaml-cpp/yaml.h>
 
@@ -590,6 +594,42 @@ void ExpectBufferSizeReadAsAnInt()
   EXPECT_EQ(0, negative["buffer_size"].as<int>());
   const YAML::Node normal = SaveAfterLoading(plugin, "buffer_size: 250\n");
   EXPECT_EQ(250, normal["buffer_size"].as<int>());
+}
+
+/// The position tolerance that @p plugin's config widget shows, or -1 if it
+/// has none.
+double PositionToleranceShown(mapviz::MapvizPlugin & plugin)
+{
+  for (const auto * box : plugin.GetConfigWidget(nullptr)->findChildren<QDoubleSpinBox *>()) {
+    if (box->objectName() == "positiontolerance") {
+      return box->value();
+    }
+  }
+  return -1.0;
+}
+
+TEST(PointDrawingConfig, ShowsThePositionToleranceUsed)
+{
+  mapviz_plugins::GpsPlugin gps;
+  mapviz_plugins::NavSatPlugin navsat;
+  mapviz_plugins::OdometryPlugin odometry;
+  mapviz_plugins::PosePlugin pose;
+  mapviz_plugins::TfFramePlugin tf_frame;
+  const std::vector<mapviz::MapvizPlugin *> plugins = {&gps, &navsat, &odometry, &pose, &tf_frame};
+  for (mapviz::MapvizPlugin * plugin : plugins) {
+    SCOPED_TRACE(plugin->metaObject()->className());
+    plugin->SetNode(*g_node);
+
+    // A new display showed a tolerance of 1, but added every point it received
+    // until the value was edited (#1226).
+    YAML::Node saved = SaveAfterLoading(*plugin, "{}");
+    EXPECT_EQ(0.0, saved["position_tolerance"].as<double>());
+    EXPECT_EQ(0.0, PositionToleranceShown(*plugin));
+
+    saved = SaveAfterLoading(*plugin, "position_tolerance: 2.5");
+    EXPECT_EQ(2.5, saved["position_tolerance"].as<double>());
+    EXPECT_EQ(2.5, PositionToleranceShown(*plugin));
+  }
 }
 
 TEST(GpsConfig, ReadsTheBufferSizeAsAnInt)

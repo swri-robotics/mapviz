@@ -12,7 +12,7 @@ parameters:
   - name: "Static Arrow Sizes"
     description: "When checked, draws arrows at a fixed pixel size controlled by the slider instead of scaling with zoom."
   - name: "Position Tolerance"
-    description: "Minimum distance in meters between consecutive points before a new pose is recorded."
+    description: "Minimum distance in meters between consecutive points before a new pose is recorded. 0 adds one for every message."
   - name: "Buffer Size"
     description: "Maximum number of poses to keep in history (0 for unlimited). Use *Clear* to reset the buffer."
   - name: "Show Laps"

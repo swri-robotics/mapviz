@@ -10,7 +10,7 @@ parameters:
   - name: "Draw Style"
     description: "(lines | points)"
   - name: "Position Tolerance"
-    description: "Distance threshold in meters for adding new GPS points to the buffer."
+    description: "Distance threshold in meters for adding new GPS points to the buffer. 0 adds one for every message."
   - name: "Buffer Size"
     description: "Size of the circular buffer of GPS points."
 ---

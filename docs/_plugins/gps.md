@@ -14,7 +14,7 @@ parameters:
   - name: "Static Arrow Sizes"
     description: "When checked, draws arrows at a fixed pixel size controlled by the slider instead of scaling with zoom."
   - name: "Position Tolerance"
-    description: "Distance threshold in meters for adding new GPS points to the buffer."
+    description: "Distance threshold in meters for adding new GPS points to the buffer. 0 adds one for every message."
   - name: "Buffer Size"
     description: "Size of the circular buffer of GPS points."
   - name: "Show Laps"
