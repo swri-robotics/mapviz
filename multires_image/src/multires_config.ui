@@ -96,7 +96,10 @@
    <item row="3" column="2">
     <widget class="QDoubleSpinBox" name="x_offset_spin_box">
      <property name="minimum">
-      <double>-100.000000000000000</double>
+      <double>-1000000.000000000000000</double>
+     </property>
+     <property name="maximum">
+      <double>1000000.000000000000000</double>
      </property>
      <property name="singleStep">
       <double>0.100000000000000</double>
@@ -109,7 +112,10 @@
    <item row="4" column="2">
     <widget class="QDoubleSpinBox" name="y_offset_spin_box">
      <property name="minimum">
-      <double>-100.000000000000000</double>
+      <double>-1000000.000000000000000</double>
+     </property>
+     <property name="maximum">
+      <double>1000000.000000000000000</double>
      </property>
      <property name="singleStep">
       <double>0.100000000000000</double>

@@ -297,6 +297,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_queued_signals ${PROJECT_NAME} multires_widget)
   endif()
 
+  ament_add_gtest(test_multires_image_plugin test/test_multires_image_plugin.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_multires_image_plugin)
+    target_link_libraries(test_multires_image_plugin ${PROJECT_NAME}_plugin)
+  endif()
+
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_mapviz_tile_loader test/test_mapviz_tile_loader.py)
 endif()
