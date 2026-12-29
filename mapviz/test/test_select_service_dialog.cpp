@@ -27,15 +27,24 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QList>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QMessageBox>
+#include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
+#include <QWidget>
 
 #include <chrono>
 #include <functional>
 #include <future>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -115,6 +124,79 @@ TEST(SelectServiceDialog, ShowsTheNewTypeWhenItChangesDuringAFetch)
         return shown == QStringList{"/b"};
       }));
   EXPECT_FALSE(seen.contains("/a"));
+}
+
+TEST(SelectServiceDialog, ShowsAnErrorWhenTheServicesCannotBeFetched)
+{
+  // An exception that leaves the thread ends the program.
+  mapviz::TopicSource source{
+    nullptr,
+    []() -> mapviz::TopicSource::NamesAndTypes {throw std::runtime_error("no graph");},
+    rclcpp::get_logger("test_select_service_dialog")};
+
+  // The message box runs its own event loop, so close it from a timer.
+  QString shown;
+  QTimer closer;
+  QObject::connect(
+    &closer, &QTimer::timeout, [&shown]() {
+      if (auto * box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        shown = box->text();
+        box->close();
+      }
+    });
+  closer.start(5);
+
+  mapviz::SelectServiceDialog dialog(source);
+  EXPECT_TRUE(WaitFor([&shown]() {return !shown.isEmpty();}));
+  EXPECT_TRUE(shown.contains("no graph")) << shown.toStdString();
+  EXPECT_EQ(dialog.selectedService(), "");
+}
+
+TEST(SelectServiceDialog, ReturnsOnlyASelectedService)
+{
+  std::promise<void> release;
+  release.set_value();
+  mapviz::SelectServiceDialog dialog(Source(release.get_future().share()));
+  ASSERT_TRUE(WaitFor([&]() {return Shown(dialog) == QStringList({"/a", "/b"});}));
+
+  auto * list = dialog.findChild<QListWidget *>();
+  ASSERT_NE(list, nullptr);
+  EXPECT_EQ(dialog.selectedService(), "/a");
+  list->setCurrentRow(1);
+  EXPECT_EQ(dialog.selectedService(), "/b");
+
+  // Ctrl-clicking the selected service deselects it, but it stays the
+  // current item.
+  list->clearSelection();
+  ASSERT_EQ(list->currentRow(), 1);
+  EXPECT_EQ(dialog.selectedService(), "");
+}
+
+TEST(SelectServiceDialog, LeavesAFetchThatHangsToFinishOnItsOwn)
+{
+  std::promise<void> release;
+  auto dialog = std::make_unique<mapviz::SelectServiceDialog>(
+    Source(release.get_future().share()));
+  const QPointer<mapviz::ServiceUpdaterThread> thread =
+    dialog->findChild<mapviz::ServiceUpdaterThread *>();
+  ASSERT_FALSE(thread.isNull());
+
+  // Closing the dialog used to block for five seconds and then terminate the
+  // thread, which leaves any lock it holds locked.
+  const auto start = std::chrono::steady_clock::now();
+  dialog.reset();
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
+  ASSERT_FALSE(thread.isNull());
+  EXPECT_TRUE(thread->isRunning());
+
+  // It is deleted once it finishes.
+  release.set_value();
+  EXPECT_TRUE(
+    WaitFor(
+      [&thread]() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return thread.isNull();
+      }));
 }
 
 int main(int argc, char ** argv)
