@@ -34,7 +34,6 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
@@ -1846,6 +1845,25 @@ void Mapviz::ToggleCaptureTools(bool on)
   spacer3_->setVisible(on);
 }
 
+namespace
+{
+/// The file to save a screenshot or video in, named after the current time.
+/// @p directory can start with "~" for the home directory.
+std::string CaptureFilename(const std::string & directory, const std::string & extension)
+{
+  const auto time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::stringstream filename;
+  filename << directory << "/mapviz_" <<
+    std::put_time(std::localtime(&time), "%Y%m%dT%H%M%S") << extension;
+  std::string path = filename.str();
+  if (path.rfind("~/", 0) == 0) {
+    // Without $HOME, this is the root directory.
+    path.replace(0, 1, QDir::homePath().toStdString());
+  }
+  return path;
+}
+}  // namespace
+
 void Mapviz::ToggleRecord(bool on)
 {
   stop_button_->setEnabled(true);
@@ -1857,15 +1875,7 @@ void Mapviz::ToggleRecord(bool on)
       // Lock the window size.
       AdjustWindowSize();
 
-      auto time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-      std::stringstream time_stream;
-      time_stream << std::put_time(std::localtime(&time), "%Y%m%dT%H%M%S");
-      std::string posix_time = time_stream.str();
-      std::string filename = capture_directory_ + "/mapviz_" + posix_time + ".avi";
-      if (filename.front() == '~') {
-        filename = getenv("HOME") + filename.substr(1);
-      }
-
+      const std::string filename = CaptureFilename(capture_directory_, ".avi");
       const QSize frame_size = canvas_->CaptureSize();
       if (!vid_writer_->initializeWriter(filename, frame_size.width(), frame_size.height())) {
         RCLCPP_ERROR(node_->get_logger(), "Failed to open video file for writing");
@@ -1960,15 +1970,7 @@ void Mapviz::Screenshot()
   // screen's resolution.
   const QImage screenshot = canvas_->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
 
-  auto time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::stringstream time_stream;
-  time_stream << std::put_time(std::localtime(&time), "%Y%m%dT%H%M%S");
-  std::string posix_time = time_stream.str();
-  std::string filename = capture_directory_ + "/mapviz_" + posix_time + ".png";
-  if (filename.front() == '~') {
-    filename = getenv("HOME") + filename.substr(1);
-  }
-
+  const std::string filename = CaptureFilename(capture_directory_, ".png");
   if (screenshot.isNull() || !screenshot.save(QString::fromStdString(filename))) {
     RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "Failed to take screenshot.");
     return;
