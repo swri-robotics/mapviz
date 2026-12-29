@@ -28,10 +28,15 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QEvent>
+#include <QMouseEvent>
+#include <QObject>
+#include <QPointF>
+#include <Qt>
 
 #include <cstdarg>
-#include <cstddef>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -58,11 +63,13 @@ void CountLog(
   g_logged_bytes += size > 0 ? static_cast<size_t>(size) : 0;
 }
 
-void AddFrame(tf2_ros::Buffer & buffer, const std::string & parent, const std::string & child)
+void AddFrame(
+  tf2_ros::Buffer & buffer, const std::string & parent, const std::string & child, double x = 0.0)
 {
   geometry_msgs::msg::TransformStamped transform;
   transform.header.frame_id = parent;
   transform.child_frame_id = child;
+  transform.transform.translation.x = x;
   transform.transform.rotation.w = 1.0;
   buffer.setTransform(transform, "test", true);
 }
@@ -70,8 +77,26 @@ void AddFrame(tf2_ros::Buffer & buffer, const std::string & parent, const std::s
 class TestCanvas : public mapviz::MapCanvas
 {
 public:
-  // TransformTarget(), which calls this every frame, needs OpenGL.
+  // TransformTarget(), which calls these every frame, needs OpenGL.
   using mapviz::MapCanvas::LookUpTargetTransform;
+  using mapviz::MapCanvas::UpdateTargetTransform;
+
+  /// The position shown for the mouse, @p right and @p up pixels from the
+  /// center of the canvas.  The view is 1 m per pixel.
+  QPointF HoverAt(int right, int up)
+  {
+    QPointF shown;
+    const auto connection = QObject::connect(
+      this, &mapviz::MapCanvas::Hover, [&shown](double x, double y, double) {
+        shown = QPointF(x, y);
+      });
+    const QPointF position(width() / 2.0 + right, height() / 2.0 - up);
+    QMouseEvent event(
+      QEvent::MouseMove, position, position, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    mouseMoveEvent(&event);
+    QObject::disconnect(connection);
+    return shown;
+  }
 };
 }  // namespace
 
@@ -103,6 +128,40 @@ TEST(MapCanvas, LogsAFailingTargetTransformSparingly)
   EXPECT_GE(g_logged_lines, 1u);
   EXPECT_LT(g_logged_lines, 20u);
   EXPECT_LT(g_logged_bytes, 600u * g_logged_lines);
+}
+
+TEST(MapCanvas, ShowsTheMousePositionWithoutATargetFrame)
+{
+  // The transform wasn't set until a target frame was found, so this was made
+  // from whatever was in memory (#1225).
+  TestCanvas canvas;
+  canvas.resize(200, 100);
+  EXPECT_EQ(QPointF(30, 20), canvas.HoverAt(30, 20));
+}
+
+TEST(MapCanvas, ShowsTheMousePositionAfterTheTargetFrameIsGone)
+{
+  auto buffer = std::make_shared<tf2_ros::Buffer>(
+    std::make_shared<rclcpp::Clock>(RCL_ROS_TIME));
+  AddFrame(*buffer, "map", "robot", 100.0);
+
+  TestCanvas canvas;
+  canvas.resize(200, 100);
+  canvas.InitializeTf(buffer);
+  canvas.SetFixedFrame("map");
+
+  // The map is drawn in the fixed frame without a target frame, but the
+  // position was still relative to the last one (#1225).
+  for (const char * gone : {"<none>", "", "missing"}) {
+    SCOPED_TRACE(gone);
+    canvas.SetTargetFrame("robot");
+    canvas.UpdateTargetTransform();
+    EXPECT_EQ(QPointF(130, 20), canvas.HoverAt(30, 20));
+
+    canvas.SetTargetFrame(gone);
+    canvas.UpdateTargetTransform();
+    EXPECT_EQ(QPointF(30, 20), canvas.HoverAt(30, 20));
+  }
 }
 
 int main(int argc, char ** argv)

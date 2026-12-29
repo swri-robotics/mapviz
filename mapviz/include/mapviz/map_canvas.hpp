@@ -181,6 +181,9 @@ protected:
   // Looks up the target frame's transform into transform_.  Returns false,
   // and logs why, if there is none.
   bool LookUpTargetTransform();
+  // Sets transform_ to how the target frame is shown in the fixed frame, or to
+  // the identity if there is no target frame or no transform to it.
+  void UpdateTargetTransform();
   void Zoom(float factor);
 
   bool canvas_able_to_move_ = true;
