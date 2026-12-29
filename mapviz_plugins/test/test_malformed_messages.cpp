@@ -52,6 +52,7 @@
 #include <vector>
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <map_msgs/msg/occupancy_grid_update.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <nav_msgs/msg/path.hpp>
@@ -245,10 +246,37 @@ protected:
     // Receiving a cloud looks up its transform and repaints, which Mapviz
     // normally makes possible through Initialize().  That also needs an
     // OpenGL context, so hand over a transform manager and canvas directly.
+    plugin_.tf_buf_ = std::make_shared<tf2_ros::Buffer>(g_node->get_clock());
     plugin_.tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
-      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+      g_node, plugin_.tf_buf_);
     plugin_.canvas_ = &canvas_;
   }
+
+  /// Puts the origin of "odom" at (@p x, 0) in "map", at @p time, or always if
+  /// it is 0.
+  void MoveOdom(double x, const rclcpp::Time & time = rclcpp::Time())
+  {
+    geometry_msgs::msg::TransformStamped transform;
+    transform.header.frame_id = "map";
+    transform.header.stamp = time;
+    transform.child_frame_id = "odom";
+    transform.transform.translation.x = x;
+    transform.transform.rotation.w = 1.0;
+    plugin_.tf_buf_->setTransform(transform, "test", time.nanoseconds() == 0);
+  }
+
+  /// Works out positions that are missing, as is done before each frame drawn.
+  void Transform() {plugin_.Transform();}
+
+  /// The x and y of each point drawn for the first buffered cloud.  Empty if
+  /// the cloud isn't drawn.
+  std::vector<float> DrawnPoints() const
+  {
+    const PointCloud2Plugin::Scan & scan = plugin_.scans_.at(0);
+    return scan.transformed && !scan.gl_color.empty() ? scan.gl_point : std::vector<float>();
+  }
+
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
 
   /// Delivers @p cloud the way the subscription does.
   void Receive(const PointCloud2::ConstSharedPtr & cloud)
@@ -683,6 +711,73 @@ TEST_F(PointCloud2PluginTest, ColorsEachBufferedScanByItsOwnFields)
   SelectTransformer("amplitude");
   EXPECT_EQ(QColor(Qt::black), ScanColor(0));
   EXPECT_EQ(QColor(Qt::white), ScanColor(1));
+}
+
+TEST_F(PointCloud2PluginTest, DrawsACloudAfterTheFixedFrameChanges)
+{
+  // The colors were cleared and not worked out again, so the cloud was hidden
+  // until another one arrived (#1219).
+  MoveOdom(10.0);
+  plugin_.SetTargetFrame("map");
+  Receive(Cloud(2));
+  EXPECT_EQ((std::vector<float>{0, 0, 1, 2}), DrawnPoints());
+  const QColor color = ScanColor(0);
+
+  plugin_.SetTargetFrame("odom");
+  Transform();
+  EXPECT_EQ((std::vector<float>{-10, 0, -9, 2}), DrawnPoints());
+  EXPECT_EQ(color, ScanColor(0));
+}
+
+TEST_F(PointCloud2PluginTest, UsesTheLatestTransformForACloudOlderThanTf)
+{
+  MoveOdom(10.0, g_node->now());
+  plugin_.SetTargetFrame("map");
+  auto cloud = Cloud(1);
+  cloud->header.stamp.sec = 1;
+  Receive(cloud);
+  ASSERT_FALSE(DrawnPoints().empty());
+
+  // Only when that option is on.
+  plugin_.SetTargetFrame("odom");
+  Transform();
+  EXPECT_TRUE(DrawnPoints().empty());
+  EXPECT_EQ("No transform between map and odom", Status());
+
+  plugin_.SetUseLatestTransforms(true);
+  Transform();
+  EXPECT_EQ((std::vector<float>{-10, 0}), DrawnPoints());
+}
+
+TEST_F(PointCloud2PluginTest, PrefersTheTransformAtTheCloudsTime)
+{
+  // Otherwise the cloud would be placed by where "odom" is now.
+  const rclcpp::Time now = g_node->now();
+  MoveOdom(10.0, now - rclcpp::Duration::from_seconds(2.0));
+  MoveOdom(20.0, now);
+  plugin_.SetUseLatestTransforms(true);
+  plugin_.SetTargetFrame("map");
+  auto cloud = Cloud(1);
+  cloud->header.stamp = now - rclcpp::Duration::from_seconds(2.0);
+  Receive(cloud);
+
+  plugin_.SetTargetFrame("odom");
+  Transform();
+  EXPECT_EQ((std::vector<float>{-10, 0}), DrawnPoints());
+}
+
+TEST_F(PointCloud2PluginTest, DrawsACloudThatArrivedBeforeItsTransform)
+{
+  // It was dropped, and a cloud that is only sent once was never drawn (#1219).
+  plugin_.SetTargetFrame("odom");
+  Receive(Cloud(1));
+  ASSERT_EQ(1u, BufferedScans());
+  EXPECT_TRUE(DrawnPoints().empty());
+  EXPECT_EQ("No transform between map and odom", Status());
+
+  MoveOdom(10.0);
+  Transform();
+  EXPECT_EQ((std::vector<float>{-10, 0}), DrawnPoints());
 }
 
 TEST_F(PointCloud2PluginTest, KeepsTheBufferSizeTheWidgetShows)

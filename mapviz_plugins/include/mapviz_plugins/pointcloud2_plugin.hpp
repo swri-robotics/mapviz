@@ -148,6 +148,8 @@ private:
   // Runs on the GUI thread via Subscribe(); owns scans_ and everything
   // configuration-dependent.
   void handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Plugin::Scan> scan);
+  // Works out where @p scan's points are drawn.
+  static void TransformScan(Scan & scan, const swri_transform_util::Transform & transform);
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   // Replaces the color transformer choices after "Flat Color" with
   // @p fields, keeping the selected field selected if it is still there.
