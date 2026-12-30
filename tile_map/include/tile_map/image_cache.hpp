@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -54,6 +55,10 @@ namespace tile_map
 {
 class CacheThread;
 
+/// A tile, which CacheThread loads while the GUI thread waits to draw it.  The
+/// image and whether it failed can be used from any thread.  The rest, other
+/// than the constant URI and hash, is guarded by ImageCache's
+/// unprocessed_mutex_.
 class Image
 {
 public:
@@ -63,13 +68,13 @@ public:
   QString Uri() const {return uri_;}
   size_t UriHash() const {return uri_hash_;}
 
-  std::shared_ptr<QImage> GetImage() {return image_;}
+  std::shared_ptr<QImage> GetImage() const;
 
   void InitializeImage();
   void ClearImage();
 
   void AddFailure();
-  bool Failed() const {return failed_;}
+  bool Failed() const;
 
   void SetLastRequestedFrame(uint64_t frame) {last_requested_frame_ = frame;}
   uint64_t LastRequestedFrame() const {return last_requested_frame_;}
@@ -80,7 +85,7 @@ public:
   bool Loading() const {return loading_;}
   void SetLoading(bool loading) {loading_ = loading;}
 
-  void SetDecodedImage(std::shared_ptr<QImage> img) {image_ = img;}
+  void SetDecodedImage(std::shared_ptr<QImage> img);
 
   bool HasPendingData() const {return has_pending_data_;}
   void SetPendingData(const QByteArray & data);
@@ -90,14 +95,17 @@ private:
   QString uri_;
   size_t uri_hash_;
   bool loading_;
-  int32_t failures_;
-  bool failed_;
   uint64_t last_requested_frame_ = 0;
   uint64_t priority_ = 0;
 
-  mutable std::shared_ptr<QImage> image_;
   QByteArray pending_data_;
   bool has_pending_data_ = false;
+
+  // Guards the members below.
+  mutable std::mutex mutex_;
+  std::shared_ptr<QImage> image_;
+  int32_t failures_;
+  bool failed_;
 
   static const int MAXIMUM_FAILURES;
 };

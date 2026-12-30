@@ -41,6 +41,7 @@
 #include <QTemporaryDir>
 #include <Qt>
 
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -177,6 +178,35 @@ protected:
 }  // namespace tile_map
 
 using tile_map::ImageCacheTest;
+
+TEST(ImageTest, CanBeReadWhileItIsSet)
+{
+  // The cache thread sets the image while the GUI thread checks for it.  Without
+  // a lock, copying the pointer as it was replaced corrupted its use count
+  // (#1238), which crashes here.
+  tile_map::Image image("test", 1);
+  std::atomic<bool> done = false;
+  std::thread cache_thread(
+    [&]() {
+      for (int i = 0; i < 20000; i++) {
+        image.SetDecodedImage(std::make_shared<QImage>(4, 4, QImage::Format_RGB32));
+        image.AddFailure();
+      }
+      done = true;
+    });
+  while (!done) {
+    const std::shared_ptr<QImage> pixels = image.GetImage();
+    if (pixels && pixels->width() != 4) {
+      ADD_FAILURE() << "Read an image that is " << pixels->width() << " wide";
+      break;
+    }
+    image.Failed();
+  }
+  cache_thread.join();
+
+  ASSERT_NE(nullptr, image.GetImage());
+  EXPECT_TRUE(image.Failed());
+}
 
 TEST_F(ImageCacheTest, ForgetsALocalTileOnceItLoads)
 {
