@@ -192,8 +192,15 @@ ViewBounds ViewAround(
   view.south = std::max(-90.0, latitude - radius);
   view.north = std::min(90.0, latitude + radius);
   if (cos_lat > 0.0 && radius / cos_lat < 180.0) {
-    view.west = std::max(-180.0, longitude - radius / cos_lat);
-    view.east = std::min(180.0, longitude + radius / cos_lat);
+    longitude = std::clamp(longitude, -180.0, 180.0);
+    view.west = longitude - radius / cos_lat;
+    view.east = longitude + radius / cos_lat;
+    if (view.west < -180.0) {
+      view.west += 360.0;
+    }
+    if (view.east > 180.0) {
+      view.east -= 360.0;
+    }
   }
   return view;
 }

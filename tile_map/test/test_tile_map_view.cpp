@@ -45,6 +45,7 @@
 #include "swri_transform_util/wgs84_transformer.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/carto_source.hpp>
+#include <tile_map/terrain.hpp>
 #include <tile_map/tile_map_view.hpp>
 #include <tile_map/wmts_source.hpp>
 
@@ -105,6 +106,18 @@ protected:
       urls.push_back(tile.url);
     }
     return urls;
+  }
+
+  /// The columns of the tiles in the first row, from the west.
+  static std::vector<int64_t> Columns(const TileMapView & view)
+  {
+    std::vector<int64_t> columns;
+    for (const Tile & tile : view.tiles_) {
+      if (tile.y == view.tiles_.front().y) {
+        columns.push_back(tile.x);
+      }
+    }
+    return columns;
   }
 
   static Tile InitializeTile(TileMapView & view, int32_t level, int64_t x, int64_t y)
@@ -267,6 +280,43 @@ TEST_F(TileMapViewTest, ShowsTheEdgeOfTheMapPastIt)
       EXPECT_LE(y, latitude > 0.0 ? 1 : rows - 1);
       EXPECT_FALSE(TileUrls(view).empty());
     }
+  }
+}
+
+TEST_F(TileMapViewTest, ContinuesAcross180Degrees)
+{
+  // Only the center's side of the line had tiles (#1308).
+  TileMapView view;
+  view.SetTileSource(
+    std::make_shared<tile_map::WmtsSource>(
+      "test", "file:///nonexistent/{level}/{x}/{y}.png", true, 20));
+  for (const double longitude : {180.0, -180.0}) {
+    SCOPED_TRACE(longitude);
+    view.SetView(-17.0, longitude, 10.0, 800, 600);
+    int32_t level = -1;
+    int64_t x = -1;
+    int64_t y = -1;
+    ASSERT_TRUE(view.GetCenterTile(level, x, y));
+    // As many columns on either side of the center's, without a gap.
+    const std::vector<int64_t> columns = Columns(view);
+    ASSERT_GE(columns.size(), 3u);
+    const int64_t before = static_cast<int64_t>(columns.size()) / 2;
+    for (size_t i = 0; i < columns.size(); i++) {
+      EXPECT_EQ(
+        tile_map::WrapColumn(level, x - before + static_cast<int64_t>(i)), columns[i]);
+    }
+  }
+
+  // With the whole world in view, no column is there twice.
+  view.SetView(0.0, 170.0, 1e5, 800, 600);
+  int32_t level = -1;
+  int64_t x = -1;
+  int64_t y = -1;
+  ASSERT_TRUE(view.GetCenterTile(level, x, y));
+  const std::vector<int64_t> columns = Columns(view);
+  ASSERT_EQ(size_t{1} << level, columns.size());
+  for (size_t i = 0; i < columns.size(); i++) {
+    EXPECT_EQ(static_cast<int64_t>(i), columns[i]);
   }
 }
 

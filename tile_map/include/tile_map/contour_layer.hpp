@@ -132,7 +132,9 @@ public:
   /// Where in view the heights are: the tiles at `level` in a block of
   /// `columns` x `rows` starting at column `x` and row `y`.  Online tiles
   /// are web mercator tiles; with a `set`, they are the set's tiles and
-  /// `level` is the layer.
+  /// `level` is the layer.  A block of online tiles that crosses 180 degrees
+  /// longitude goes past the last column, to those from 0 on (see
+  /// WrapColumn()).
   struct Block
   {
     int32_t level = -1;

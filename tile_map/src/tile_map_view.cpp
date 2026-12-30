@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "swri_math_util/constants.h"
 #include "swri_math_util/trig_util.h"
@@ -47,6 +48,26 @@
 
 namespace tile_map
 {
+namespace
+{
+/// The `count` columns of tiles at `level` from column `left` on, which can be
+/// past either edge of the map.  The map is the same past 180 degrees longitude
+/// as from the other side, so they wrap around, without repeating any.
+std::vector<int64_t> Columns(int32_t level, int64_t left, int64_t count)
+{
+  const int64_t all = int64_t{1} << level;
+  if (count >= all) {
+    left = 0;
+    count = all;
+  }
+  std::vector<int64_t> columns;
+  for (int64_t i = 0; i < count; i++) {
+    columns.push_back(WrapColumn(level, left + i));
+  }
+  return columns;
+}
+}  // namespace
+
 TileMapView::TileMapView(rclcpp::Logger logger, const QString & cache_dir)
 : level_(-1),
   width_(100),
@@ -264,9 +285,6 @@ void TileMapView::SetView(
     center_y_ = center_y;
 
     int64_t top = std::max(static_cast<int64_t>(0L), center_y_ - size_ / 2);
-    int64_t left = std::max(static_cast<int64_t>(0L), center_x_ - size_ / 2);
-
-    int64_t right = std::min(max_size, left + size_);
     int64_t bottom = std::min(max_size, top + size_);
 
     for (auto & tile : tiles_) {
@@ -274,8 +292,9 @@ void TileMapView::SetView(
     }
     tiles_.clear();
 
+    const std::vector<int64_t> columns = Columns(level_, center_x_ - size_ / 2, size_);
     for (int64_t i = top; i < bottom; i++) {
-      for (int64_t j = left; j < right; j++) {
+      for (const int64_t j : columns) {
         Tile tile;
         InitializeTile(level_, j, i, tile, 10000);
         tiles_.push_back(tile);
@@ -298,13 +317,12 @@ void TileMapView::SetView(
       int64_t precache_max_size = std::pow(2, level - 1);
 
       int64_t precache_top = std::max(static_cast<int64_t>(0L), precache_y - (size_ - 1) / 2);
-      int64_t precache_left = std::max(static_cast<int64_t>(0L), precache_x - (size_ - 1) / 2);
-
-      int64_t precache_right = std::min(precache_max_size, precache_left + size_);
       int64_t precache_bottom = std::min(precache_max_size, precache_top + size_);
 
+      const std::vector<int64_t> precache_columns =
+        Columns(level_ - 1, precache_x - (size_ - 1) / 2, size_);
       for (int64_t i = precache_top; i < precache_bottom; i++) {
-        for (int64_t j = precache_left; j < precache_right; j++) {
+        for (const int64_t j : precache_columns) {
           Tile tile;
           InitializeTile(level_ - 1, j, i, tile, 0);
           precache_.push_back(tile);

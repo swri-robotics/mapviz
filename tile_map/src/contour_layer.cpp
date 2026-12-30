@@ -171,8 +171,8 @@ ContourLayer::Block ContourLayer::BlockFor(
   }
   block.x = tiles.front().first;
   block.y = tiles.front().second;
-  block.columns = tiles.back().first - block.x + 1;
   block.rows = tiles.back().second - block.y + 1;
+  block.columns = static_cast<int64_t>(tiles.size()) / block.rows;
   return block;
 }
 
@@ -239,6 +239,9 @@ void ContourLayer::GridToLatLon(
   const double tile_x = static_cast<double>(block.x) + (x + 0.5) / block.tile_size;
   const double tile_y = static_cast<double>(block.y) + (y + 0.5) / block.tile_size;
   longitude = tile_x / std::pow(2.0, block.level) * 360.0 - 180.0;
+  if (longitude > 180.0) {
+    longitude -= 360.0;
+  }
   latitude = TileRowLatitude(block.level, tile_y);
 }
 
@@ -306,8 +309,9 @@ void ContourLayer::SetView(
   if (heights_.size() > 4 * MAX_TILES) {
     for (auto it = heights_.begin(); it != heights_.end(); ) {
       const auto [level, x, y] = it->first;
-      const bool in_view = !block_.set && level == block_.level && x >= block_.x &&
-        x < block_.x + block_.columns && y >= block_.y && y < block_.y + block_.rows;
+      const bool in_view = !block_.set && level == block_.level &&
+        WrapColumn(level, x - block_.x) < block_.columns &&
+        y >= block_.y && y < block_.y + block_.rows;
       it = in_view ? std::next(it) : heights_.erase(it);
     }
   }
@@ -327,7 +331,8 @@ bool ContourLayer::Update()
   const std::shared_ptr<WmtsSource> source = TerrainSource();
   bool changed = false;
   for (int64_t y = block_.y; y < block_.y + block_.rows; ++y) {
-    for (int64_t x = block_.x; x < block_.x + block_.columns; ++x) {
+    for (int64_t column = 0; column < block_.columns; ++column) {
+      const int64_t x = WrapColumn(block_.level, block_.x + column);
       const TileKey key{block_.level, x, y};
       if (heights_.count(key)) {
         continue;
@@ -363,7 +368,8 @@ void ContourLayer::StartBuild(double interval)
   if (!block_.set) {
     tiles.reserve(static_cast<size_t>(block_.columns * block_.rows));
     for (int64_t y = block_.y; y < block_.y + block_.rows; ++y) {
-      for (int64_t x = block_.x; x < block_.x + block_.columns; ++x) {
+      for (int64_t column = 0; column < block_.columns; ++column) {
+        const int64_t x = WrapColumn(block_.level, block_.x + column);
         const auto it = heights_.find(TileKey{block_.level, x, y});
         tiles.push_back(it == heights_.end() ? nullptr : it->second);
       }
@@ -469,14 +475,16 @@ void ContourLayer::Place(Built & built) const
     };
   for (Chunk & chunk : built.chunks) {
     // A linear fit around the middle of the square, from central differences.
-    const double h = 0.5 * size;
+    // They stop half a cell short of its edges, which can be at 180 degrees
+    // longitude: the other side of that is far away in some frames.
+    const double h = 0.5 * (size - 1.0);
     const tf2::Vector3 middle = to_target(chunk.center.x, chunk.center.y);
     const tf2::Vector3 along_x =
       (to_target(chunk.center.x + h, chunk.center.y) -
-      to_target(chunk.center.x - h, chunk.center.y)) / size;
+      to_target(chunk.center.x - h, chunk.center.y)) / (2.0 * h);
     const tf2::Vector3 along_y =
       (to_target(chunk.center.x, chunk.center.y + h) -
-      to_target(chunk.center.x, chunk.center.y - h)) / size;
+      to_target(chunk.center.x, chunk.center.y - h)) / (2.0 * h);
     double * m = chunk.placement;
     std::fill(m, m + 16, 0.0);
     m[0] = along_x.x();

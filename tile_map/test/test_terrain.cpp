@@ -33,12 +33,15 @@
 
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <tile_map/map_25d.hpp>
 #include <tile_map/terrain.hpp>
+#include <tile_map/tile_source.hpp>
 
 using tile_map::SlopeShade;
 using tile_map::Map25d;
@@ -145,6 +148,55 @@ TEST(Terrain, WebMercatorGeometry)
   EXPECT_NEAR(85.0511, tile_map::TileRowLatitude(0, 0.0), 1e-4);
   EXPECT_NEAR(0.0, tile_map::TileRowLatitude(1, 1.0), 1e-9);
   EXPECT_NEAR(-85.0511, tile_map::TileRowLatitude(0, 1.0), 1e-4);
+}
+
+TEST(Terrain, TilesContinueAcross180Degrees)
+{
+  EXPECT_EQ(0, tile_map::WrapColumn(3, 8));
+  EXPECT_EQ(7, tile_map::WrapColumn(3, -1));
+  EXPECT_EQ(5, tile_map::WrapColumn(3, 5));
+
+  // Only the tiles on the center's side used to be returned (#1308).  Level 14
+  // tiles are 2.3 km wide here.
+  using Tiles = std::vector<std::pair<int64_t, int64_t>>;
+  const int64_t last = (int64_t{1} << 14) - 1;
+  for (const double longitude : {179.999, 180.0, -180.0, -179.999}) {
+    SCOPED_TRACE(longitude);
+    const Tiles tiles = tile_map::TilesAround(14, -17.0, longitude, 1000.0, 16);
+    ASSERT_FALSE(tiles.empty());
+    const int64_t row = tiles.front().second;
+    EXPECT_EQ((Tiles{{last, row}, {0, row}}), Tiles(tiles.begin(), tiles.begin() + 2));
+    EXPECT_EQ(0u, tiles.size() % 2);
+  }
+
+  // The whole way around, each column is there once, in order.
+  const Tiles world = tile_map::TilesAround(2, 0.0, 170.0, 3e7, 16);
+  ASSERT_EQ(16u, world.size());
+  for (int64_t i = 0; i < 16; i++) {
+    EXPECT_EQ(std::make_pair(i % 4, i / 4), world[i]);
+  }
+}
+
+TEST(Terrain, ViewsCanCross180Degrees)
+{
+  tile_map::ViewBounds fiji;
+  fiji.south = -20.0;
+  fiji.north = -15.0;
+  fiji.west = 175.0;
+  fiji.east = -175.0;
+  EXPECT_TRUE(fiji.Overlaps(-90.0, -180.0, 90.0, 180.0));
+  EXPECT_TRUE(fiji.Overlaps(-18.0, 170.0, -17.0, 176.0));
+  EXPECT_TRUE(fiji.Overlaps(-18.0, -176.0, -17.0, -170.0));
+  EXPECT_FALSE(fiji.Overlaps(-18.0, -170.0, -17.0, 170.0));
+  EXPECT_FALSE(fiji.Overlaps(0.0, 170.0, 10.0, 180.0));
+
+  tile_map::ViewBounds texas;
+  texas.south = 29.0;
+  texas.north = 30.0;
+  texas.west = -99.0;
+  texas.east = -98.0;
+  EXPECT_TRUE(texas.Overlaps(20.0, -120.0, 50.0, -60.0));
+  EXPECT_FALSE(texas.Overlaps(20.0, 100.0, 50.0, 180.0));
 }
 
 TEST(Terrain, NoTilesAroundAPointThatIsNotFinite)

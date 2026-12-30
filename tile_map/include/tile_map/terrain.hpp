@@ -84,10 +84,15 @@ constexpr double MAX_LATITUDE = 85.0511;
 /// Latitude of the north edge of tile row y (fractional rows are allowed).
 double TileRowLatitude(int32_t level, double y);
 
+/// The column at `level` that `x` columns east of 180 degrees longitude is.
+/// The map continues past its last column with the first one.
+int64_t WrapColumn(int32_t level, int64_t x);
+
 /**
  * The web mercator tiles at `level` within `radius` meters of a point, row by
  * row from the north west, or none if there would be more than `max_tiles` or
- * the point or radius isn't finite.
+ * the point or radius isn't finite.  If they cross 180 degrees longitude, the
+ * columns after the last one start again from 0.
  */
 std::vector<std::pair<int64_t, int64_t>> TilesAround(
   int32_t level, double latitude, double longitude, double radius, size_t max_tiles);

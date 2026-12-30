@@ -115,8 +115,7 @@ QString BingSource::GetAttribution(const ViewBounds & view) const
   for (const ImageryProvider & provider : providers_) {
     for (const CoverageArea & area : provider.coverage_areas) {
       if (view.level >= area.zoom_min && view.level <= area.zoom_max &&
-        view.south <= area.north && view.north >= area.south &&
-        view.west <= area.east && view.east >= area.west)
+        view.Overlaps(area.south, area.west, area.north, area.east))
       {
         if (!credits.contains(provider.attribution)) {
           credits.append(provider.attribution);
