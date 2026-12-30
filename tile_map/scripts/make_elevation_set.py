@@ -177,6 +177,8 @@ EARTH_CIRCUMFERENCE = 40075016.685578488
 MERCATOR_HALF_WIDTH = EARTH_CIRCUMFERENCE / 2.0
 METERS_PER_DEGREE = EARTH_CIRCUMFERENCE / 360.0
 UTM_BANDS = 'CDEFGHJKLMNPQRSTUVWX'
+# Longitude and latitude, with longitudes from 0 to 360 degrees.
+WGS84_PAST_180 = '+proj=longlat +datum=WGS84 +lon_wrap=180'
 
 # Meters in one unit of height, by the names GDAL reports.
 HEIGHT_UNITS = {
@@ -557,6 +559,37 @@ def height_scale(datasets, units):
     return scales.pop() if scales else 1.0
 
 
+def longitude_near(longitude, other):
+    """Return `longitude`, moved by whole turns to within 180 degrees of `other`."""
+    return other + math.remainder(longitude - other, 360.0)
+
+
+def locate(dataset, points):
+    """
+    Longitudes and latitudes of points in a file, given as fractions of its width and height.
+
+    Leaves out points that have none.  Raises ValueError if the file doesn't say
+    where it is.
+    """
+    path = dataset.GetDescription()
+    if not dataset.GetProjection():
+        raise ValueError(f'{path} has no coordinate system; add it with gdal_translate -a_srs')
+    try:
+        transformer = gdal.Transformer(dataset, None, ['DST_SRS=EPSG:4326'])
+        results = [
+            transformer.TransformPoint(0, x * dataset.RasterXSize, y * dataset.RasterYSize)
+            for x, y in points]
+    except RuntimeError:
+        results = []
+    located = [point[:2] for success, point in results
+               if success and math.isfinite(point[0]) and math.isfinite(point[1])]
+    if not located:
+        raise ValueError(
+            f"Can't tell where {path} is: it has no position, or its coordinate system "
+            "can't be converted to longitude and latitude")
+    return located
+
+
 def center_of(bounds=None, datasets=()):
     """
     Latitude and longitude of the middle of the area, for picking a UTM zone.
@@ -566,18 +599,41 @@ def center_of(bounds=None, datasets=()):
     if bounds is not None:
         south, west, north, east = bounds
         return 0.5 * (south + north), 0.5 * (west + east)
-    path = datasets[0].GetDescription()
-    if not datasets[0].GetProjection():
-        raise ValueError(f'{path} has no coordinate system; add it with gdal_translate -a_srs')
-    try:
-        corners = gdal.Info(datasets[0], format='json')['wgs84Extent']['coordinates'][0]
-    except (KeyError, RuntimeError) as error:
-        raise ValueError(
-            f"Can't tell where {path} is: it has no position, or its coordinate system "
-            "can't be converted to longitude and latitude") from error
-    lon, lat = corners[0]
-    lon2, lat2 = corners[2]
-    return 0.5 * (lat + lat2), 0.5 * (lon + lon2)
+    longitude, latitude = locate(datasets[0], [(0.5, 0.5)])[0]
+    return latitude, longitude_near(longitude, 0.0)
+
+
+def fits_better_past_180(datasets):
+    """
+    Whether the files make a narrower set with longitudes from 0 to 360 degrees.
+
+    That is so if a file crosses 180 degrees, or if they are on both sides of it.
+    Raises ValueError if a file doesn't say where it is.
+    """
+    # Go back and forth across each file in steps too short to jump over half
+    # the Earth, so that its longitudes can be followed past 180 degrees.
+    steps = 20
+    path = [((steps - i if j % 2 else i) / steps, j / steps)
+            for j in range(steps + 1) for i in range(steps + 1)]
+    as_given = []
+    followed = []
+    for dataset in datasets:
+        if not dataset.GetProjection():
+            # Its coordinates are taken as they are, so it can't be moved.
+            return False
+        longitudes = [longitude for longitude, _ in locate(dataset, path)]
+        as_given.append((min(longitudes), max(longitudes)))
+        for i in range(1, len(longitudes)):
+            longitudes[i] = longitude_near(longitudes[i], longitudes[i - 1])
+        west, east = min(longitudes), max(longitudes)
+        turns = 360.0 * math.floor(west / 360.0)
+        followed.append((west - turns, east - turns))
+
+    def width(ranges):
+        return max(east for _, east in ranges) - min(west for west, _ in ranges)
+
+    return (max(east for _, east in followed) <= 360.0 and
+            width(followed) < width(as_given) - 1e-6)
 
 
 def describe(heights, transform, keys, written, size, output, name):
@@ -775,10 +831,13 @@ def main(argv=None):
             datasets = [open_file(path) for path in args.files]
             scale = height_scale(datasets, args.units)
             latitude, longitude = center_of(args.bounds, datasets)
+            srs, keys = target_projection(args.projection, latitude, longitude)
+            if (args.projection == 'wgs84' and args.bounds is None and
+                    fits_better_past_180(datasets)):
+                srs = WGS84_PAST_180
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
-        srs, keys = target_projection(args.projection, latitude, longitude)
         resolution = None
         if args.resolution:
             resolution = pixel_size(args.projection, args.resolution, latitude)
