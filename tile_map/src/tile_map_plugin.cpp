@@ -698,6 +698,7 @@ void TileMapPlugin::SelectSource(const QString & source)
 
   // Switching sources discards whatever was typed but not saved.
   dirty_ = false;
+  missing_source_.clear();
   tile_error_.clear();
   tile_error_time_ = 0;
 
@@ -807,6 +808,13 @@ void TileMapPlugin::UpdateStatus()
   const std::shared_ptr<TileSource> source = CurrentSource();
   if (!source) {
     PrintWarning("Enter a tile URL and click Save to create this source");
+    return;
+  }
+
+  if (!missing_source_.empty()) {
+    PrintWarning(
+      "There is no tile source named \"" + missing_source_ + "\"; showing " +
+      ui_.source_combo->currentText().toStdString() + " instead");
     return;
   }
 
@@ -1397,7 +1405,12 @@ void TileMapPlugin::LoadConfig(const YAML::Node & node, const std::string &)
       ui_.source_combo->setCurrentIndex(index);
     }
 
-    SelectSource(QString::fromStdString(*source));
+    SelectSource(ui_.source_combo->currentText());
+    if (index < 0) {
+      // Such as a custom source that was skipped above.
+      missing_source_ = *source;
+      UpdateStatus();
+    }
   }
 
   const YAML::Node render_25d = node[RENDER_25D_KEY];
@@ -1529,7 +1542,8 @@ void TileMapPlugin::SaveConfig(YAML::Emitter & emitter, const std::string &)
     emitter << YAML::Key << STADIA_API_KEY << YAML::Value << stadia_key;
   }
 
-  std::string combo_str = TrimString(ui_.source_combo->currentText().toStdString());
+  const std::string combo_str = missing_source_.empty() ?
+    TrimString(ui_.source_combo->currentText().toStdString()) : missing_source_;
   emitter << YAML::Key << SOURCE_KEY << YAML::Value << combo_str;
 
   emitter << YAML::Key << RENDER_25D_KEY << YAML::Value << YAML::BeginMap;
