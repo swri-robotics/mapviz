@@ -6,6 +6,8 @@ details: |
 
   Heights are measured in the robot's root-link frame from the lowest point of the model, so the model rests on the ground; the root link's height in the map frame is ignored. The model is drawn in its URDF default pose; joint states are not applied.
 
+  **Meshes.** Mesh files are drawn as in RViz: positions, rotations and scales inside a file, and the unit that a Collada (`.dae`) file gives, are applied before the URDF's own `scale`. The up axis of a Collada file is ignored. Earlier versions ignored all of these; if a robot is now drawn at the wrong size, check for a `scale` in its URDF that made up for that.
+
   Put the Robot Model after the Tile Map in the display list. The Tile Map's imagery is drawn flat and covers anything drawn before it. Drawn after it, the robot is hidden by buildings and trees in front of it and covers those behind it. When *Alpha* is below 1, only the model's top surface is blended over the map.
 image: "robot_model_25d.png"
 parameters:

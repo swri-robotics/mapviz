@@ -56,6 +56,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -590,6 +591,162 @@ TEST_F(RobotModelPluginTest, MirroredMeshesFaceTheRightWay)
       EXPECT_FLOAT_EQ(std::abs(face.verts[i].x()), face.uvs[i][0]);
       EXPECT_FLOAT_EQ(1.0 - std::abs(face.verts[i].y()), face.uvs[i][1]);
     }
+  }
+}
+
+namespace
+{
+/// A Collada file with the triangle (0, 0, 0), (1, 0, 0), (0, 1, 0), which faces
+/// up, and @p nodes, which can use it as "#t".
+std::string TriangleDae(
+  const std::string & nodes, const std::string & unit = "1", const std::string & up = "Z_UP")
+{
+  return
+    "<?xml version='1.0' encoding='utf-8'?>"
+    "<COLLADA xmlns='http://www.collada.org/2005/11/COLLADASchema' version='1.4.1'>"
+    "<asset><unit name='unit' meter='" + unit + "'/><up_axis>" + up + "</up_axis></asset>"
+    "<library_geometries><geometry id='t' name='t'><mesh>"
+    "<source id='p'><float_array id='pa' count='9'>0 0 0 1 0 0 0 1 0</float_array>"
+    "<technique_common><accessor source='#pa' count='3' stride='3'>"
+    "<param name='X' type='float'/><param name='Y' type='float'/><param name='Z' type='float'/>"
+    "</accessor></technique_common></source>"
+    "<vertices id='v'><input semantic='POSITION' source='#p'/></vertices>"
+    "<triangles count='1'><input semantic='VERTEX' source='#v' offset='0'/><p>0 1 2</p>"
+    "</triangles></mesh></geometry></library_geometries>"
+    "<library_visual_scenes><visual_scene id='s'>" + nodes + "</visual_scene>"
+    "</library_visual_scenes><scene><instance_visual_scene url='#s'/></scene></COLLADA>";
+}
+
+const char kUseTriangle[] = "<instance_geometry url='#t'/>";
+
+using Triangle = std::vector<tf2::Vector3>;
+
+/// Checks the corners of a face, starting from any of them.
+void ExpectCorners(
+  const Triangle & expected, const mapviz_plugins::RobotModelPlugin::LinkGeometry::MeshFace & face)
+{
+  size_t first = 0;
+  while (first < 2 && expected[0].distance(face.verts[first]) > 1e-4) {
+    ++first;
+  }
+  for (size_t i = 0; i < 3; ++i) {
+    const tf2::Vector3 & corner = face.verts[(first + i) % 3];
+    EXPECT_NEAR(0.0, expected[i].distance(corner), 1e-4)
+      << "corner " << i << ": " << corner.x() << ", " << corner.y() << ", " << corner.z();
+  }
+}
+}  // namespace
+
+TEST_F(RobotModelPluginTest, AppliesTheTransformsInsideAMeshFile)
+{
+  // Mesh files can place, turn and scale their parts and give a unit.  All of
+  // that was ignored (#1295).
+  struct Case
+  {
+    std::string name;
+    std::string dae;
+    std::vector<Triangle> expected;
+  };
+  const std::string use = kUseTriangle;
+  const std::vector<Case> cases = {
+    {"plain", TriangleDae("<node>" + use + "</node>"), {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}},
+    {"moved", TriangleDae("<node><translate>10 0 2</translate>" + use + "</node>"),
+      {{{10, 0, 2}, {11, 0, 2}, {10, 1, 2}}}},
+    {"scaled", TriangleDae("<node><scale>0.1 0.2 1</scale>" + use + "</node>"),
+      {{{0, 0, 0}, {0.1, 0, 0}, {0, 0.2, 0}}}},
+    {"turned", TriangleDae("<node><rotate>0 0 1 90</rotate>" + use + "</node>"),
+      {{{0, 0, 0}, {0, 1, 0}, {-1, 0, 0}}}},
+    {"in centimeters",
+      TriangleDae("<node><translate>300 0 0</translate>" + use + "</node>", "0.01"),
+      {{{3, 0, 0}, {3.01, 0, 0}, {3, 0.01, 0}}}},
+    // The outer node applies last.
+    {"nested", TriangleDae(
+        "<node><translate>1 0 0</translate><node><rotate>0 0 1 90</rotate>"
+        "<translate>5 0 0</translate>" + use + "</node></node>"),
+      {{{1, 5, 0}, {1, 6, 0}, {0, 5, 0}}}},
+    {"used twice", TriangleDae(
+        "<node><translate>10 0 0</translate>" + use + "</node>"
+        "<node><translate>20 0 0</translate>" + use + "</node>"),
+      {{{10, 0, 0}, {11, 0, 0}, {10, 1, 0}}, {{20, 0, 0}, {21, 0, 0}, {20, 1, 0}}}},
+    // RViz doesn't turn these upright either.
+    {"y up", TriangleDae("<node>" + use + "</node>", "1", "Y_UP"),
+      {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}},
+  };
+  const MeshFolder folder;
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.name);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, MeshUrdf(folder.Write("mesh.dae", c.dae)));
+    const auto geometries = Geometries(plugin);
+    ASSERT_EQ(1u, geometries.size());
+    ASSERT_EQ(c.expected.size(), geometries[0].mesh_faces.size());
+    for (size_t i = 0; i < c.expected.size(); ++i) {
+      const auto & face = geometries[0].mesh_faces[i];
+      ExpectCorners(c.expected[i], face);
+      EXPECT_TRUE(face.faces_up);
+      EXPECT_FLOAT_EQ(1.0f, face.brightness[0]);
+    }
+  }
+}
+
+TEST_F(RobotModelPluginTest, ScalesAndPlacesAMeshAfterItsOwnTransforms)
+{
+  const MeshFolder folder;
+  const std::string mesh = folder.Write(
+    "mesh.dae", TriangleDae(
+      "<node><translate>10 0 0</translate><rotate>0 0 1 90</rotate>" +
+      std::string(kUseTriangle) + "</node>"));
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(
+    plugin,
+    "<robot name='mesh'><link name='base_link'><visual><origin xyz='0 0 5'/><geometry>"
+    "<mesh filename='file://" + mesh + "' scale='2 3 1'/></geometry></visual></link></robot>");
+  const auto geometries = Geometries(plugin);
+  ASSERT_EQ(1u, geometries.size());
+  ASSERT_EQ(1u, geometries[0].mesh_faces.size());
+  ExpectCorners({{20, 0, 5}, {20, 3, 5}, {18, 0, 5}}, geometries[0].mesh_faces[0]);
+}
+
+TEST_F(RobotModelPluginTest, PartsMirroredInsideAMeshFileFaceTheRightWay)
+{
+  // A part can be mirrored by its file, the URDF, or both, which cancels out.
+  const MeshFolder folder;
+  const std::vector<std::tuple<std::string, std::string, bool>> scales = {
+    {"-1 1 1", "1 1 1", true}, {"-1 1 1", "-1 1 1", true}, {"-1 1 1", "1 -1 1", true},
+    {"1 1 1", "-1 1 1", true}, {"1 1 -1", "1 1 1", false}, {"1 1 -1", "-1 1 1", false},
+    {"1 1 -1", "1 1 -1", true}, {"0.001 0.001 -0.001", "1 1 1", false}};
+  for (const auto & [in_file, in_urdf, faces_up] : scales) {
+    SCOPED_TRACE(in_file + " in the file, " + in_urdf + " in the URDF");
+    const std::string mesh = folder.Write(
+      "mesh.dae", TriangleDae("<node><scale>" + in_file + "</scale>" + kUseTriangle + "</node>"));
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, MeshUrdf(mesh, in_urdf));
+    const auto geometries = Geometries(plugin);
+    ASSERT_EQ(1u, geometries.size());
+    ASSERT_EQ(1u, geometries[0].mesh_faces.size());
+    EXPECT_EQ(faces_up, geometries[0].mesh_faces[0].faces_up);
+    EXPECT_FLOAT_EQ(faces_up ? 1.0f : 0.35f, geometries[0].mesh_faces[0].brightness[0]);
+  }
+}
+
+TEST_F(RobotModelPluginTest, ShadesPartsByTheirSlopeAfterTheTransforms)
+{
+  // Turned by 60 degrees, and squashed to a tenth of its height by the URDF, the
+  // triangle is almost level.
+  const MeshFolder folder;
+  const std::string mesh = folder.Write(
+    "mesh.dae", TriangleDae(
+      "<node><rotate>1 0 0 60</rotate>" + std::string(kUseTriangle) + "</node>"));
+  const std::vector<std::pair<std::string, double>> scales = {
+    {"1 1 1", 0.5}, {"1 1 0.1", std::cos(std::atan(0.1 * std::tan(M_PI / 3.0)))}};
+  for (const auto & [scale, up] : scales) {
+    SCOPED_TRACE(scale);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, MeshUrdf(mesh, scale));
+    const auto geometries = Geometries(plugin);
+    ASSERT_EQ(1u, geometries.size());
+    ASSERT_EQ(1u, geometries[0].mesh_faces.size());
+    EXPECT_NEAR(0.35 + 0.65 * up, geometries[0].mesh_faces[0].brightness[0], 1e-4);
   }
 }
 

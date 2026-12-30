@@ -54,8 +54,10 @@
 #include "assimp/color4.h"
 #include "assimp/config.h"
 #include "assimp/material.h"
+#include "assimp/matrix4x4.h"
 #include "assimp/mesh.h"
 #include "assimp/types.h"
+#include "assimp/vector3.h"
 #include <mapviz/lean_25d.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/status_label.hpp>
@@ -200,6 +202,41 @@ std::shared_ptr<RobotModelPlugin::TextureData> LoadTexture(const std::string & p
   return texture;
 }
 
+/// A mesh of a file, in one of the places where the file puts it.
+struct MeshPart
+{
+  const aiMesh * mesh;
+  /// From the mesh to the file's own frame.  This can scale and shear too.
+  tf2::Transform file_T_mesh;
+};
+
+/// The meshes that the nodes of @p scene use, in the order of the nodes.  A mesh
+/// that several nodes use is there once for each of them.
+std::vector<MeshPart> MeshParts(const aiScene & scene)
+{
+  std::vector<MeshPart> parts;
+  std::vector<std::pair<const aiNode *, tf2::Transform>> nodes;
+  if (scene.mRootNode) {
+    nodes.emplace_back(scene.mRootNode, tf2::Transform::getIdentity());
+  }
+  while (!nodes.empty()) {
+    const auto [node, file_T_parent] = nodes.back();
+    nodes.pop_back();
+    const aiMatrix4x4 & m = node->mTransformation;
+    const tf2::Transform file_T_node = file_T_parent * tf2::Transform(
+      tf2::Matrix3x3(m.a1, m.a2, m.a3, m.b1, m.b2, m.b3, m.c1, m.c2, m.c3),
+      tf2::Vector3(m.a4, m.b4, m.c4));
+    for (unsigned i = 0; i < node->mNumMeshes; ++i) {
+      parts.push_back({scene.mMeshes[node->mMeshes[i]], file_T_node});
+    }
+    // The last one added is next.
+    for (unsigned i = node->mNumChildren; i > 0; --i) {
+      nodes.emplace_back(node->mChildren[i - 1], file_T_node);
+    }
+  }
+  return parts;
+}
+
 LoadedMesh loadMesh(
   const std::string & filename,
   const urdf::Vector3 & mesh_scale,
@@ -227,6 +264,8 @@ LoadedMesh loadMesh(
   // leaving flat per-triangle shading visible on curved surfaces in 2D view.
   importer.SetPropertyInteger(AI_CONFIG_PP_RVC_FLAGS, aiComponent_NORMALS);
   importer.SetPropertyFloat(AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE, 60.0f);
+  // Assimp would turn Collada files whose up axis isn't z.  RViz doesn't.
+  importer.SetPropertyBool(AI_CONFIG_IMPORT_COLLADA_IGNORE_UP_DIRECTION, true);
   const aiScene * scene = importer.ReadFile(
     path, aiProcess_RemoveComponent | aiProcess_Triangulate |
     aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals |
@@ -237,6 +276,7 @@ LoadedMesh loadMesh(
   struct SubmeshInfo
   {
     unsigned int vert_base;
+    bool mirrored;
     std::vector<std::array<unsigned int, 3>> tris;
     QColor color;
     std::optional<size_t> texture;         // index into LoadedMesh::textures
@@ -250,10 +290,25 @@ LoadedMesh loadMesh(
   // The index of each texture file already read, or none if it couldn't be.
   std::unordered_map<std::string, std::optional<size_t>> texture_indices;
 
-  for (unsigned m = 0; m < scene->mNumMeshes; ++m) {
-    const aiMesh * mesh = scene->mMeshes[m];
+  const tf2::Transform root_T_file = transform * tf2::Transform(
+    tf2::Matrix3x3(
+      mesh_scale.x, 0.0, 0.0,
+      0.0, mesh_scale.y, 0.0,
+      0.0, 0.0, mesh_scale.z));
+
+  for (const auto & [mesh, file_T_mesh] : MeshParts(*scene)) {
+    const tf2::Transform root_T_mesh = root_T_file * file_T_mesh;
     SubmeshInfo si;
     si.vert_base = static_cast<unsigned int>(all_verts.size());
+    // Mirroring a mesh turns its triangles around, so that they would face
+    // inward.
+    si.mirrored = root_T_mesh.getBasis().determinant() < 0.0;
+    // Normals take the inverse transpose, to handle scales that differ between
+    // the axes.  This is that without its length, which they don't need, so it
+    // also works if a scale is 0.
+    const tf2::Matrix3x3 normal_matrix =
+      root_T_mesh.getBasis().adjoint().transpose().scaled(
+      si.mirrored ? tf2::Vector3(-1.0, -1.0, -1.0) : tf2::Vector3(1.0, 1.0, 1.0));
 
     if (mesh->mMaterialIndex < scene->mNumMaterials) {
       const aiMaterial * mat = scene->mMaterials[mesh->mMaterialIndex];
@@ -294,23 +349,17 @@ LoadedMesh loadMesh(
     }
 
     for (unsigned v = 0; v < mesh->mNumVertices; ++v) {
-      const tf2::Vector3 vw = transform * tf2::Vector3(
-        mesh->mVertices[v].x * mesh_scale.x,
-        mesh->mVertices[v].y * mesh_scale.y,
-        mesh->mVertices[v].z * mesh_scale.z);
-      all_verts.push_back(vw);
+      const aiVector3D & vertex = mesh->mVertices[v];
+      all_verts.push_back(root_T_mesh * tf2::Vector3(vertex.x, vertex.y, vertex.z));
 
-      // Transform normal via inverse-transpose to handle non-uniform scale:
-      // divide each component by its scale factor, rotate, then re-normalize.
       tf2::Vector3 nw(0.0, 0.0, 1.0);
       if (mesh->HasNormals()) {
-        const tf2::Vector3 n_scaled(
-          mesh->mNormals[v].x / mesh_scale.x,
-          mesh->mNormals[v].y / mesh_scale.y,
-          mesh->mNormals[v].z / mesh_scale.z);
-        const tf2::Vector3 n_rot = transform.getBasis() * n_scaled;
-        const double len = n_rot.length();
-        nw = (len > 1e-10) ? n_rot / len : tf2::Vector3(0.0, 0.0, 1.0);
+        const aiVector3D & normal = mesh->mNormals[v];
+        const tf2::Vector3 n = normal_matrix * tf2::Vector3(normal.x, normal.y, normal.z);
+        const double len = n.length();
+        if (len > 0.0) {
+          nw = n / len;
+        }
       }
       all_normals.push_back(nw);
     }
@@ -333,10 +382,6 @@ LoadedMesh loadMesh(
       return 0.35f + 0.65f * static_cast<float>(std::max(0.0, n.z()));
     };
 
-  // Mirroring a mesh, with a negative scale, turns its triangles around, so
-  // that they would face inward.  Swapping two corners turns them back.
-  const bool mirrored = mesh_scale.x * mesh_scale.y * mesh_scale.z < 0.0;
-
   // The color of parts that don't have one.
   QColor base_color;
   for (const auto & si : submeshes) {
@@ -345,7 +390,8 @@ LoadedMesh loadMesh(
 
   for (const auto & si : submeshes) {
     for (auto tri : si.tris) {
-      if (mirrored) {std::swap(tri[1], tri[2]);}
+      // Swapping two corners turns a mirrored triangle back around.
+      if (si.mirrored) {std::swap(tri[1], tri[2]);}
       const tf2::Vector3 & v0 = all_verts[tri[0]];
       const tf2::Vector3 & v1 = all_verts[tri[1]];
       const tf2::Vector3 & v2 = all_verts[tri[2]];
