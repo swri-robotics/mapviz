@@ -35,6 +35,7 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWidget>
 
 #include <string>
 #include <vector>
@@ -56,6 +57,14 @@ void StartRos(const std::string & image_path)
   const std::string parameter = "image_path:=" + image_path;
   const std::vector<const char *> args = {"test", "--ros-args", "-p", parameter.c_str()};
   rclcpp::init(static_cast<int>(args.size()), args.data());
+}
+
+/// Shows the window without its map.  These tests don't need it, and Qt leaks
+/// memory for a widget that uses OpenGL, whether that works here or not.
+void Show(MultiresViewNode & window)
+{
+  window.centralWidget()->hide();
+  window.show();
 }
 
 /// Runs the event loop until the last window closes, as the program does.  False
@@ -83,7 +92,7 @@ TEST(MultiresViewNode, ClosesWhenRosShutsDown)
   const TileSetOnDisk on_disk(256, 256);
   StartRos(on_disk.GeoFile());
   MultiresViewNode window;
-  window.show();
+  Show(window);
   ASSERT_TRUE(window.isVisible());
   EXPECT_EQ(nullptr, window.findChild<QMessageBox *>());
 
@@ -105,7 +114,7 @@ TEST(MultiresViewNode, ClosesWhileItSaysThatTheTilesFailedToLoad)
   StartRos(path.toStdString());
   MultiresViewNode window;
   // This used to return only once someone had closed the message.
-  window.show();
+  Show(window);
   const auto * box = window.findChild<QMessageBox *>();
   ASSERT_NE(nullptr, box);
   EXPECT_TRUE(box->isVisible());
@@ -121,7 +130,7 @@ TEST(MultiresViewNode, StillClosesByHand)
   StartRos(on_disk.GeoFile());
   {
     MultiresViewNode window;
-    window.show();
+    Show(window);
     QTimer::singleShot(200, &window, &MultiresViewNode::close);
     EXPECT_TRUE(EndsByItself());
     EXPECT_TRUE(rclcpp::ok());
