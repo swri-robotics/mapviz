@@ -154,6 +154,7 @@ void BingSource::SetApiKey(const QString & api_key)
   subdomains_.clear();
   providers_.clear();
   logo_ = QImage();
+  error_.clear();
   // Until the new metadata arrives there is no tile URL to make tiles
   // from, and tiles made without one would be kept.
   is_ready_ = false;
@@ -210,13 +211,19 @@ void BingSource::ReplyFinished(QNetworkReply * reply)
   if (reply->error() != QNetworkReply::NoError &&
     !reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid())
   {
-    Q_EMIT ErrorMessage(
+    Fail(
       "Unable to reach Bing for the imagery metadata: " +
       HideKeys(reply->errorString()).toStdString());
     return;
   }
 
   HandleMetadata(reply->readAll());
+}
+
+void BingSource::Fail(const std::string & message)
+{
+  error_ = message;
+  Q_EMIT ErrorMessage(message);
 }
 
 void BingSource::HandleMetadata(const QByteArray & reply)
@@ -227,18 +234,18 @@ void BingSource::HandleMetadata(const QByteArray & reply)
     !root.isMember(BING_STATUS_CODE_KEY))
   {
     // Otherwise the missing status code reads as 0.
-    Q_EMIT ErrorMessage("Bing's imagery metadata couldn't be read.");
+    Fail("Bing's imagery metadata couldn't be read.");
     return;
   }
 
   int status = root[BING_STATUS_CODE_KEY].asInt();
   if (status != 200) {
-    Q_EMIT ErrorMessage("Bing authorization error: " + std::to_string(status));
+    Fail("Bing authorization error: " + std::to_string(status));
   } else {
     if (!root[BING_RESOURCE_SET_KEY].isArray() ||
       root[BING_RESOURCE_SET_KEY].empty())
     {
-      Q_EMIT ErrorMessage("No Bing resource sets found.");
+      Fail("No Bing resource sets found.");
       return;
     }
     Json::Value firstResourceSet = root[BING_RESOURCE_SET_KEY][0];
@@ -246,7 +253,7 @@ void BingSource::HandleMetadata(const QByteArray & reply)
     if (!firstResourceSet[BING_RESOURCE_KEY].isArray() ||
       firstResourceSet[BING_RESOURCE_KEY].empty())
     {
-      Q_EMIT ErrorMessage("No Bing resources found.");
+      Fail("No Bing resources found.");
       return;
     }
 
@@ -255,7 +262,7 @@ void BingSource::HandleMetadata(const QByteArray & reply)
     std::string image_url = first_resource[BING_IMAGE_URL_KEY].asString();
 
     if (image_url.empty()) {
-      Q_EMIT ErrorMessage("No Bing image URL found.");
+      Fail("No Bing image URL found.");
       return;
     }
 

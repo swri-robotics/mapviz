@@ -33,6 +33,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMessageBox>
+#include <QNetworkProxy>
 #include <QObject>
 #include <QOpenGLWidget>
 #include <QPainter>
@@ -457,6 +458,34 @@ TEST(TileMapStatus, AsksForABingKey)
   EXPECT_EQ("Enter a Bing API key and click Save", status->text().toStdString());
   plugin.LoadConfigPlugin(YAML::Load("source: Carto"), "");
   EXPECT_EQ("OK", status->text().toStdString());
+}
+
+TEST(TileMapStatus, KeepsShowingABingError)
+{
+  // The next frame replaced it with "OK", though the map was blank (#1303).
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  auto * status = plugin.GetConfigWidget(nullptr)->findChild<QLabel *>(QString("status"));
+  ASSERT_NE(nullptr, status);
+  const auto text = [status]() {return status->text().toStdString();};
+
+  // Nothing listens at this proxy, so Bing can't be reached.
+  QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 9));
+  plugin.LoadConfigPlugin(
+    YAML::Load("{source: Bing Maps (terrain), bing_api_key: secret}"), "");
+  EXPECT_EQ("Waiting for Bing", text());
+  for (int i = 0; i < 1000 && text() == "Waiting for Bing"; i++) {
+    QApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  const std::string error = text();
+  EXPECT_EQ(0u, error.find("Unable to reach Bing")) << error;
+  EXPECT_EQ(std::string::npos, error.find("secret")) << error;
+
+  // Selecting the source again updates the status, as each frame does.
+  plugin.LoadConfigPlugin(YAML::Load("source: Bing Maps (terrain)"), "");
+  EXPECT_EQ(error, text());
+  QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
 }
 
 TEST(TileMapStatus, DoesNotShowApiKeys)
