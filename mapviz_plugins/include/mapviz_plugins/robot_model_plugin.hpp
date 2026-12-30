@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -83,11 +84,11 @@ public:
       std::array<tf2::Vector3, 3> verts;       // root_link frame
       std::array<float, 3> brightness;         // per-vertex Lambert [0,1]
       std::array<std::array<float, 2>, 3> uvs;  // per-vertex UV (u, v); v=0 is image top
-      bool use_texture{false};
+      std::optional<size_t> texture;  // index into textures; none for a flat color
       // Whether it faces up, seen from straight above (counterclockwise when
       // projected onto the ground).  The top-down view draws only these.
       bool faces_up{true};
-      QColor color;  // flat color when !use_texture; tint when use_texture
+      QColor color;  // flat color, used without a texture
     };
 
     // Common:
@@ -96,7 +97,7 @@ public:
 
     // Mesh-only:
     std::vector<MeshFace> mesh_faces;
-    std::shared_ptr<TextureData> texture_data;  // null if no texture
+    std::vector<std::shared_ptr<TextureData>> textures;  // each part can have its own
   };
 
   /// One corner of a triangle drawn in 2.5D: position in the root-link frame,
