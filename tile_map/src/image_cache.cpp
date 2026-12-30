@@ -30,6 +30,8 @@
 
 #include <QAbstractNetworkCache>
 #include <QByteArray>
+#include <QChar>
+#include <QFileInfo>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
@@ -41,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <tile_map/hide_keys.hpp>
@@ -51,6 +54,22 @@ namespace
 {
 /// The request attribute holding the URI a tile was requested with.
 const QNetworkRequest::Attribute kTileUriAttribute = QNetworkRequest::User;
+
+/// What the URI of a tile on disk starts with, followed by an absolute path.
+constexpr std::string_view kFileScheme = "file://";
+
+/// The file that a file:// URI is for.  Its path can be escaped, as in
+/// "my%20tiles", or not, in which case it can have characters such as # and %
+/// that mean something else in a URL.  So a file named just as written goes
+/// first.
+QString LocalPath(const QString & uri)
+{
+  const QString path = uri.mid(static_cast<int>(kFileScheme.size()));
+  if (path.contains('%') && !QFileInfo::exists(path)) {
+    return QUrl::fromPercentEncoding(path.toUtf8());
+  }
+  return path;
+}
 }  // namespace
 
 bool ComparePriority(const ImagePtr left, const ImagePtr right)
@@ -445,9 +464,8 @@ void CacheThread::run()
           // Read and decode the file without holding up GetImage() and
           // ProcessReply(), which wait on this mutex.
           image_cache_->unprocessed_mutex_.unlock();
-          const QString filepath = QString(uri).replace(QString("file:///"), QString("/"));
           auto decoded = std::make_shared<QImage>();
-          const bool loaded = decoded->load(filepath);
+          const bool loaded = decoded->load(LocalPath(uri));
           image_cache_->unprocessed_mutex_.lock();
 
           if (loaded) {
