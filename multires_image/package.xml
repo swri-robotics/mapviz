@@ -41,8 +41,11 @@
   <exec_depend>swri_transform_util</exec_depend>
   <exec_depend>tf2</exec_depend>
 
-  <!-- Runtime dependencies of the mapviz_tile_loader node. -->
+  <!-- Runtime dependencies of the mapviz_tile_loader node and its launch file. -->
+  <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>gps_msgs</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
   <exec_depend>mapviz_interfaces</exec_depend>
   <exec_depend>marti_common_msgs</exec_depend>
   <exec_depend>python3-pyproj</exec_depend>
