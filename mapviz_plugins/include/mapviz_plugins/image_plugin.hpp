@@ -153,7 +153,9 @@ private:
   image_transport::Subscriber image_sub_;
   bool has_message_;
 
+  /// The last image, before it is rotated.
   cv_bridge::CvImagePtr cv_image_;
+  cv::Mat rotated_image_;
   cv::Mat scaled_image_;
   ImageOverlay overlay_;
 
@@ -162,6 +164,10 @@ private:
 
   /// The size to draw the image at, in pixels, within LimitDrawnSize().
   cv::Size2d DrawnSize() const;
+  /// Rotates the last image, which also changes its aspect ratio.
+  void RotateImage();
+  /// Shows the height that the width gives, if the aspect ratio is kept.
+  void UpdateHeight();
   void ScaleImage(double width, double height);
 
   std::string AnchorToString(Anchor anchor);

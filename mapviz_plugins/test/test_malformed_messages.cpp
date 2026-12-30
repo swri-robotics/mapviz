@@ -27,8 +27,10 @@
 // *****************************************************************************
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QOpenGLWidget>
 #include <QRect>
@@ -77,6 +79,7 @@
 #include <mapviz_plugins/path_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "ui_image_config.h"  // NOLINT(build/include_subdir)
 #include "ui_laserscan_config.h"  // NOLINT(build/include_subdir)
 #include "ui_occupancy_grid_config.h"  // NOLINT(build/include_subdir)
 #include "ui_path_config.h"  // NOLINT(build/include_subdir)
@@ -1456,6 +1459,36 @@ public:
     plugin.canvas_ = nullptr;
     return plugin.scaled_image_.size();
   }
+
+  static void SetCanvas(ImagePlugin & plugin, QOpenGLWidget * canvas) {plugin.canvas_ = canvas;}
+
+  // What the controls do when the user changes them.
+  static void ChooseUnits(ImagePlugin & plugin, const QString & units) {plugin.SetUnits(units);}
+  static void ChooseRotation(ImagePlugin & plugin, const QString & degrees)
+  {
+    plugin.SetRotation(degrees);
+  }
+  static void EnterWidth(ImagePlugin & plugin, double width) {plugin.ui_.width->setValue(width);}
+  static void KeepRatio(ImagePlugin & plugin, bool keep)
+  {
+    plugin.ui_.keep_ratio->setChecked(keep);
+  }
+
+  /// The size shown in the controls, which is also the one used.
+  static cv::Size2d Size(const ImagePlugin & plugin)
+  {
+    EXPECT_DOUBLE_EQ(plugin.ui_.width->value(), plugin.width_);
+    EXPECT_DOUBLE_EQ(plugin.ui_.height->value(), plugin.height_);
+    return {plugin.width_, plugin.height_};
+  }
+
+  /// The blue channel of the image that is drawn, before it is scaled.
+  static cv::Mat Blue(const ImagePlugin & plugin)
+  {
+    cv::Mat blue;
+    cv::extractChannel(plugin.rotated_image_, blue, 0);
+    return blue;
+  }
 };
 }  // namespace mapviz_plugins
 
@@ -1551,6 +1584,120 @@ TEST(ImagePlugin, ScalesToAtLeastOnePixel)
   EXPECT_EQ(
     cv::Size(1, 1),
     ImageFeeder::ScaledSize(plugin, "{units: percent, width: 1, height: 1, keep_ratio: false}"));
+}
+
+/// An image whose blue values are @p blue, row by row.
+sensor_msgs::msg::Image::SharedPtr BlueImage(uint32_t width, const std::vector<uint8_t> & blue)
+{
+  auto image = std::make_shared<sensor_msgs::msg::Image>();
+  image->encoding = sensor_msgs::image_encodings::BGR8;
+  image->width = width;
+  image->height = static_cast<uint32_t>(blue.size()) / width;
+  image->step = 3 * width;
+  for (const uint8_t value : blue) {
+    image->data.insert(image->data.end(), {value, 0, 0});
+  }
+  return image;
+}
+
+TEST(ImagePlugin, ConvertsTheSizeOnlyWhenTheUnitsChange)
+{
+  // Choosing the same units again converted the size again (#1256).
+  using mapviz_plugins::ImageFeeder;
+  QOpenGLWidget canvas;
+  canvas.resize(1000, 500);
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  ImageFeeder::SetCanvas(plugin, &canvas);
+  plugin.LoadConfigPlugin(YAML::Load("{width: 325, height: 240, keep_ratio: false}"), "");
+
+  ImageFeeder::ChooseUnits(plugin, "pixels");
+  EXPECT_EQ(cv::Size2d(325.0, 240.0), ImageFeeder::Size(plugin));
+  ImageFeeder::ChooseUnits(plugin, "percent");
+  EXPECT_EQ(cv::Size2d(32.5, 48.0), ImageFeeder::Size(plugin));
+  ImageFeeder::ChooseUnits(plugin, "percent");
+  EXPECT_EQ(cv::Size2d(32.5, 48.0), ImageFeeder::Size(plugin));
+  // The percentage isn't rounded to a whole number first.
+  ImageFeeder::ChooseUnits(plugin, "pixels");
+  EXPECT_EQ(cv::Size2d(325.0, 240.0), ImageFeeder::Size(plugin));
+  ImageFeeder::SetCanvas(plugin, nullptr);
+}
+
+TEST(ImagePlugin, RotatesTheImageItShows)
+{
+  // A new rotation was only used for the next image (#1256).
+  using mapviz_plugins::ImageFeeder;
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  // Nothing to rotate yet.
+  ImageFeeder::ChooseRotation(plugin, "90");
+  ImageFeeder::ChooseRotation(plugin, "0");
+  plugin.handleImage(BlueImage(3, {1, 2, 3, 4, 5, 6}));
+
+  struct Rotation
+  {
+    const char * degrees;
+    cv::Size size;
+    std::vector<uint8_t> blue;
+  };
+  const std::vector<Rotation> rotations = {
+    {"0", {3, 2}, {1, 2, 3, 4, 5, 6}}, {"180", {3, 2}, {6, 5, 4, 3, 2, 1}},
+    {"90", {2, 3}, {4, 1, 5, 2, 6, 3}}, {"270", {2, 3}, {3, 6, 2, 5, 1, 4}},
+    {"180", {3, 2}, {6, 5, 4, 3, 2, 1}}, {"0", {3, 2}, {1, 2, 3, 4, 5, 6}}};
+  for (const Rotation & rotation : rotations) {
+    SCOPED_TRACE(rotation.degrees);
+    ImageFeeder::ChooseRotation(plugin, rotation.degrees);
+    const cv::Mat shown = ImageFeeder::Blue(plugin);
+    EXPECT_EQ(rotation.size, shown.size());
+    EXPECT_EQ(
+      rotation.blue, std::vector<uint8_t>(shown.begin<uint8_t>(), shown.end<uint8_t>()));
+  }
+
+  // The next image is rotated too, and so is the one shown when a config loads.
+  ImageFeeder::ChooseRotation(plugin, "90");
+  plugin.handleImage(BlueImage(2, {7, 8}));
+  EXPECT_EQ(cv::Size(1, 2), ImageFeeder::Blue(plugin).size());
+  plugin.LoadConfigPlugin(YAML::Load("rotation: 0"), "");
+  EXPECT_EQ(cv::Size(2, 1), ImageFeeder::Blue(plugin).size());
+}
+
+TEST(ImagePlugin, ShowsTheHeightThatKeepsTheRatio)
+{
+  // It was only updated by the next image (#1256).
+  using mapviz_plugins::ImageFeeder;
+  QOpenGLWidget canvas;
+  canvas.resize(1000, 500);
+  ReceivingImagePlugin plugin;
+  plugin.SetNode(*g_node);
+  ImageFeeder::SetCanvas(plugin, &canvas);
+  plugin.LoadConfigPlugin(YAML::Load("{width: 300, height: 170, keep_ratio: true}"), "");
+  // There is no ratio to keep without an image.
+  ImageFeeder::EnterWidth(plugin, 200);
+  EXPECT_EQ(cv::Size2d(200.0, 170.0), ImageFeeder::Size(plugin));
+
+  plugin.handleImage(BlueImage(4, {1, 2, 3, 4, 5, 6, 7, 8}));
+  EXPECT_EQ(cv::Size2d(200.0, 100.0), ImageFeeder::Size(plugin));
+  ImageFeeder::EnterWidth(plugin, 100);
+  EXPECT_EQ(cv::Size2d(100.0, 50.0), ImageFeeder::Size(plugin));
+  ImageFeeder::ChooseRotation(plugin, "90");
+  EXPECT_EQ(cv::Size2d(100.0, 200.0), ImageFeeder::Size(plugin));
+  // The canvas is half as high as it is wide.
+  ImageFeeder::ChooseUnits(plugin, "percent");
+  EXPECT_EQ(cv::Size2d(10.0, 40.0), ImageFeeder::Size(plugin));
+  ImageFeeder::EnterWidth(plugin, 20);
+  EXPECT_EQ(cv::Size2d(20.0, 80.0), ImageFeeder::Size(plugin));
+
+  // Loading a config whose height doesn't fit the ratio.
+  plugin.LoadConfigPlugin(
+    YAML::Load("{units: pixels, width: 60, height: 7, rotation: 0, keep_ratio: true}"), "");
+  EXPECT_EQ(cv::Size2d(60.0, 30.0), ImageFeeder::Size(plugin));
+
+  ImageFeeder::KeepRatio(plugin, false);
+  ImageFeeder::EnterWidth(plugin, 90);
+  EXPECT_EQ(cv::Size2d(90.0, 30.0), ImageFeeder::Size(plugin));
+  ImageFeeder::KeepRatio(plugin, true);
+  EXPECT_EQ(cv::Size2d(90.0, 45.0), ImageFeeder::Size(plugin));
+  ImageFeeder::SetCanvas(plugin, nullptr);
 }
 
 TEST(ImagePlugin, RejectsAnEmptyImage)
