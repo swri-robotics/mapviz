@@ -30,8 +30,10 @@
 
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <tile_map/contour_layer.hpp>
@@ -314,6 +316,21 @@ TEST(ContourLayer, BlockPixelsNoSmallerThanTheScreens)
     EXPECT_GE(cell, scale) << scale;
     EXPECT_LT(cell, 2.0 * scale + 1e-9) << scale;
   }
+}
+
+TEST(ContourLayer, NoBlockForAViewThatIsNotFinite)
+{
+  // The level was worked out from these and converted to an integer (#1250).
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(0, ContourLayer::BlockFor(nan, -98.6, 10.0, 800, 600).columns);
+  EXPECT_EQ(0, ContourLayer::BlockFor(29.45, nan, 10.0, 800, 600).columns);
+  EXPECT_EQ(0, ContourLayer::BlockFor(29.45, -98.6, nan, 800, 600).columns);
+  EXPECT_EQ(0, ContourLayer::BlockFor(29.45, -98.6, infinity, 800, 600).columns);
+  EXPECT_EQ(0, ContourLayer::BlockFor(29.45, -98.6, 0.0, 800, 600).columns);
+
+  // Past the pole, it covers the edge of the map.
+  EXPECT_GT(ContourLayer::BlockFor(-90.0, -98.6, 10.0, 800, 600).columns, 0);
 }
 
 TEST(ContourLayer, BigCanvasDropsToACoarserLevel)

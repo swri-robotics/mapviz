@@ -33,6 +33,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -237,6 +239,54 @@ TEST_F(TileMapViewTest, SubdividedTileCoversExactlyOneTile)
     EXPECT_NEAR(longitude(x + 1), tile.points.back().x(), 1e-9);
     EXPECT_NEAR(latitude(y + 1), tile.points.back().y(), 1e-9);
   }
+}
+
+TEST_F(TileMapViewTest, ShowsTheEdgeOfTheMapPastIt)
+{
+  // The latitude was only limited to the poles, where the projection reaches
+  // infinity, and that was converted to an integer (#1250).
+  TileMapView view;
+  view.SetTileSource(
+    std::make_shared<tile_map::WmtsSource>(
+      "test", "file:///nonexistent/{level}/{x}/{y}.png", true, 20));
+  for (const double scale : {0.5, 1000.0}) {
+    for (const double latitude : {-86.0, -90.0, -120.0, 86.0, 90.0, 120.0}) {
+      SCOPED_TRACE(testing::Message() << latitude << " degrees, " << scale << " m per pixel");
+      int32_t edge_level = -1;
+      int32_t level = -1;
+      int64_t x = -1;
+      int64_t y = -1;
+      view.SetView(std::copysign(85.0511, latitude), 10.0, scale, 800, 600);
+      ASSERT_TRUE(view.GetCenterTile(edge_level, x, y));
+      view.SetView(latitude, 10.0, scale, 800, 600);
+      ASSERT_TRUE(view.GetCenterTile(level, x, y));
+      EXPECT_EQ(edge_level, level);
+      const int64_t rows = int64_t{1} << level;
+      // The southern limit is up to a tile short of the edge when zoomed in.
+      EXPECT_GE(y, latitude > 0.0 ? 0 : rows - 2);
+      EXPECT_LE(y, latitude > 0.0 ? 1 : rows - 1);
+      EXPECT_FALSE(TileUrls(view).empty());
+    }
+  }
+}
+
+TEST_F(TileMapViewTest, IgnoresAViewThatIsNotFinite)
+{
+  TileMapView view;
+  view.SetTileSource(
+    std::make_shared<tile_map::WmtsSource>(
+      "test", "file:///nonexistent/{level}/{x}/{y}.png", true, 20));
+  view.SetView(29.45, -98.61, 0.5, 800, 600);
+  const uint64_t revision = view.TextureRevision();
+
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  view.SetView(nan, -98.61, 0.5, 800, 600);
+  view.SetView(infinity, -98.61, 0.5, 800, 600);
+  view.SetView(29.45, nan, 0.5, 800, 600);
+  view.SetView(29.45, -98.61, nan, 800, 600);
+  view.SetView(29.45, -98.61, 0.0, 800, 600);
+  EXPECT_EQ(revision, view.TextureRevision());
 }
 
 TEST_F(TileMapViewTest, ReportsWhenItsTexturesMayHaveChanged)

@@ -41,6 +41,7 @@
 #include "swri_transform_util/earth_constants.h"
 #include "swri_transform_util/transform.h"
 #include <tile_map/image_cache.hpp>
+#include <tile_map/terrain.hpp>
 #include <tile_map/texture_cache.hpp>
 #include <tile_map/tile_source.hpp>
 
@@ -196,8 +197,14 @@ void TileMapView::SetView(
   int32_t width,
   int32_t height)
 {
-  latitude = std::max(-90.0, std::min(90.0, latitude));
-  longitude = std::max(-180.0, std::min(180.0, longitude));
+  // The tile numbers below couldn't be worked out from these.
+  if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(scale) ||
+    scale <= 0.0)
+  {
+    return;
+  }
+  latitude = std::clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
+  longitude = std::clamp(longitude, -180.0, 180.0);
 
   double lat = swri_math_util::ToRadians(latitude);
 
