@@ -27,7 +27,13 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QByteArray>
 #include <QColor>
+#include <QDir>
+#include <QImage>
+#include <QString>
+#include <QTemporaryDir>
+#include <QtGlobal>
 #include <yaml-cpp/yaml.h>
 
 #include <array>
@@ -192,9 +198,9 @@ TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
     Face({0, 0, -2}, {1, 0, -2}, {0, 1, -2}, 0.5f));
 
   LinkGeometry textured;
-  textured.texture_data = texture;
+  textured.textures = {texture};
   auto face = Face({0, 0, 3}, {1, 0, 3}, {0, 1, 3});
-  face.use_texture = true;
+  face.texture = 0;
   textured.mesh_faces.push_back(face);
   textured.mesh_faces.push_back(Face({0, 0, 1}, {1, 0, 1}, {0, 1, 1}));
 
@@ -399,13 +405,64 @@ std::string WriteMesh(const std::string & name, const std::string & data)
   return path;
 }
 
-std::string MeshUrdf(const std::string & path)
+std::string MeshUrdf(const std::string & path, const std::string & scale = "1 1 1")
 {
   return
     "<robot name='mesh'><link name='base_link'><visual><geometry>"
-    "<mesh filename='file://" + path + "'/>"
+    "<mesh filename='file://" + path + "' scale='" + scale + "'/>"
     "</geometry></visual></link></robot>";
 }
+
+/// A folder of mesh and texture files, removed with it.
+class MeshFolder
+{
+public:
+  /// The full path of @p name, whose folder is created.
+  std::string Path(const std::string & name) const
+  {
+    const std::filesystem::path path = std::filesystem::path(dir_.path().toStdString()) / name;
+    std::filesystem::create_directories(path.parent_path());
+    return path.string();
+  }
+
+  std::string Write(const std::string & name, const std::string & data) const
+  {
+    const std::string path = Path(name);
+    std::ofstream(path, std::ios::binary) << data;
+    return path;
+  }
+
+  std::string WriteImage(const std::string & name, const QColor & color) const
+  {
+    const std::string path = Path(name);
+    QImage image(2, 2, QImage::Format_RGB32);
+    image.fill(color);
+    EXPECT_TRUE(image.save(QString::fromStdString(path)));
+    return path;
+  }
+
+  /// Writes an OBJ mesh with a part for each of @p materials, which are the
+  /// properties of an MTL material.  Part i is a triangle facing up whose
+  /// corners are at (10 * i, 0), (10 * i + 1, 0) and (10 * i, 1).
+  std::string WriteParts(const std::vector<std::string> & materials) const
+  {
+    std::string mtl;
+    std::string obj = "mtllib parts.mtl\nvt 0 0\nvt 1 0\nvt 0 1\n";
+    for (size_t i = 0; i < materials.size(); ++i) {
+      const std::string name = "part_" + std::to_string(i);
+      mtl += "newmtl " + name + "\n" + materials[i] + "\n";
+      obj += "v " + std::to_string(10 * i) + " 0 0\n";
+      obj += "v " + std::to_string(10 * i + 1) + " 0 0\n";
+      obj += "v " + std::to_string(10 * i) + " 1 0\n";
+      obj += "usemtl " + name + "\nf -3/1 -2/2 -1/3\n";
+    }
+    Write("meshes/parts.mtl", mtl);
+    return Write("meshes/parts.obj", obj);
+  }
+
+private:
+  QTemporaryDir dir_;
+};
 }  // namespace
 
 TEST(PlyCountsFitFile, RejectsMoreElementsThanTheFileHolds)
@@ -464,6 +521,121 @@ TEST_F(RobotModelPluginTest, SkipsAPlyMeshThatDeclaresTooManyVertices)
   const auto geometries = Geometries(plugin);
   ASSERT_EQ(1u, geometries.size());
   EXPECT_EQ(1u, geometries[0].mesh_faces.size());
+}
+
+TEST_F(RobotModelPluginTest, MirroredMeshesFaceTheRightWay)
+{
+  // A negative scale reversed the direction each triangle faces, and the
+  // top-down view then drew the bottom of the mesh (#1239).
+  const MeshFolder folder;
+  folder.WriteImage("meshes/skin.png", Qt::red);
+  const std::string mesh = folder.WriteParts({"Kd 1 1 1\nmap_Kd skin.png"});
+  const std::vector<std::pair<std::string, bool>> scales = {
+    {"1 1 1", true}, {"-1 1 1", true}, {"1 -1 1", true}, {"-1 -1 1", true},
+    {"1 1 -1", false}, {"-1 1 -1", false}, {"-1 -1 -1", false}};
+  for (const auto & [scale, faces_up] : scales) {
+    SCOPED_TRACE(scale);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, MeshUrdf(mesh, scale));
+    const auto geometries = Geometries(plugin);
+    ASSERT_EQ(1u, geometries.size());
+    ASSERT_EQ(1u, geometries[0].mesh_faces.size());
+    const auto & face = geometries[0].mesh_faces[0];
+    EXPECT_EQ(faces_up, face.faces_up);
+    for (size_t i = 0; i < face.verts.size(); ++i) {
+      EXPECT_FLOAT_EQ(faces_up ? 1.0f : 0.35f, face.brightness[i]);
+      // Each corner keeps its own place in the texture, whose top is v = 0.
+      EXPECT_FLOAT_EQ(std::abs(face.verts[i].x()), face.uvs[i][0]);
+      EXPECT_FLOAT_EQ(1.0 - std::abs(face.verts[i].y()), face.uvs[i][1]);
+    }
+  }
+}
+
+TEST_F(RobotModelPluginTest, KeepsATextureForEachPartOfAMesh)
+{
+  // Every textured part was drawn with the first part's texture (#1239), and
+  // tinted with the color of the first part without one.
+  const MeshFolder folder;
+  folder.WriteImage("meshes/red.png", Qt::red);
+  folder.WriteImage("meshes/green.png", Qt::green);
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(
+    plugin, MeshUrdf(
+      folder.WriteParts(
+        {"Kd 1 1 1\nmap_Kd red.png", "Kd 1 1 1\nmap_Kd green.png", "Kd 0 0 1",
+          "Kd 1 1 1\nmap_Kd red.png"})));
+
+  const auto geometries = Geometries(plugin);
+  ASSERT_EQ(1u, geometries.size());
+  ASSERT_EQ(4u, geometries[0].mesh_faces.size());
+  // An image that two parts use is loaded once.
+  EXPECT_EQ(2u, geometries[0].textures.size());
+
+  const std::vector<uint8_t> red = {255, 0, 0};
+  const std::vector<uint8_t> green = {0, 255, 0};
+  const std::vector<std::vector<uint8_t>> expected = {red, green, {}, red};
+  for (const auto & face : geometries[0].mesh_faces) {
+    const auto part = static_cast<size_t>(std::lround(face.verts[0].x())) / 10;
+    SCOPED_TRACE(part);
+    ASSERT_LT(part, expected.size());
+    ASSERT_EQ(!expected[part].empty(), face.texture.has_value());
+    if (face.texture) {
+      ASSERT_LT(*face.texture, geometries[0].textures.size());
+      const auto & pixels = geometries[0].textures[*face.texture]->rgb_data;
+      ASSERT_EQ(12u, pixels.size());
+      EXPECT_EQ(expected[part], std::vector<uint8_t>(pixels.begin(), pixels.begin() + 3));
+    } else {
+      EXPECT_EQ(QColor(Qt::blue).rgb(), face.color.rgb());
+    }
+  }
+
+  // 2.5D draws the plain part, then each texture without a tint.
+  const Model25d model = mapviz_plugins::RobotModelPlugin::BuildModel25d(geometries);
+  ASSERT_EQ(3u, model.batches.size());
+  using Rgba = std::array<uint8_t, 4>;
+  for (const auto & batch : model.batches) {
+    EXPECT_EQ(
+      batch.texture ? (Rgba{255, 255, 255, 255}) : (Rgba{0, 0, 255, 255}),
+      model.vertices[batch.first].rgba);
+  }
+}
+
+TEST_F(RobotModelPluginTest, FindsTexturesByPathOrUri)
+{
+  // The mesh's folder was put in front of absolute paths and URIs too, so
+  // those textures weren't found (#1239).
+  const MeshFolder folder;
+  folder.WriteImage("meshes/beside.png", Qt::red);
+  const std::string image =
+    folder.WriteImage("share/robot_model_test_pkg/textures/skin.png", Qt::red);
+  folder.Write("share/ament_index/resource_index/packages/robot_model_test_pkg", "");
+  const QByteArray prefixes = qgetenv("AMENT_PREFIX_PATH");
+  const std::string prefix = std::filesystem::path(folder.Path("share")).parent_path().string();
+  qputenv(
+    "AMENT_PREFIX_PATH",
+    QByteArray::fromStdString(prefix) + QDir::listSeparator().toLatin1() + prefixes);
+
+  const std::vector<std::pair<std::string, bool>> textures = {
+    {"beside.png", true},
+    {"../share/robot_model_test_pkg/textures/skin.png", true},
+    {image, true},
+    {"file://" + image, true},
+    {"package://robot_model_test_pkg/textures/skin.png", true},
+    {"package://robot_model_no_such_pkg/textures/skin.png", false},
+    {"missing.png", false}};
+  for (const auto & [texture, found] : textures) {
+    SCOPED_TRACE(texture);
+    mapviz_plugins::RobotModelPlugin plugin;
+    ParseUrdf(plugin, MeshUrdf(folder.WriteParts({"Kd 0 0 1\nmap_Kd " + texture})));
+    const auto geometries = Geometries(plugin);
+    ASSERT_EQ(1u, geometries.size());
+    ASSERT_EQ(1u, geometries[0].mesh_faces.size());
+    EXPECT_EQ(found, geometries[0].mesh_faces[0].texture.has_value());
+    EXPECT_EQ(found ? 1u : 0u, geometries[0].textures.size());
+    // Without its texture, the part has its plain color.
+    EXPECT_EQ(QColor(Qt::blue).rgb(), geometries[0].mesh_faces[0].color.rgb());
+  }
+  qputenv("AMENT_PREFIX_PATH", prefixes);
 }
 
 int main(int argc, char ** argv)

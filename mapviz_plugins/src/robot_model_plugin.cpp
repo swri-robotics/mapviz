@@ -113,6 +113,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -163,7 +164,7 @@ struct FaceData
   std::array<tf2::Vector3, 3> verts;
   std::array<float, 3> brightness;
   std::array<std::array<float, 2>, 3> uvs;
-  bool use_texture{false};
+  std::optional<size_t> texture;  // index into LoadedMesh::textures
   bool faces_up{true};
   QColor color;
 };
@@ -171,9 +172,33 @@ struct FaceData
 struct LoadedMesh
 {
   std::vector<FaceData> faces;
-  QColor base_color;
-  cv::Mat texture;  // BGR, from first textured submesh; empty if none
+  std::vector<std::shared_ptr<RobotModelPlugin::TextureData>> textures;
 };
+
+/// The file of a texture that the mesh file @p mesh_path refers to as
+/// @p texture: a package:// or file:// URI, an absolute path, or a path
+/// relative to the mesh's folder.  Empty if its package isn't found.
+std::string TexturePath(const std::string & mesh_path, const std::string & texture)
+{
+  const std::string path = resolveUri(texture);
+  if (path.empty()) {return {};}
+  // Appending an absolute path replaces the folder.
+  return (std::filesystem::path(mesh_path).parent_path() / path).string();
+}
+
+/// Reads an image as RGB8, or returns null if it can't be read.
+std::shared_ptr<RobotModelPlugin::TextureData> LoadTexture(const std::string & path)
+{
+  if (path.empty()) {return nullptr;}
+  cv::Mat image = cv::imread(path);
+  if (image.empty()) {return nullptr;}
+  cv::cvtColor(image, image, cv::COLOR_BGR2RGB);
+  auto texture = std::make_shared<RobotModelPlugin::TextureData>();
+  texture->width = image.cols;
+  texture->height = image.rows;
+  texture->rgb_data.assign(image.data, image.data + image.total() * 3);
+  return texture;
+}
 
 LoadedMesh loadMesh(
   const std::string & filename,
@@ -214,13 +239,16 @@ LoadedMesh loadMesh(
     unsigned int vert_base;
     std::vector<std::array<unsigned int, 3>> tris;
     QColor color;
-    cv::Mat texture;                       // loaded diffuse texture (empty if none)
+    std::optional<size_t> texture;         // index into LoadedMesh::textures
     std::vector<std::array<float, 2>> uvs;  // per-vertex UV, indexed by (tris[k] - vert_base)
   };
 
   std::vector<tf2::Vector3> all_verts;
   std::vector<tf2::Vector3> all_normals;
   std::vector<SubmeshInfo> submeshes;
+  LoadedMesh result;
+  // The index of each texture file already read, or none if it couldn't be.
+  std::unordered_map<std::string, std::optional<size_t>> texture_indices;
 
   for (unsigned m = 0; m < scene->mNumMeshes; ++m) {
     const aiMesh * mesh = scene->mMeshes[m];
@@ -234,13 +262,16 @@ LoadedMesh loadMesh(
       if (mat->GetTexture(aiTextureType_DIFFUSE, 0, &texPath) == AI_SUCCESS &&
         texPath.length > 0 && mesh->mTextureCoords[0] != nullptr)
       {
-        const std::string dir = path.substr(0, path.find_last_of("/\\") + 1);
-        cv::Mat img = cv::imread(dir + texPath.data);
-        if (!img.empty()) {
-          if (img.channels() == 4) {
-            cv::cvtColor(img, img, cv::COLOR_BGRA2BGR);
+        const std::string texture_path = TexturePath(path, texPath.C_Str());
+        const auto [entry, first_time] = texture_indices.emplace(texture_path, std::nullopt);
+        if (first_time) {
+          if (auto texture = LoadTexture(texture_path)) {
+            entry->second = result.textures.size();
+            result.textures.push_back(std::move(texture));
           }
-          si.texture = std::move(img);
+        }
+        si.texture = entry->second;
+        if (si.texture) {
           si.uvs.resize(mesh->mNumVertices);
           for (unsigned v = 0; v < mesh->mNumVertices; ++v) {
             si.uvs[v] = {mesh->mTextureCoords[0][v].x,
@@ -302,14 +333,19 @@ LoadedMesh loadMesh(
       return 0.35f + 0.65f * static_cast<float>(std::max(0.0, n.z()));
     };
 
-  LoadedMesh result;
+  // Mirroring a mesh, with a negative scale, turns its triangles around, so
+  // that they would face inward.  Swapping two corners turns them back.
+  const bool mirrored = mesh_scale.x * mesh_scale.y * mesh_scale.z < 0.0;
+
+  // The color of parts that don't have one.
+  QColor base_color;
+  for (const auto & si : submeshes) {
+    if (si.color.isValid() && !si.texture) {base_color = si.color; break;}
+  }
 
   for (const auto & si : submeshes) {
-    const bool use_tex = !si.texture.empty() && !si.uvs.empty();
-    if (use_tex && result.texture.empty()) {
-      result.texture = si.texture;  // keep first textured submesh's image
-    }
-    for (const auto & tri : si.tris) {
+    for (auto tri : si.tris) {
+      if (mirrored) {std::swap(tri[1], tri[2]);}
       const tf2::Vector3 & v0 = all_verts[tri[0]];
       const tf2::Vector3 & v1 = all_verts[tri[1]];
       const tf2::Vector3 & v2 = all_verts[tri[2]];
@@ -320,20 +356,16 @@ LoadedMesh loadMesh(
       FaceData fd;
       fd.verts = {v0, v1, v2};
       fd.faces_up = nz > 0.0;
-      fd.use_texture = use_tex;
-      fd.color = si.color;
+      fd.texture = si.texture;
+      fd.color = si.color.isValid() ? si.color : base_color;
       for (int k = 0; k < 3; ++k) {
         fd.brightness[k] = vbright(all_normals[tri[k]]);
-        if (use_tex) {
+        if (si.texture) {
           fd.uvs[k] = si.uvs[tri[k] - si.vert_base];
         }
       }
       result.faces.push_back(fd);
     }
-  }
-
-  for (const auto & si : submeshes) {
-    if (si.color.isValid() && si.texture.empty()) {result.base_color = si.color; break;}
   }
 
   return result;
@@ -389,7 +421,6 @@ void addLinkGeometry(
         Geometry::MeshFace mf;
         mf.verts = {v0, v1, v2};
         mf.brightness = {brt, brt, brt};
-        mf.use_texture = false;
         mf.faces_up = nz > 0.0;
         mf.color = g.color;
         g.mesh_faces.push_back(mf);
@@ -523,28 +554,16 @@ void addLinkGeometry(
             static_cast<const urdf::Mesh *>(vis->geometry.get());
           auto loaded = loadMesh(mesh_geom->filename, mesh_geom->scale, root_T_vis);
           if (!loaded.faces.empty()) {
-            // Build TextureData (RGB8 for GL upload) from the loaded BGR image.
-            if (!loaded.texture.empty()) {
-              auto td = std::make_shared<RobotModelPlugin::TextureData>();
-              td->width = loaded.texture.cols;
-              td->height = loaded.texture.rows;
-              cv::Mat rgb;
-              cv::cvtColor(loaded.texture, rgb, cv::COLOR_BGR2RGB);
-              td->rgb_data.assign(rgb.data, rgb.data + rgb.total() * 3);
-              geom.texture_data = std::move(td);
-            }
+            geom.textures = std::move(loaded.textures);
             for (auto & fd : loaded.faces) {
               RobotModelPlugin::LinkGeometry::MeshFace mf;
               mf.verts = fd.verts;
               mf.brightness = fd.brightness;
-              mf.use_texture = fd.use_texture;
+              mf.texture = fd.texture;
               mf.faces_up = fd.faces_up;
               mf.uvs = fd.uvs;
               mf.color = geom.color.isValid() ? geom.color : fd.color;
               geom.mesh_faces.push_back(mf);
-            }
-            if (!geom.color.isValid() && loaded.base_color.isValid()) {
-              geom.color = loaded.base_color;
             }
             out.push_back(geom);
           }
@@ -676,10 +695,10 @@ void CollectTextures(
   const std::vector<RobotModelPlugin::LinkGeometry> & geoms, std::vector<GLuint> & ids)
 {
   for (const auto & geom : geoms) {
-    if (geom.texture_data && geom.texture_data->gl_id != 0 &&
-      std::find(ids.begin(), ids.end(), geom.texture_data->gl_id) == ids.end())
-    {
-      ids.push_back(geom.texture_data->gl_id);
+    for (const auto & texture : geom.textures) {
+      if (texture->gl_id != 0 && std::find(ids.begin(), ids.end(), texture->gl_id) == ids.end()) {
+        ids.push_back(texture->gl_id);
+      }
     }
   }
 }
@@ -711,14 +730,15 @@ RobotModelPlugin::Model25d RobotModelPlugin::BuildModel25d(
 
   Model25d model;
   bool any = false;
+  const std::shared_ptr<TextureData> no_texture;
   for (const auto & geom : geoms) {
     // The same colors as the top-down view.
     const QColor fill = geom.color.isValid() ? geom.color : QColor(160, 160, 160);
     const QColor tint = geom.color.isValid() ? geom.color : QColor(255, 255, 255);
     for (const auto & mf : geom.mesh_faces) {
-      const bool textured = mf.use_texture && geom.texture_data;
-      const QColor color = textured ? tint : (mf.color.isValid() ? mf.color : fill);
-      std::vector<Vertex25d> & vertices = group_for(textured ? geom.texture_data : nullptr);
+      const auto & texture = mf.texture ? geom.textures[*mf.texture] : no_texture;
+      const QColor color = texture ? tint : (mf.color.isValid() ? mf.color : fill);
+      std::vector<Vertex25d> & vertices = group_for(texture);
       for (int i = 0; i < 3; ++i) {
         const tf2::Vector3 & p = mf.verts[i];
         const double b = mf.brightness[i];
@@ -726,7 +746,7 @@ RobotModelPlugin::Model25d RobotModelPlugin::BuildModel25d(
         vertex.x = static_cast<float>(p.x());
         vertex.y = static_cast<float>(p.y());
         vertex.z = static_cast<float>(p.z());
-        if (textured) {
+        if (texture) {
           vertex.u = mf.uvs[i][0];
           vertex.v = mf.uvs[i][1];
         }
@@ -819,7 +839,7 @@ void RobotModelPlugin::Shutdown()
       std::lock_guard<std::mutex> lock(geometry_mutex_);
       CollectTextures(geometries_, retired_textures_);
       for (const auto & geom : geometries_) {
-        if (geom.texture_data) {geom.texture_data->gl_id = 0;}
+        for (const auto & texture : geom.textures) {texture->gl_id = 0;}
       }
     }
     FreeRetiredTextures();
@@ -1456,8 +1476,8 @@ void RobotModelPlugin::rebakeRaster(
 
   // Upload any pending DAE textures into the shared context.
   for (const auto & geom : geoms) {
-    if (geom.texture_data) {
-      UploadTexture(*geom.texture_data);
+    for (const auto & texture : geom.textures) {
+      UploadTexture(*texture);
     }
   }
 
@@ -1511,12 +1531,11 @@ void RobotModelPlugin::rebakeRaster(
   for (const auto & geom : geoms) {
     const QColor fill = geom.color.isValid() ? geom.color : QColor(160, 160, 160);
     const QColor tint = geom.color.isValid() ? geom.color : QColor(255, 255, 255);
-    const GLuint tid = (geom.texture_data && geom.texture_data->gl_id != 0) ?
-      geom.texture_data->gl_id : 0u;
     for (const auto & mf : geom.mesh_faces) {
       if (!mf.faces_up) {continue;}
       const double avg_z = (mf.verts[0].z() + mf.verts[1].z() + mf.verts[2].z()) / 3.0;
-      all_faces.push_back({&mf, fill, mf.use_texture ? tid : 0u, tint, avg_z});
+      const GLuint tex_id = mf.texture ? geom.textures[*mf.texture]->gl_id : 0u;
+      all_faces.push_back({&mf, fill, tex_id, tint, avg_z});
     }
   }
   std::sort(
