@@ -37,6 +37,7 @@
 
 // C++ standard libraries
 #include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -75,7 +76,7 @@ private:
 
   std::string image_path_;
 
-  TileSet * tile_set_;
+  std::unique_ptr<TileSet> tile_set_;
 };
 }  // namespace multires_image
 

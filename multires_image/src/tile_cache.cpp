@@ -104,6 +104,12 @@ TileCache::~TileCache()
     };
   join(m_cacheThread);
   join(m_freeThread);
+
+  // The tiles may be deleted without the context that freeing a texture needs.
+  const mapviz::CanvasContext context(m_widget);
+  for (const auto & loaded : m_textureLoaded) {
+    loaded.second->UnloadTexture();
+  }
 }
 
 void TileCache::LoadTextureSlot(Tile * tile)

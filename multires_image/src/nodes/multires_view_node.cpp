@@ -36,12 +36,11 @@
 
 #include <multires_image/multires_view_node.hpp>
 
-#include <unistd.h>
-
 // QT libraries
 #include <QApplication>
 #include <QMessageBox>
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -55,7 +54,6 @@ MultiresViewNode::MultiresViewNode(QWidget * parent, Qt::WindowFlags flags)
   , node_(nullptr)
   , spinning_(false)
   , initialized_(false)
-  , tile_set_(nullptr)
 {
   setCentralWidget(new QGLMap());
   this->setMinimumSize(640, 480);
@@ -68,6 +66,10 @@ MultiresViewNode::~MultiresViewNode()
   if (thread_.joinable()) {
     thread_.join();
   }
+
+  // The map loads tiles from the tile set until they're removed, and is deleted
+  // after it.
+  qobject_cast<QGLMap *>(centralWidget())->RemoveTiles();
 }
 
 void MultiresViewNode::Spin()
@@ -81,9 +83,8 @@ void MultiresViewNode::Spin()
 void MultiresViewNode::SpinLoop()
 {
   while (spinning_ && rclcpp::ok()) {
-    executor_.spin_some();
-
-    usleep(10);
+    // Waits for work, but not so long that closing the window takes a while.
+    executor_.spin_once(std::chrono::milliseconds(100));
   }
 }
 
@@ -102,11 +103,11 @@ void MultiresViewNode::Initialize()
 
     node_->get_parameter("image_path", image_path_);
 
-    tile_set_ = new TileSet(image_path_);
+    tile_set_ = std::make_unique<TileSet>(image_path_);
 
     if (tile_set_->Load()) {
-      QGLMap * glMap = reinterpret_cast<QGLMap *>(centralWidget());
-      glMap->SetTiles(tile_set_);
+      QGLMap * glMap = qobject_cast<QGLMap *>(centralWidget());
+      glMap->SetTiles(tile_set_.get());
       glMap->UpdateView();
     } else {
       QMessageBox::warning(this, "Error", "Failed to load tiles.");

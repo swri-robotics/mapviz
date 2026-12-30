@@ -36,6 +36,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 
 #include <mapviz/qt_mouse_event_compat.hpp>
@@ -58,7 +59,6 @@ QGLMap::QGLMap(QWidget * parent)
   , m_mouseDown(false)
   , m_mouseDownX(0)
   , m_mouseDownY(0)
-  , m_tileView(nullptr)
   , m_view_top_left(0, 0, 0)
   , m_view_bottom_right(0, 0, 0)
   , m_view_center(0, 0, 0)
@@ -67,6 +67,11 @@ QGLMap::QGLMap(QWidget * parent)
   , m_scene_center(0, 0, 0)
 {
   ui.setupUi(this);
+}
+
+QGLMap::~QGLMap()
+{
+  RemoveTiles();
 }
 
 void QGLMap::Exit()
@@ -102,8 +107,16 @@ void QGLMap::UpdateView()
   }
 }
 
+void QGLMap::RemoveTiles()
+{
+  // This stops the threads that load the tiles.
+  m_tileView.reset();
+}
+
 void QGLMap::SetTiles(TileSet * tiles)
 {
+  RemoveTiles();
+
   double top, left, bottom, right;
   tiles->GeoReference().GetCoordinate(0, 0, left, top);
   tiles->GeoReference().GetCoordinate(
@@ -119,7 +132,7 @@ void QGLMap::SetTiles(TileSet * tiles)
 
   m_view_center = m_scene_center;
 
-  m_tileView = new TileView(tiles, this);
+  m_tileView = std::make_unique<TileView>(tiles, this);
 
   connect(
     m_tileView->Cache(), SIGNAL(SignalMemorySize(qint64)),
