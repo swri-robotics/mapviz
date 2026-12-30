@@ -309,6 +309,77 @@ def test_resolutions_that_are_not_a_size_are_refused(resolution, capsys):
     assert '--resolution must be more than 0' in capsys.readouterr().err
 
 
+def make_dem_set(tmp_path, files, *args):
+    """Convert files with `dem`, and return what is in the .geo file."""
+    assert mes.main(['dem', *files, '--output', str(tmp_path / 'sets'), '--name', 'site',
+                     *args]) == 0
+    return yaml.safe_load((tmp_path / 'sets' / 'site.geo').read_text(encoding='utf-8'))
+
+
+def corners(info):
+    """Return the west, north, east and south ends of a set, in its coordinates."""
+    first, last = info['tiepoints'][0]['point'], info['tiepoints'][3]['point']
+    return [float(value) for value in (*first[2:], *last[2:])]
+
+
+# 5 km files that cross 180 degrees, near Fiji and in the Aleutian Islands.
+CROSSING = [
+    ('EPSG:32760', (816500.0, 100.0, 0.0, 8122500.0, 0.0, -100.0), (60, 'K'), (179.97, 180.02)),
+    ('EPSG:32701', (178500.0, 100.0, 0.0, 8122500.0, 0.0, -100.0), (1, 'K'), (179.98, 180.03)),
+    ('EPSG:32660', (703500.0, 100.0, 0.0, 5757500.0, 0.0, -100.0), (60, 'U'), (179.95, 180.03)),
+]
+
+
+@needs_gdal
+@pytest.mark.parametrize('srs, transform, zone, longitudes', CROSSING)
+def test_files_that_cross_180_degrees_can_be_converted(
+        srs, transform, zone, longitudes, tmp_path):
+    # These couldn't be converted to wgs84, and got the UTM zone on the other
+    # side of the Earth (#1316).
+    path = write_dem(tmp_path / 'dem.tif', srs, transform)
+    info = make_dem_set(tmp_path, [path])
+    assert info['projection'] == 'wgs84'
+    assert (info['image_width'], info['image_height']) == pytest.approx((50, 45), abs=20)
+    west, north, east, south = corners(info)
+    assert (west, east) == pytest.approx(longitudes, abs=0.01)
+    assert 0.03 < north - south < 0.06
+
+    info = make_dem_set(tmp_path, [path], '--projection', 'utm')
+    assert (info['utm_zone'], info['utm_band']) == zone
+    assert (info['image_width'], info['image_height']) == (50, 50)
+    assert corners(info)[:2] == pytest.approx((transform[0], transform[3]), abs=0.01)
+
+
+@needs_gdal
+def test_files_on_both_sides_of_180_degrees_are_joined(tmp_path):
+    # This made a set all the way around the Earth (#1316).
+    files = [write_dem(tmp_path / 'west.tif', transform=(179.99, 0.0002, 0.0, 52.0, 0.0, -0.0002)),
+             write_dem(tmp_path / 'east.tif', transform=(-180.0, 0.0002, 0.0, 52.0, 0.0, -0.0002))]
+    info = make_dem_set(tmp_path, files)
+    assert (info['image_width'], info['image_height']) == (100, 50)
+    assert corners(info) == pytest.approx((179.99, 52.0, 180.01, 51.99))
+
+
+@needs_gdal
+@pytest.mark.parametrize('west, step', [
+    (-98.62, 0.0002), (-0.005, 0.0002), (179.99, 0.0002), (-180.0, 0.0002), (179.995, 0.0002),
+    (190.0, 0.0002), (-180.0, 7.2), (0.0, 7.2), (-180.0, 7.0), (0.0, 7.0)])
+def test_other_files_keep_their_longitudes(west, step, tmp_path):
+    north, down = (10.0, step) if step < 1.0 else (85.0, 3.4)
+    path = write_dem(tmp_path / 'dem.tif', transform=(west, step, 0.0, north, 0.0, -down))
+    assert not mes.fits_better_past_180([mes.gdal.Open(path)])
+    info = make_dem_set(tmp_path, [path])
+    assert corners(info)[0] == pytest.approx(west)
+    # Wide pixels are made square, so the last one can end further east.
+    assert corners(info)[2] == pytest.approx(west + 50 * step, abs=0.5 * step)
+
+
+@needs_gdal
+def test_utm_zone_of_a_file_past_180_degrees(tmp_path):
+    path = write_dem(tmp_path / 'dem.tif', transform=(195.0, 0.0002, 0.0, 10.0, 0.0, -0.0002))
+    assert make_dem_set(tmp_path, [path], '--projection', 'utm')['utm_zone'] == 3
+
+
 def test_terrarium_attribution_lists_every_source(tmp_path):
     (tmp_path / 'site').mkdir()
     path = mes.write_attribution(
