@@ -35,12 +35,14 @@
 #include <QFile>
 #include <QIODevice>
 #include <QImage>
+#include <QPointF>
 #include <QString>
 #include <QTemporaryDir>
 #include <Qt>
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 
 namespace multires_image
@@ -59,6 +61,7 @@ public:
   /// are always kTileSize.  The image is turned counterclockwise by @p rotation,
   /// in radians, around its first pixel.
   TileSetOnDisk(int width, int height, int geo_tile_size = kTileSize, double rotation = 0.0)
+  : width_(width), height_(height), geo_tile_size_(geo_tile_size)
   {
     // An image no bigger than a tile has only the full-resolution layer.
     int layers = 1;
@@ -83,26 +86,35 @@ public:
       }
     }
 
+    WriteGeo(
+      "utm", QPointF(1000.0, 2000.0),
+      QPointF(1000.0 + width * std::cos(rotation), 2000.0 + width * std::sin(rotation)),
+      QPointF(1000.0 + height * std::sin(rotation), 2000.0 - height * std::cos(rotation)));
+  }
+
+  /// Places the image: where its top left, top right and bottom left corners are,
+  /// in the coordinates of @p projection.
+  void WriteGeo(
+    const QString & projection, const QPointF & top_left, const QPointF & top_right,
+    const QPointF & bottom_left) const
+  {
+    const auto point = [](int column, int row, const QPointF & corner) {
+        return QString("  - point: [%1, %2, %3, %4]\n").arg(column).arg(row)
+               .arg(corner.x(), 0, 'f', 9).arg(corner.y(), 0, 'f', 9);
+      };
     QFile geo(QString::fromStdString(GeoFile()));
     EXPECT_TRUE(geo.open(QIODevice::WriteOnly | QIODevice::Text));
     geo.write(
-      QString(
+      (QString(
         "image_path: tiles\n"
         "image_width: %1\n"
         "image_height: %2\n"
         "tile_size: %3\n"
         "extension: png\n"
         "datum: WGS84\n"
-        "projection: utm\n"
-        "tiepoints:\n"
-        "  - point: [0, 0, 1000.0, 2000.0]\n"
-        "  - point: [%1, 0, %4, %5]\n"
-        "  - point: [0, %2, %6, %7]\n")
-      .arg(width).arg(height).arg(geo_tile_size)
-      .arg(1000.0 + width * std::cos(rotation), 0, 'f', 6)
-      .arg(2000.0 + width * std::sin(rotation), 0, 'f', 6)
-      .arg(1000.0 + height * std::sin(rotation), 0, 'f', 6)
-      .arg(2000.0 - height * std::cos(rotation), 0, 'f', 6)
+        "projection: %4\n"
+        "tiepoints:\n").arg(width_).arg(height_).arg(geo_tile_size_).arg(projection) +
+      point(0, 0, top_left) + point(width_, 0, top_right) + point(0, height_, bottom_left))
       .toUtf8());
   }
 
@@ -117,8 +129,41 @@ public:
   QString Tiles() const {return dir_.path() + "/tiles";}
 
 private:
+  int width_;
+  int height_;
+  int geo_tile_size_;
   QTemporaryDir dir_;
 };
+/// Calls @p check with tile sets whose full-resolution pixels are 1 m wide and
+/// high: a long image, not rotated and rotated, and wgs84 ones far north, where a
+/// degree of longitude is half as long as one of latitude.  It gets the length of a
+/// meter in the units of y too.
+template<typename Check>
+void WithPixelsOfOneMeter(const Check & check)
+{
+  for (const double degrees : {0.0, 30.0, 45.0, 90.0, 180.0, 300.0}) {
+    SCOPED_TRACE(degrees);
+    check(TileSetOnDisk(4096, 512, kTileSize, degrees * M_PI / 180.0), 1.0);
+  }
+
+  const double meter = 180.0 / (M_PI * 6371009.0);
+  const QPointF corner(10.0, 60.0);
+  const TileSetOnDisk image(4096, 512);
+  {
+    SCOPED_TRACE("wgs84");
+    image.WriteGeo(
+      "wgs84", corner, corner + QPointF(4096 * 2 * meter, 0.0),
+      corner - QPointF(0.0, 512 * meter));
+    check(image, meter);
+  }
+  {
+    SCOPED_TRACE("wgs84, rotated");
+    image.WriteGeo(
+      "wgs84", corner, corner + QPointF(0.0, 4096 * meter),
+      corner + QPointF(512 * 2 * meter, 0.0));
+    check(image, meter);
+  }
+}
 }  // namespace test
 }  // namespace multires_image
 

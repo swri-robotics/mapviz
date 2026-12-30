@@ -30,7 +30,10 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QPointF>
+#include <QString>
 
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>
@@ -189,6 +192,27 @@ TEST(TileSet, FrameComesFromTheGeoFile)
   auto tile_set = Load(on_disk, loaded);
   ASSERT_TRUE(loaded);
   EXPECT_EQ("utm", tile_set->Frame());
+}
+
+TEST(TileSet, PixelSizeDoesNotDependOnTheRotation)
+{
+  // It came from two opposite corners, which made the pixels of a long image that
+  // is rotated look up to eight times as large here (#1325).
+  multires_image::test::WithPixelsOfOneMeter(
+    [](const TileSetOnDisk & on_disk, double meter) {
+      multires_image::TileSet tile_set(on_disk.GeoFile());
+      ASSERT_TRUE(tile_set.Load());
+      EXPECT_NEAR(1.0, tile_set.PixelSize() / meter, 0.002);
+    });
+}
+
+TEST(TileSet, PixelSizeIsTheLongerSide)
+{
+  const TileSetOnDisk on_disk(256, 256);
+  on_disk.WriteGeo("utm", QPointF(0.0, 0.0), QPointF(256.0, 0.0), QPointF(0.0, -768.0));
+  multires_image::TileSet tile_set(on_disk.GeoFile());
+  ASSERT_TRUE(tile_set.Load());
+  EXPECT_NEAR(3.0, tile_set.PixelSize(), 1e-4);
 }
 
 TEST(TileSet, PicksTheCoarsestLayerWithAPixelPerDevicePixel)

@@ -61,6 +61,25 @@ std::string TileSet::ProjectionFrame(const std::string & projection)
   return projection;
 }
 
+double TileSet::PixelSize() const
+{
+  // The image can be rotated, so measure along two of its edges.
+  double x, y, right_x, right_y, down_x, down_y;
+  m_geo.GetCoordinate(0, 0, x, y);
+  m_geo.GetCoordinate(m_width, 0, right_x, right_y);
+  m_geo.GetCoordinate(0, m_height, down_x, down_y);
+
+  double y_per_x = 1.0;
+  if (Frame() == swri_transform_util::_wgs84_frame) {
+    // A degree of longitude is shorter than one of latitude.  The middle of the
+    // image is halfway between the ends of the two edges.
+    y_per_x = std::max(std::cos((right_y + down_y) * 0.5 * M_PI / 180.0), 0.01);
+  }
+  return std::max(
+    std::hypot((right_x - x) * y_per_x, right_y - y) / m_width,
+    std::hypot((down_x - x) * y_per_x, down_y - y) / m_height);
+}
+
 int TileSet::LayerForScale(double min_scale, double scale, int layer_count)
 {
   // Each layer halves the resolution of the one below it.

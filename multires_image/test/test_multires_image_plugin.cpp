@@ -32,6 +32,9 @@
 #include <string>
 
 #include <multires_image/multires_image_plugin.hpp>
+#include <multires_image/multires_view.hpp>
+#include <multires_image/tile_set.hpp>
+#include "swri_transform_util/georeference.h"
 #include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Transform.hpp>
@@ -127,6 +130,23 @@ TEST_F(MultiresImagePluginTest, ShutdownClosesTheImage)
 
   SaveAfterLoading(config);
   EXPECT_TRUE(IsOpen());
+}
+
+TEST(MultiresView, PicksTheSameLayerHoweverTheImageIsRotated)
+{
+  // The pixels of rotated images seemed larger, so tiles with too much detail were
+  // loaded (#1325).
+  multires_image::test::WithPixelsOfOneMeter(
+    [](const multires_image::test::TileSetOnDisk & on_disk, double meter) {
+      multires_image::TileSet tiles(on_disk.GeoFile());
+      ASSERT_TRUE(tiles.Load());
+      mapviz_plugins::MultiresView view(&tiles, nullptr);
+      double x, y;
+      tiles.GeoReference().GetCoordinate(2048, 256, x, y);
+      // Layer 2 has pixels of 4 m, and layer 3 of 8 m.  The scale is in meters.
+      view.SetView(x, y, 100.0 * meter, 100.0 * meter, 6.0);
+      EXPECT_EQ(2, view.Layer());
+    });
 }
 
 int main(int argc, char ** argv)

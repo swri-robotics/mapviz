@@ -46,13 +46,17 @@ public:
 
   const TileCache * Cache() {return &m_cache;}
 
-  /// Centers the view on (@p x, @p y) at @p scale meters per device pixel.  It
-  /// reaches @p half_width and @p half_height to each side, in the tile set's units.
+  /// Centers the view on (@p x, @p y) at @p scale, in units of y per device
+  /// pixel.  It reaches @p half_width and @p half_height to each side, in the tile
+  /// set's units.
   void SetView(double x, double y, double half_width, double half_height, double scale);
 
   void Draw();
 
   void Exit() {m_cache.Exit();}
+
+  /// The layer that SetView() chose.
+  int Layer() const {return m_currentLayer;}
 
 private:
   TileSet * m_tiles;

@@ -54,6 +54,9 @@ public:
 
   void Exit() {m_cache.Exit();}
 
+  /// The layer that SetView() chose.
+  int Layer() const {return m_currentLayer;}
+
 private:
   multires_image::TileSet * m_tiles;
   multires_image::TileCache m_cache;
