@@ -32,12 +32,14 @@
 #include <QMouseEvent>
 #include <QPointF>
 #include <QPushButton>
+#include <QString>
 #include <Qt>
 
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <thread>
@@ -95,7 +97,17 @@ protected:
     Mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton);
   }
 
-  /// Checks for the action server, as is done every second.
+  /// Sends a mouse event to the plugin.  Returns whether it kept the event
+  /// from the map.
+  bool Mouse(QEvent::Type type, const QPointF & position, Qt::MouseButton button)
+  {
+    const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ?
+      Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
+    QMouseEvent event(type, position, position, button, buttons, Qt::NoModifier);
+    return plugin_.eventFilter(&canvas_, &event);
+  }
+
+  /// Checks for the action server, as is done every second.  There is none.
   void CheckServer() {plugin_.timerCallback();}
 
   QPushButton * InitialPose() {return plugin_.ui_.pushButtonInitialPose;}
@@ -107,15 +119,6 @@ protected:
   MoveBasePlugin plugin_;
   rclcpp::Subscription<PoseWithCovarianceStamped>::SharedPtr pose_sub_;
   PoseWithCovarianceStamped::ConstSharedPtr pose_;
-
-private:
-  void Mouse(QEvent::Type type, const QPointF & position, Qt::MouseButton button)
-  {
-    const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ?
-      Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
-    QMouseEvent event(type, position, position, button, buttons, Qt::NoModifier);
-    plugin_.eventFilter(&canvas_, &event);
-  }
 };
 }  // namespace mapviz_plugins
 
@@ -158,6 +161,74 @@ TEST_F(MoveBasePluginTest, SendsTheInitialPoseWithACovariance)
   for (size_t i = 0; i < expected.size(); i++) {
     EXPECT_NEAR(expected[i], pose_->pose.covariance[i], 1e-9) << "at " << i;
   }
+}
+
+TEST_F(MoveBasePluginTest, HidingTheDisplayStopsPlacingAPose)
+{
+  // The cursor stayed, and the next click on the map sent a pose (#1234).
+  for (QPushButton * button : {InitialPose(), GoalPose()}) {
+    SCOPED_TRACE(button->text().toStdString());
+    plugin_.SetVisible(true);
+    button->setEnabled(true);
+    button->click();
+    ASSERT_NE(nullptr, QApplication::overrideCursor());
+    ASSERT_TRUE(Mouse(QEvent::MouseButtonPress, QPointF(30, 40), Qt::LeftButton));
+
+    plugin_.SetVisible(false);
+    ASSERT_FALSE(button->isChecked());
+    EXPECT_EQ(nullptr, QApplication::overrideCursor());
+    EXPECT_FALSE(Mouse(QEvent::MouseButtonRelease, QPointF(30, 90), Qt::LeftButton));
+    EXPECT_FALSE(Mouse(QEvent::MouseButtonPress, QPointF(30, 40), Qt::LeftButton));
+
+    // The buttons can still be seen in the display's settings.
+    button->click();
+    EXPECT_FALSE(button->isChecked());
+  }
+
+  plugin_.SetVisible(true);
+  EXPECT_TRUE(InitialPose()->isEnabled());
+  EXPECT_FALSE(InitialPose()->isChecked());
+}
+
+TEST_F(MoveBasePluginTest, LosingTheServerStopsPlacingAGoal)
+{
+  // The button was disabled but stayed checked, so it couldn't be turned off
+  // and went on taking clicks (#1234).
+  GoalPose()->click();
+  ASSERT_TRUE(GoalPose()->isChecked());
+  ASSERT_TRUE(Mouse(QEvent::MouseButtonPress, QPointF(30, 40), Qt::LeftButton));
+
+  CheckServer();
+  ASSERT_FALSE(GoalPose()->isChecked());
+  EXPECT_EQ(nullptr, QApplication::overrideCursor());
+
+  // The rest of the drag isn't used for the other kind of pose.
+  InitialPose()->click();
+  EXPECT_FALSE(Mouse(QEvent::MouseButtonRelease, QPointF(30, 90), Qt::LeftButton));
+
+  // An initial pose doesn't need the server.
+  CheckServer();
+  EXPECT_TRUE(InitialPose()->isChecked());
+}
+
+TEST_F(MoveBasePluginTest, OnlyReleasingTheLeftButtonSendsThePose)
+{
+  // Releasing any button sent it (#1234).  The map didn't get the release
+  // either, so it went on zooming as if the right button was still down.
+  InitialPose()->click();
+  EXPECT_TRUE(Mouse(QEvent::MouseButtonPress, QPointF(30, 40), Qt::LeftButton));
+  for (const Qt::MouseButton button : {Qt::RightButton, Qt::MiddleButton}) {
+    EXPECT_FALSE(Mouse(QEvent::MouseButtonPress, QPointF(30, 40), button));
+    EXPECT_FALSE(Mouse(QEvent::MouseButtonRelease, QPointF(30, 40), button));
+    EXPECT_TRUE(InitialPose()->isChecked());
+  }
+
+  Mouse(QEvent::MouseMove, QPointF(30, 90), Qt::NoButton);
+  EXPECT_TRUE(Mouse(QEvent::MouseButtonRelease, QPointF(30, 90), Qt::LeftButton));
+  EXPECT_FALSE(InitialPose()->isChecked());
+  ASSERT_TRUE(SpinUntil([this]() {return pose_ != nullptr;}));
+  EXPECT_DOUBLE_EQ(30.0, pose_->pose.pose.position.x);
+  EXPECT_NEAR(std::sqrt(0.5), pose_->pose.pose.orientation.z, 1e-6);
 }
 
 int main(int argc, char ** argv)

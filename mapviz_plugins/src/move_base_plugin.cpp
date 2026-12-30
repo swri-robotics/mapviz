@@ -139,6 +139,9 @@ MoveBasePlugin::MoveBasePlugin()
   QObject::connect(
     ui_.pushButtonAbort, &QPushButton::clicked,
     this, &MoveBasePlugin::on_pushButtonAbort_clicked);
+  QObject::connect(
+    this, &MoveBasePlugin::VisibleChanged,
+    this, &MoveBasePlugin::UpdateButtons);
 
   // The action-client callbacks fire on the ROS spin thread; hand the status
   // to the GUI thread, which owns action_status_ and the widgets.  Qt makes
@@ -227,13 +230,9 @@ void MoveBasePlugin::handleActionStatus(int status)
 void MoveBasePlugin::timerCallback()
 {
   MAPVIZ_ASSERT_GUI_THREAD();
-  const bool connected = move_base_client_ && move_base_client_->action_server_is_ready();
-  ui_.pushButtonAbort->setEnabled(connected);
-  ui_.pushButtonGoalPose->setEnabled(connected);
-  // The initial pose goes to the localization node, which doesn't need the
-  // action server.  Nav2 can even wait for the pose before starting it.
+  UpdateButtons();
 
-  if (!connected) {
+  if (!ServerConnected()) {
     PrintError("[navigate_to_pose] server not connected");
     return;
   }
@@ -290,9 +289,10 @@ bool MoveBasePlugin::handleMouseMove(QMouseEvent * event)
   return false;
 }
 
-bool MoveBasePlugin::handleMouseRelease([[maybe_unused]] QMouseEvent * event)
+bool MoveBasePlugin::handleMouseRelease(QMouseEvent * event)
 {
-  if (!is_mouse_down_) {
+  // The map got the presses of the other buttons, so it needs their releases.
+  if (!is_mouse_down_ || event->button() != Qt::LeftButton) {
     return false;
   }
   is_mouse_down_ = false;
@@ -425,10 +425,36 @@ void MoveBasePlugin::on_pushButtonGoalPose_toggled(bool checked)
   UpdateCursor();
 }
 
+bool MoveBasePlugin::ServerConnected() const
+{
+  return move_base_client_ && move_base_client_->action_server_is_ready();
+}
+
+void MoveBasePlugin::UpdateButtons()
+{
+  const auto set_usable = [](QPushButton * button, bool usable) {
+      button->setEnabled(usable);
+      if (!usable) {
+        // It would go on taking clicks on the map, and couldn't be unchecked.
+        button->setChecked(false);
+      }
+    };
+
+  const bool connected = ServerConnected();
+  ui_.pushButtonAbort->setEnabled(connected);
+  set_usable(ui_.pushButtonGoalPose, connected && Visible());
+  // The initial pose goes to the localization node, which doesn't need the
+  // action server.  Nav2 can even wait for the pose before starting it.
+  set_usable(ui_.pushButtonInitialPose, Visible());
+}
+
 void MoveBasePlugin::UpdateCursor()
 {
   const bool placing =
     ui_.pushButtonInitialPose->isChecked() || ui_.pushButtonGoalPose->isChecked();
+  if (!placing) {
+    is_mouse_down_ = false;
+  }
   if (placing && !has_cursor_) {
     QApplication::setOverrideCursor(QCursor(QPixmap(":/images/green-arrow.png")));
     has_cursor_ = true;

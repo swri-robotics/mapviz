@@ -3,7 +3,7 @@ title: "Move Base"
 description: "Sets an initial pose estimate or sends 2D navigation goals to Nav2."
 image: ""
 details: |
-  Select **Estimated Pose** or **2D Nav Goal**, then click and drag on the canvas to set the target position and heading. This plugin is built only when `nav2_msgs` is available in the workspace.
+  Select **Estimated Pose** or **2D Nav Goal**, then click and drag on the canvas to set the target position and heading. Both are disabled while the display is hidden. This plugin is built only when `nav2_msgs` is available in the workspace.
 parameters:
   - name: "Abort"
     description: "Cancels the active `navigate_to_pose` goal."

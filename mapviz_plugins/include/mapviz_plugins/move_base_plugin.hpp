@@ -109,8 +109,16 @@ private Q_SLOTS:
   void timerCallback();
   void handleActionStatus(int status);
 
+  // Enables the buttons that can be used now.  The pose buttons can't be while
+  // the display is hidden, and are unchecked when they become disabled.
+  void UpdateButtons();
+
 private:
-  // Shows the pose cursor while either pose button is checked.
+  // Whether the navigate_to_pose action server is there.
+  bool ServerConnected() const;
+
+  // Shows the pose cursor while either pose button is checked, and drops an
+  // unfinished pose when neither is.
   void UpdateCursor();
 
   // Lifecycle of the most recently sent navigation goal.  Owned by the GUI
