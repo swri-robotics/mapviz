@@ -31,6 +31,7 @@ import sys
 import types
 
 import pytest
+import rclpy.logging
 import yaml
 
 try:
@@ -52,26 +53,13 @@ mtl = importlib.util.module_from_spec(spec)
 loader.exec_module(mtl)
 
 
-class Logger:
-
-    def __init__(self):
-        self.messages = []
-
-    def info(self, message):
-        self.messages.append(message)
-
-    def warn(self, message):
-        self.messages.append(message)
-
-
 class FakeNode:
     """Stands in for the node, whose methods only need its logger."""
 
-    def __init__(self):
-        self.logger = Logger()
-
     def get_logger(self):
-        return self.logger
+        # A real one, since its methods differ between distros: warn() is gone
+        # in Lyrical, where calling it ended the node.
+        return rclpy.logging.get_logger('test_mapviz_tile_loader')
 
 
 def parse(tmp_path, geodata):
@@ -165,6 +153,179 @@ def test_skips_a_file_that_is_not_yaml():
 
 def test_skips_an_empty_file(tmp_path):
     assert parse(tmp_path, '') is None
+
+
+# A file with bad values used to end the node (#1237).
+
+
+def test_skips_a_file_that_is_not_text(tmp_path):
+    geofile = tmp_path / 'tiles.geo'
+    geofile.write_bytes(b'projection: \xff\xfe')
+    assert mtl.MapvizTileLoader.parse_georeference(FakeNode(), str(geofile)) is None
+
+
+def test_skips_a_file_with_an_impossible_date(tmp_path):
+    # YAML reads this as a date, which raises a ValueError.
+    assert parse(tmp_path, 'projection: 2024-99-99') is None
+
+
+@pytest.mark.parametrize('zone', ['14N', None, [14], math.inf])
+def test_skips_a_utm_zone_that_is_not_a_number(tmp_path, zone):
+    assert parse(tmp_path, utm_geo(zone=zone)) is None
+
+
+@pytest.mark.parametrize('tiepoints', [
+    None,
+    14,
+    'tiepoints',
+    [None, None],
+    [{'point': [0, 0, -98.62, 29.46]}],
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': [1000, 0, -98.60]}],
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': None}],
+    [{'point': [0, 0, -98.62, 29.46]}, {}],
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': [1000, 0, 'west', 29.46]}],
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': [1000, 0, None, 29.46]}],
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': [1000, 0, math.nan, 29.46]}],
+    # This one loaded, but choosing a tile set then ended the node.
+    [{'point': [0, 0, -98.62, 29.46]}, {'point': [1000, 0, -98.60, math.inf]}],
+])
+def test_skips_bad_tiepoints(tmp_path, tiepoints):
+    assert parse(tmp_path, {'projection': 'wgs84', 'tiepoints': tiepoints}) is None
+
+
+class FakeFuture:
+
+    def add_done_callback(self, callback):
+        self.callback = callback
+
+    def result(self):
+        return self.response
+
+    def respond(self, success=True):
+        self.response = mtl.AddMapvizDisplay.Response(success=success)
+        self.callback(self)
+
+
+class FakeClient:
+    srv_name = 'add_mapviz_display'
+
+    def __init__(self):
+        self.requests = []
+        self.futures = []
+        self.removed = []
+
+    def call_async(self, request):
+        self.requests.append(request)
+        self.futures.append(FakeFuture())
+        return self.futures[-1]
+
+    def remove_pending_request(self, future):
+        self.removed.append(future)
+
+    def paths(self):
+        return [request.properties[0].value for request in self.requests]
+
+
+class LoaderNode(FakeNode):
+    """Runs the node's own timer against a mapviz that only responds when told to."""
+
+    on_timer = mtl.MapvizTileLoader.on_timer
+    on_tileset_response = mtl.MapvizTileLoader.on_tileset_response
+    select_tileset = mtl.MapvizTileLoader.select_tileset
+    update_tileset = mtl.MapvizTileLoader.update_tileset
+
+    def __init__(self):
+        self.display_name = 'satellite'
+        self.draw_order = 1
+        self.use_local_xy = True
+        self.georeferences = [
+            mtl.GeoReference('west.geo', 29.0, -99.0, 30.0, -98.0, 1.0),
+            mtl.GeoReference('east.geo', 29.0, -96.0, 30.0, -95.0, 1.0),
+        ]
+        self._client = FakeClient()
+        self._last_path = None
+        self._local_xy = None
+        self._request = None
+        self._request_deadline = 0.0
+
+    def set_origin(self, lat, lon):
+        self._local_xy = mtl.PoseStamped()
+        self._local_xy.pose.position.x = lon
+        self._local_xy.pose.position.y = lat
+
+
+def test_follows_a_changed_origin():
+    # Only the first origin was used (#1237).
+    node = LoaderNode()
+    node.on_timer()
+    assert node._client.paths() == []
+
+    node.set_origin(29.5, -98.5)
+    node.on_timer()
+    node._client.futures[-1].respond()
+    node.on_timer()
+    assert node._client.paths() == ['west.geo']
+
+    node.set_origin(29.5, -95.5)
+    node.on_timer()
+    node._client.futures[-1].respond()
+    node.on_timer()
+    assert node._client.paths() == ['west.geo', 'east.geo']
+
+
+def test_does_nothing_without_tile_sets():
+    node = LoaderNode()
+    node.georeferences = []
+    node.set_origin(29.5, -98.5)
+    node.on_timer()
+    assert node._client.paths() == []
+
+
+def test_gives_up_on_a_request_without_a_response(monkeypatch):
+    # The node never sent another request (#1237).
+    now = 100.0
+    monkeypatch.setattr(mtl.time, 'monotonic', lambda: now)
+    node = LoaderNode()
+    node.set_origin(29.5, -98.5)
+    node.on_timer()
+
+    now += mtl.REQUEST_TIMEOUT - 1.0
+    node.on_timer()
+    assert node._client.paths() == ['west.geo']
+
+    now += 2.0
+    node.on_timer()
+    assert node._client.removed == node._client.futures[:1]
+    assert node._client.paths() == ['west.geo', 'west.geo']
+
+    node._client.futures[-1].respond()
+    now += 2.0 * mtl.REQUEST_TIMEOUT
+    node.on_timer()
+    assert node._client.paths() == ['west.geo', 'west.geo']
+
+
+def test_a_late_response_does_not_end_the_wait_for_a_newer_request(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(mtl.time, 'monotonic', lambda: now)
+    node = LoaderNode()
+    node.set_origin(29.5, -98.5)
+    node.on_timer()
+    now += mtl.REQUEST_TIMEOUT + 1.0
+    node.on_timer()
+    assert len(node._client.futures) == 2
+
+    node._client.futures[0].respond(success=False)
+    node.on_timer()
+    assert len(node._client.futures) == 2
+
+
+def test_tries_again_after_a_failure():
+    node = LoaderNode()
+    node.set_origin(29.5, -98.5)
+    node.on_timer()
+    node._client.futures[-1].respond(success=False)
+    node.on_timer()
+    assert node._client.paths() == ['west.geo', 'west.geo']
 
 
 @pytest.mark.parametrize('fix_type', [
