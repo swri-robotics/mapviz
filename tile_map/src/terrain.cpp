@@ -287,10 +287,11 @@ QImage SlopeShade(
   const double strength = std::clamp(parameters.strength, 0.0, 1.0);
   const double scale = parameters.exaggeration / (8.0 * cell_size);
 
-  // Neighbors past the edge reuse the edge cell.
+  // NaN for cells with no data and past the edge.
   auto at = [&](int row, int col) {
-      row = std::clamp(row, 0, height - 1);
-      col = std::clamp(col, 0, width - 1);
+      if (row < 0 || row >= height || col < 0 || col >= width) {
+        return std::numeric_limits<double>::quiet_NaN();
+      }
       return static_cast<double>(heights[static_cast<size_t>(row) * width + col]);
     };
 
@@ -298,26 +299,36 @@ QImage SlopeShade(
   for (int row = 0; row < height; ++row) {
     QRgb * line = reinterpret_cast<QRgb *>(overlay.scanLine(row));
     for (int col = 0; col < width; ++col) {
-      // Cells with no data are left clear, and count as level with their
-      // neighbors when shading those.
+      // Cells with no data are left clear.
       const double e = at(row, col);
       if (std::isnan(e)) {
         line[col] = qRgba(0, 0, 0, 0);
         continue;
       }
-      auto near = [&](int r, int c) {
-          const double value = at(r, c);
-          return std::isnan(value) ? e : value;
+      // Where there is no neighbor, the slope from the opposite one goes on.
+      // Taking the ground as level there would make it look half as steep,
+      // which shows as a line along the edges of tiles.
+      auto beside = [&](int down, int right) {
+          const double value = at(row + down, col + right);
+          if (!std::isnan(value)) {
+            return value;
+          }
+          const double opposite = at(row - down, col - right);
+          return std::isnan(opposite) ? e : 2.0 * e - opposite;
+        };
+      auto diagonal = [&](int down, int right, double vertical, double horizontal) {
+          const double value = at(row + down, col + right);
+          return std::isnan(value) ? vertical + horizontal - e : value;
         };
       // Horn's method: the gradient from the eight surrounding cells.
-      const double a = near(row - 1, col - 1);
-      const double b = near(row - 1, col);
-      const double c = near(row - 1, col + 1);
-      const double d = near(row, col - 1);
-      const double f = near(row, col + 1);
-      const double g = near(row + 1, col - 1);
-      const double h = near(row + 1, col);
-      const double i = near(row + 1, col + 1);
+      const double b = beside(-1, 0);
+      const double d = beside(0, -1);
+      const double f = beside(0, 1);
+      const double h = beside(1, 0);
+      const double a = diagonal(-1, -1, b, d);
+      const double c = diagonal(-1, 1, b, f);
+      const double g = diagonal(1, -1, h, d);
+      const double i = diagonal(1, 1, h, f);
       const double dzdx = ((c + 2.0 * f + i) - (a + 2.0 * d + g)) * scale;
       const double dzdy = ((g + 2.0 * h + i) - (a + 2.0 * b + c)) * scale;
 
