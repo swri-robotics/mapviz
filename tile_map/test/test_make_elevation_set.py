@@ -37,6 +37,7 @@ mes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mes)
 
 if mes.gdal is not None:
+    from osgeo import osr
     mes.gdal.UseExceptions()
 
 needs_gdal = pytest.mark.skipif(mes.gdal is None, reason='GDAL Python bindings not installed')
@@ -78,6 +79,32 @@ def test_tiles_cover_the_bounds():
     assert mes.tile_column(-180.0, 3) == 0 and mes.tile_column(180.0, 3) == 7
 
 
+def test_tiles_go_on_past_180_degrees():
+    # Column 0 comes after the last one, 1023.
+    bounds = (-17.1, 179.8, -16.6, -179.8)
+    x0, x1, _, _ = mes.terrarium_tiles(bounds, 10)
+    assert (x0, x1) == (1023, 1024)
+    fetched = set()
+
+    def fetch(zoom, x, y):
+        fetched.add(x)
+        return mes.encode(np.full((256, 256), 1.0 if x == 0 else 2.0))[..., :3]
+
+    heights, transform, srs = mes.mosaic_terrarium(bounds, 10, fetch=fetch, workers=2)
+    assert fetched == {1023, 0}
+    assert heights.shape[1] == 512
+    assert (heights[:, :256] == 2.0).all() and (heights[:, 256:] == 1.0).all()
+    # The line, between the two columns, is in the middle of the map.
+    assert srs == mes.MERCATOR_AROUND_180
+    assert transform[0] + 256 * transform[1] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_middle_of_bounds_that_cross_180_degrees():
+    assert mes.center_of((-17.0, 179.8, -16.0, -179.4)) == pytest.approx((-16.5, -179.8))
+    assert mes.center_of((-17.0, 179.4, -16.0, -179.8)) == pytest.approx((-16.5, 179.8))
+    assert mes.center_of((29.0, -99.0, 30.0, -98.0)) == pytest.approx((29.5, -98.5))
+
+
 def test_utm_zones():
     assert mes.utm_zone(29.45, -98.61) == (14, 'R')
     assert mes.utm_zone(-33.9, 151.2) == (56, 'H')
@@ -110,7 +137,8 @@ def test_mosaic_joins_tiles_in_web_mercator():
     def fetch(zoom, x, y):
         return mes.encode(np.full((256, 256), float((x - x0) * 10 + (y - y0))))[..., :3]
 
-    heights, transform = mes.mosaic_terrarium(bounds, 15, fetch=fetch, workers=2)
+    heights, transform, srs = mes.mosaic_terrarium(bounds, 15, fetch=fetch, workers=2)
+    assert srs == 'EPSG:3857'
     assert heights.shape == ((y1 - y0 + 1) * 256, (x1 - x0 + 1) * 256)
     assert heights[0, 0] == 0.0
     assert heights[-1, -1] == (x1 - x0) * 10 + (y1 - y0)
@@ -374,6 +402,90 @@ def test_other_files_keep_their_longitudes(west, step, tmp_path):
     assert corners(info)[2] == pytest.approx(west + 50 * step, abs=0.5 * step)
 
 
+def height_at(longitude, latitude):
+    """Heights that rise going east past 180 degrees, and going north."""
+    return 1000.0 + 500.0 * (longitude % 360.0 - 180.0) + 100.0 * latitude
+
+
+def expect_heights(tmp_path, info):
+    """Check that every height in the set's layer 0 is that of its place."""
+    west, north, east, south = corners(info)
+    size = 256
+    for path in (tmp_path / 'sets' / 'site' / 'layer0').iterdir():
+        row, column = int(path.stem[4:9]) * size, int(path.stem[10:15]) * size
+        decoded = mes.decode(np.moveaxis(mes.gdal.Open(str(path)).ReadAsArray(), 0, -1))
+        x = west + (np.arange(size) + column + 0.5) * (east - west) / info['image_width']
+        y = north + (np.arange(size) + row + 0.5) * (south - north) / info['image_height']
+        if info['projection'] == 'utm':
+            source = osr.SpatialReference()
+            source.ImportFromEPSG(
+                (32600 if info['utm_band'] >= 'N' else 32700) + info['utm_zone'])
+            target = osr.SpatialReference()
+            target.ImportFromEPSG(4326)
+            target.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            transform = osr.CoordinateTransformation(source, target)
+            x, y = np.moveaxis(np.array(transform.TransformPoints(
+                np.dstack(np.meshgrid(x, y)).reshape(-1, 2).tolist())).reshape(size, size, 3),
+                -1, 0)[:2]
+        else:
+            x, y = np.meshgrid(x, y)
+        in_set = np.zeros((size, size), dtype=bool)
+        in_set[:info['image_height'] - row, :info['image_width'] - column] = True
+        assert np.isfinite(decoded[in_set]).all()
+        assert decoded[in_set] == pytest.approx(height_at(x, y)[in_set], abs=0.5)
+
+
+BOUNDS_ACROSS_180 = ['--bounds', '-17.1', '179.8', '-16.6', '-179.8']
+
+
+@needs_gdal
+@pytest.mark.parametrize('projection', ['wgs84', 'utm'])
+@pytest.mark.parametrize('source', ['terrarium', 'dem'])
+def test_bounds_can_cross_180_degrees(source, projection, tmp_path, monkeypatch, capfd):
+    if source == 'terrarium':
+        def fetch(zoom, x, y):
+            n = 2 ** zoom
+            longitudes = (x + (np.arange(256) + 0.5) / 256) / n * 360.0 - 180.0
+            r = math.pi * (1.0 - 2.0 * (y + (np.arange(256) + 0.5) / 256) / n)
+            latitudes = np.degrees(np.arctan(np.sinh(r)))
+            return mes.encode(height_at(*np.meshgrid(longitudes, latitudes)))[..., :3]
+
+        real = mes.mosaic_terrarium
+        monkeypatch.setattr(
+            mes, 'mosaic_terrarium',
+            lambda bounds, zoom, progress: real(bounds, zoom, fetch=fetch, progress=progress))
+        args = ['terrarium', '--zoom', '10']
+    else:
+        # A file on either side.
+        files = []
+        for west in (179.0, -180.0):
+            path = str(tmp_path / f'{west}.tif')
+            dataset = mes.gdal.GetDriverByName('GTiff').Create(
+                path, 500, 500, 1, mes.gdal.GDT_Float32)
+            dataset.SetProjection('EPSG:4326')
+            dataset.SetGeoTransform((west, 0.002, 0.0, -16.4, 0.0, -0.002))
+            centers = (np.arange(500) + 0.5) * 0.002
+            dataset.GetRasterBand(1).WriteArray(
+                height_at(*np.meshgrid(west + centers, -16.4 - centers)).astype(np.float32))
+            dataset = None
+            files.append(path)
+        args = ['dem', *files]
+
+    assert mes.main([*args, *BOUNDS_ACROSS_180, '--projection', projection,
+                     '--output', str(tmp_path / 'sets'), '--name', 'site']) == 0
+    assert capfd.readouterr().err == ''
+    info = yaml.safe_load((tmp_path / 'sets' / 'site.geo').read_text(encoding='utf-8'))
+    west, north, east, south = corners(info)
+    if projection == 'wgs84':
+        assert (west, north, east, south) == pytest.approx((179.8, -16.6, 180.2, -17.1), abs=0.002)
+    else:
+        assert info['utm_zone'] in (1, 60)
+        # 0.4 degrees of longitude and 0.5 of latitude.
+        assert east - west == pytest.approx(43000.0, abs=1000.0)
+        assert north - south == pytest.approx(55500.0, abs=1500.0)
+    expect_heights(tmp_path, info)
+
+
 @needs_gdal
 def test_utm_zone_of_a_file_past_180_degrees(tmp_path):
     path = write_dem(tmp_path / 'dem.tif', transform=(195.0, 0.0002, 0.0, 10.0, 0.0, -0.0002))
@@ -426,6 +538,12 @@ def test_terrarium_credit_names_the_regional_sources():
     assert 'INEGI' not in credit((14.55, -90.60, 14.70, -90.45), 12)  # Guatemala City
     assert 'EU-DEM' not in credit((50.40, 30.40, 50.50, 30.60), 12)  # Kyiv
 
+    # An area across 180 degrees is credited for both sides of it.
+    assert 'New Zealand' in credit((-40.0, 178.0, -39.0, -179.0), 12)
+    assert 'New Zealand' not in credit((-40.0, 179.0, -39.0, -179.0), 12)
+    assert '3DEP' in credit((60.5, 179.0, 61.5, -179.0), 12)
+    assert '3DEP' not in credit((60.5, 178.0, 61.5, 179.0), 12)
+
     vienna = mes.terrarium_attribution((48.1, 16.2, 48.3, 16.5), 12)
     assert 'Geländemodell' in vienna
     assert 'EU-DEM layers' in vienna
@@ -470,6 +588,11 @@ def test_unknown_height_unit_is_refused():
     (['-91', '-98.7', '29.5', '-98.55'], 'latitudes must be from -90 to 90'),
     (['29.4', '-98.7', '29.5', '181'], 'longitudes must be from -180 to 180'),
     (['nan', '-98.7', '29.5', '-98.55'], 'latitudes must be from -90 to 90'),
+    # No width, whichever way around.
+    (['29.4', '180', '29.5', '-180'], 'WEST must be less than EAST'),
+    (['29.4', '10', '29.5', '10'], 'WEST must be less than EAST'),
+    # The shortest way between these doesn't cross 180 degrees.
+    (['29.4', '100', '29.5', '-80'], 'WEST must be less than EAST'),
 ])
 @pytest.mark.parametrize('source', ['terrarium', 'dem'])
 def test_bad_bounds_are_refused(source, bounds, problem, capsys):
@@ -479,10 +602,16 @@ def test_bad_bounds_are_refused(source, bounds, problem, capsys):
     assert problem in capsys.readouterr().err
 
 
-def test_good_bounds_are_taken():
-    args = mes.parse_args(['terrarium', '--bounds', '-90', '-180', '90', '180',
-                           '--output', 'o', '--name', 'n'])
-    assert args.bounds == [-90.0, -180.0, 90.0, 180.0]
+@pytest.mark.parametrize('bounds, crosses', [
+    (['-90', '-180', '90', '180'], False),
+    (['-10', '-100', '10', '100'], False),
+    (['-17.1', '179.8', '-16.6', '-179.8'], True),
+    (['-10', '100', '10', '-81'], True),
+])
+def test_good_bounds_are_taken(bounds, crosses):
+    args = mes.parse_args(['terrarium', '--bounds', *bounds, '--output', 'o', '--name', 'n'])
+    assert args.bounds == [float(value) for value in bounds]
+    assert mes.crosses_180(args.bounds) == crosses
 
 
 @pytest.mark.parametrize('source', ['terrarium', 'dem'])
