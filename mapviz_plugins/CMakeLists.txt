@@ -192,6 +192,7 @@ set(SRC_FILES
   src/float_plugin.cpp
   src/gps_plugin.cpp
   src/grid_plugin.cpp
+  src/image_overlay.cpp
   src/image_plugin.cpp
   src/laserscan_plugin.cpp
   src/marker_plugin.cpp

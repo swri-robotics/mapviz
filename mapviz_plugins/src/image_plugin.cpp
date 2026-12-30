@@ -33,7 +33,6 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
-#include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QPushButton>
 #include <QSpinBox>
@@ -50,7 +49,9 @@
 
 #include <image_transport/exception.hpp>
 #include <image_transport/image_transport.hpp>
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/status_label.hpp>
+#include <mapviz_plugins/image_overlay.hpp>
 #include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/topic_select.hpp>
 #include <opencv2/core.hpp>
@@ -451,11 +452,14 @@ QWidget * ImagePlugin::GetConfigWidget(QWidget * parent)
 bool ImagePlugin::Initialize(QOpenGLWidget * canvas)
 {
   canvas_ = canvas;
-  canvas->makeCurrent();
-  initializeOpenGLFunctions();
-  canvas->doneCurrent();
 
   return true;
+}
+
+void ImagePlugin::Shutdown()
+{
+  const mapviz::CanvasContext context(canvas_);
+  overlay_.Release();
 }
 
 cv::Size2d ImagePlugin::DrawnSize() const
@@ -481,37 +485,7 @@ void ImagePlugin::ScaleImage(double width, double height)
   }
 
   cv::resize(cv_image_->image, scaled_image_, cv::Size2f(width, height), 0, 0, cv::INTER_AREA);
-}
-
-void ImagePlugin::DrawIplImage(cv::Mat * image)
-{
-  // TODO(malban) glTexture2D may be more efficient than glDrawPixels
-
-  if (image == nullptr || image->cols == 0 || image->rows == 0) {
-    return;
-  }
-
-  GLenum format;
-  switch (image->channels()) {
-    case 1:
-      format = GL_LUMINANCE;
-      break;
-    case 2:
-      format = GL_LUMINANCE_ALPHA;
-      break;
-    case 3:
-      format = GL_BGR;
-      break;
-    default:
-      return;
-  }
-
-  glPixelZoom(1.0f, -1.0f);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glDrawPixels(image->cols, image->rows, format, GL_UNSIGNED_BYTE, image->ptr());
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-
-  PrintInfo("OK");
+  overlay_.SetImage(scaled_image_);
 }
 
 void ImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
@@ -527,9 +501,12 @@ void ImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   const double width = size.width;
   const double height = size.height;
 
-  // Scale the source image if necessary
-  if (width != last_width_ || height != last_height_) {
-    ScaleImage(width, height);
+  // Scale the source image if necessary, to the pixels of the screen, which a
+  // scaled (HiDPI) display has more of.
+  const double pixel_ratio = canvas_->devicePixelRatioF();
+  const cv::Size2d scaled_size = LimitDrawnSize(width * pixel_ratio, height * pixel_ratio);
+  if (scaled_size.width != last_width_ || scaled_size.height != last_height_) {
+    ScaleImage(scaled_size.width, scaled_size.height);
   }
 
   // Calculate the correct render position
@@ -564,19 +541,13 @@ void ImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
     y_pos = canvas_->height() - height - y_offset;
   }
 
-  glMatrixMode(GL_PROJECTION);
-  glPushMatrix();
-  glLoadIdentity();
-  glOrtho(0, canvas_->width(), canvas_->height(), 0, -0.5f, 0.5f);
+  if (!scaled_image_.empty()) {
+    overlay_.Draw(*canvas_, ImageOverlay::DevicePixels(x_pos, y_pos, size, pixel_ratio));
+    PrintInfo("OK");
+  }
 
-  glRasterPos2d(x_pos, y_pos);
-
-  DrawIplImage(&scaled_image_);
-
-  glPopMatrix();
-
-  last_width_ = width;
-  last_height_ = height;
+  last_width_ = scaled_size.width;
+  last_height_ = scaled_size.height;
 }
 
 void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)

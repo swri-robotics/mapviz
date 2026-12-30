@@ -30,12 +30,12 @@
 #define MAPVIZ_PLUGINS__DISPARITY_PLUGIN_HPP_
 
 // QT libraries
-#include <QOpenGLFunctions_1_1>
 #include <QObject>
 #include <QString>
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz_plugins/image_overlay.hpp>
 
 // ROS libraries
 #ifdef USE_CVBRIDGE_H_FILES
@@ -55,7 +55,7 @@
 
 namespace mapviz_plugins
 {
-class DisparityPlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_1_1
+class DisparityPlugin : public mapviz::MapvizPlugin
 {
   Q_OBJECT
 
@@ -83,7 +83,7 @@ public:
   ~DisparityPlugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -127,6 +127,7 @@ private:
 
   bool has_image_;
 
+  /// The size of scaled_image_, or 0 when there is a new image to scale.
   double last_width_;
   double last_height_;
 
@@ -137,6 +138,7 @@ private:
 
   cv::Mat_<cv::Vec3b> disparity_color_;
   cv::Mat scaled_image_;
+  ImageOverlay overlay_;
 
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDisparity(const stereo_msgs::msg::DisparityImage::ConstSharedPtr disparity);
@@ -144,7 +146,6 @@ private:
   /// The size to draw the image at, in pixels, within LimitDrawnSize().
   cv::Size2d DrawnSize() const;
   void ScaleImage(double width, double height);
-  void DrawIplImage(cv::Mat * image);
 
   std::string AnchorToString(Anchor anchor);
   std::string UnitsToString(Units units);

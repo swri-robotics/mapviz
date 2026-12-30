@@ -31,6 +31,8 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QOpenGLWidget>
+#include <QRect>
+#include <QSize>
 #include <QSpinBox>
 #include <QString>
 #include <Qt>
@@ -67,6 +69,7 @@
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
+#include <mapviz_plugins/image_overlay.hpp>
 #include <mapviz_plugins/image_plugin.hpp>
 #include <mapviz_plugins/image_size.hpp>
 #include <mapviz_plugins/laserscan_plugin.hpp>
@@ -1632,6 +1635,20 @@ TEST(ImageSize, RejectsTooLittleData)
   using sensor_msgs::image_encodings::BGR8;
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 23)));
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 1, 2, 0x80000002u, 4)));
+}
+
+TEST(ImageOverlay, CoversTheSizeAskedForOnAnyScreen)
+{
+  using mapviz_plugins::ImageOverlay;
+  // It is measured in logical pixels, but took up as many device pixels, which
+  // are smaller on a HiDPI display (#1255).
+  const cv::Size2d size(320.0, 240.0);
+  EXPECT_EQ(QRect(20, 10, 320, 240), ImageOverlay::DevicePixels(20.0, 10.0, size, 1.0));
+  EXPECT_EQ(QRect(40, 20, 640, 480), ImageOverlay::DevicePixels(20.0, 10.0, size, 2.0));
+  EXPECT_EQ(QRect(30, 15, 480, 360), ImageOverlay::DevicePixels(20.0, 10.0, size, 1.5));
+  // It can start outside the canvas.
+  EXPECT_EQ(QRect(-200, -20, 640, 480), ImageOverlay::DevicePixels(-100.0, -10.0, size, 2.0));
+  EXPECT_EQ(QSize(1, 1), ImageOverlay::DevicePixels(0.0, 0.0, {0.2, 0.2}, 1.0).size());
 }
 
 TEST(ImageSize, LimitsTheDrawnSize)

@@ -30,7 +30,6 @@
 #define MAPVIZ_PLUGINS__IMAGE_PLUGIN_HPP_
 
 // QT libraries
-#include <QOpenGLFunctions_1_1>
 #include <QObject>
 #include <QMetaType>
 #include <QByteArray>
@@ -38,6 +37,7 @@
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz_plugins/image_overlay.hpp>
 
 // ROS libraries
 #include <image_transport/subscriber.hpp>
@@ -57,7 +57,7 @@
 
 namespace mapviz_plugins
 {
-class ImagePlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_1_1
+class ImagePlugin : public mapviz::MapvizPlugin
 {
   Q_OBJECT
   /// Hands the display images directly, for the unit tests.
@@ -83,7 +83,7 @@ public:
   ~ImagePlugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   void SetNode(rclcpp::Node & node) override;
 
@@ -145,6 +145,7 @@ private:
   bool force_resubscribe_;
   bool has_image_;
 
+  /// The size of scaled_image_, or 0 when there is a new image to scale.
   double last_width_;
   double last_height_;
   double original_aspect_ratio_;
@@ -154,6 +155,7 @@ private:
 
   cv_bridge::CvImagePtr cv_image_;
   cv::Mat scaled_image_;
+  ImageOverlay overlay_;
 
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
   void imageCallback(const sensor_msgs::msg::Image::ConstSharedPtr & image);
@@ -161,7 +163,6 @@ private:
   /// The size to draw the image at, in pixels, within LimitDrawnSize().
   cv::Size2d DrawnSize() const;
   void ScaleImage(double width, double height);
-  void DrawIplImage(cv::Mat * image);
 
   std::string AnchorToString(Anchor anchor);
   std::string UnitsToString(Units units);
