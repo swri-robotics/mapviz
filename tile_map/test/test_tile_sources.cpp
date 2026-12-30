@@ -31,7 +31,10 @@
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QEventLoop>
+#include <QFile>
+#include <QIODevice>
 #include <QImage>
+#include <QNetworkAccessManager>
 #include <QObject>
 #include <QSize>
 #include <QString>
@@ -67,6 +70,14 @@ public:
     QObject::connect(
       this, &TileSource::ErrorMessage,
       [this](const std::string & error) {errors_.push_back(error);});
+    QObject::connect(
+      &network_manager_, &QNetworkAccessManager::finished,
+      [this]() {
+        replies_++;
+        if (clear_key_when_ready_ && IsReady()) {
+          SetApiKey("");
+        }
+      });
   }
 
   using BingSource::GenerateQuadKey;
@@ -78,7 +89,25 @@ public:
   /// The error messages emitted so far.
   const std::vector<std::string> & Errors() const {return errors_;}
 
+  /// Has the key cleared as soon as its metadata has been handled, while the
+  /// logo is still on its way.
+  void ClearKeyWhenReady() {clear_key_when_ready_ = true;}
+
+  /// Runs the event loop until @p replies more have been handled, or five
+  /// seconds pass.
+  bool WaitForReplies(int replies)
+  {
+    const int target = replies_ + replies;
+    QDeadlineTimer deadline(5000);
+    while (replies_ < target && !deadline.hasExpired()) {
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    return replies_ >= target;
+  }
+
 private:
+  int replies_ = 0;
+  bool clear_key_when_ready_ = false;
   std::vector<std::string> errors_;
 };
 
@@ -288,6 +317,99 @@ TEST(BingSource, WaitsForMetadataAfterANewKey)
   source.HandleMetadata(QByteArray::fromStdString(BingMetadata("")));
   EXPECT_TRUE(source.IsReady());
   EXPECT_NE(revision, source.TileRevision());
+}
+
+/// Files that stand in for Bing's replies, one for each API key.
+class BingReplies
+{
+public:
+  /// What to pass to SetMetadataUrl().
+  QString Url() const {return "file://" + dir_.path() + "/{api_key}.json";}
+
+  void Write(const QString & api_key, const std::string & metadata) const
+  {
+    QFile file(dir_.filePath(api_key + ".json"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray::fromStdString(metadata));
+  }
+
+  /// Writes metadata for the key, with a logo.
+  void WriteWithLogo(const QString & api_key) const
+  {
+    const QString logo_path = dir_.filePath("logo.png");
+    QImage logo(40, 10, QImage::Format_ARGB32);
+    logo.fill(Qt::blue);
+    ASSERT_TRUE(logo.save(logo_path));
+    Write(api_key, BingMetadata(QUrl::fromLocalFile(logo_path).toString().toStdString()));
+  }
+
+private:
+  QTemporaryDir dir_;
+};
+
+TEST(BingSource, ClearingTheKeyDropsItsData)
+{
+  // The map kept requesting tiles with the URL it got for the old key (#1247).
+  BingReplies replies;
+  replies.WriteWithLogo("old");
+  TestBingSource source;
+  source.SetMetadataUrl(replies.Url());
+  source.SetApiKey("old");
+  ASSERT_TRUE(source.WaitForReplies(2));
+  ASSERT_TRUE(source.IsReady());
+  const auto view = View(15, 29.4, -98.6, 29.5, -98.5);
+  ASSERT_NE("", source.GetAttribution(view));
+  ASSERT_FALSE(source.GetAttributionLogo().isNull());
+  ASSERT_NE("", source.GenerateTileUrl(3, 1, 2));
+
+  source.SetApiKey("");
+  EXPECT_FALSE(source.IsReady());
+  EXPECT_EQ("", source.GetAttribution(view));
+  EXPECT_TRUE(source.GetAttributionLogo().isNull());
+  EXPECT_EQ("", source.GenerateTileUrl(3, 1, 2));
+}
+
+TEST(BingSource, IgnoresRepliesForAnEarlierKey)
+{
+  // They were used as if they were for the new key (#1247).
+  BingReplies replies;
+  replies.WriteWithLogo("old");
+  replies.Write("rejected", R"({"statusCode": 401})");
+  TestBingSource source;
+  source.SetMetadataUrl(replies.Url());
+  source.SetApiKey("old");
+  source.SetApiKey("rejected");
+  ASSERT_TRUE(source.WaitForReplies(2));
+  EXPECT_FALSE(source.IsReady());
+  EXPECT_EQ((std::vector<std::string>{"Bing authorization error: 401"}), source.Errors());
+
+  source.SetApiKey("old");
+  source.SetApiKey("");
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_FALSE(source.IsReady());
+
+  // The logo is downloaded after the rest.
+  source.ClearKeyWhenReady();
+  source.SetApiKey("old");
+  ASSERT_TRUE(source.WaitForReplies(2));
+  EXPECT_EQ("", source.GetApiKey());
+  EXPECT_TRUE(source.GetAttributionLogo().isNull());
+}
+
+TEST(BingSource, AsksAgainForTheSameKey)
+{
+  // This is how to try again after Bing couldn't be reached.
+  BingReplies replies;
+  TestBingSource source;
+  source.SetMetadataUrl(replies.Url());
+  source.SetApiKey("key");
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_FALSE(source.IsReady());
+
+  replies.Write("key", BingMetadata(""));
+  source.SetApiKey("key");
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_TRUE(source.IsReady());
 }
 
 TEST(BingSource, HasNoAttributionBeforeMetadata)

@@ -114,7 +114,8 @@ public:
    * Bing requires an API key in order to access its tiles.  The key provided
    * will determine the URL we use to retrieve map tiles, so setting the API
    * key will also cause this object to make a network request to the Bing Map
-   * server to get the appropriate URL.
+   * server to get the appropriate URL.  An empty key clears it, and no tiles
+   * are available until another one is set.
    *
    * More information about getting an API key:
    * https://msdn.microsoft.com/en-us/library/ff428642.aspx
@@ -166,6 +167,9 @@ protected:
   };
 
   QString api_key_;
+  /// Incremented whenever the key is set, so that replies to requests made
+  /// before that are ignored.
+  int generation_ = 0;
   QImage logo_;
   std::vector<ImageryProvider> providers_;
   std::hash<std::string> hash_;

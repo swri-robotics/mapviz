@@ -804,8 +804,16 @@ void TileMapPlugin::UpdateStatus()
     return;
   }
 
-  if (!CurrentSource()) {
+  const std::shared_ptr<TileSource> source = CurrentSource();
+  if (!source) {
     PrintWarning("Enter a tile URL and click Save to create this source");
+    return;
+  }
+
+  // Bing has no tiles to draw without a key.
+  const auto bing = std::dynamic_pointer_cast<BingSource>(source);
+  if (bing && bing->GetApiKey().isEmpty()) {
+    PrintWarning("Enter a Bing API key and click Save");
     return;
   }
 
