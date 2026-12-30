@@ -1107,14 +1107,13 @@ bool TileMapPlugin::UpdateView(double x, double y, double scale)
   center = to_wgs84 * center;
 
   if (InDegrees(target_frame_)) {
-    copies_ = MapCopies(center.x(), 0.5 * scale * std::hypot(canvas_->width(), canvas_->height()));
     map_25d_.SetTransform(to_target_, DegreesToMetersNear(center.x()));
     // The view can be moved past 180 degrees.
     center.setX(std::remainder(center.x(), 360.0));
   } else {
-    copies_ = {0.0};
     map_25d_.SetTransform(to_target_, to_target_);
   }
+  double radius = 0.5 * scale * std::hypot(canvas_->width(), canvas_->height());
   // The layers take meters per pixel.
   scale *= meters_per_unit_;
 
@@ -1148,6 +1147,15 @@ bool TileMapPlugin::UpdateView(double x, double y, double scale)
       view_bounds_ = ViewAround(
         center.y(), center.x(), scale, last_width_, last_height_, level);
     }
+  }
+
+  copies_ = {0.0};
+  if (InDegrees(target_frame_)) {
+    if ((render_25d_ && map_25d_.GroundCrosses180()) || (topographic_ && contours_.Crosses180())) {
+      // The elevation set can reach into the view from the next copy.
+      radius += 180.0;
+    }
+    copies_ = MapCopies(x, radius);
   }
   return true;
 }

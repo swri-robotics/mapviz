@@ -109,6 +109,10 @@ public:
   /// The transform from WGS84 into the frame being drawn.
   void SetTransform(const swri_transform_util::Transform & wgs84_to_target);
 
+  /// True if the lines come from an elevation set that crosses 180 degrees
+  /// longitude, so that they can reach past the end of the map.
+  bool Crosses180() const {return block_.set && block_.set->Crosses180();}
+
   /// The area being drawn: its center, meters per pixel and size in pixels.
   void SetView(double latitude, double longitude, double scale, int32_t width, int32_t height);
 

@@ -41,14 +41,23 @@
 #include <cmath>
 #include <cstdint>
 #include <future>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tile_map/contour_layer.hpp>
+#include <tile_map/contours.hpp>
+#include <tile_map/degrees_frame.hpp>
 #include <tile_map/elevation_set.hpp>
 #include <tile_map/terrain.hpp>
+
+#include "swri_transform_util/local_xy_util.h"
+#include "swri_transform_util/transform.h"
+#include "swri_transform_util/utm_util.h"
+#include "swri_transform_util/wgs84_transformer.h"
 
 using tile_map::ContourLayer;
 using tile_map::ElevationLibrary;
@@ -77,9 +86,10 @@ void WriteText(const QString & path, const QString & text)
 }
 
 /// Writes a wgs84 set 512 x 300 pixels with 256 pixel tiles, 0.0001 degrees
-/// per pixel from (29.47 N, 98.63 W), whose heights rise 1 m per column.
+/// per pixel from 29.47 N and a longitude, whose heights rise 1 m per column.
 /// Only layer 0's first tile is written; its last row has no data.
-QString WriteWgs84Set(const QString & folder, const QString & name, double degrees = 0.0001)
+QString WriteWgs84Set(
+  const QString & folder, const QString & name, double degrees = 0.0001, double west = -98.63)
 {
   QDir(folder).mkpath(name + "/layer0");
   QImage tile(256, 256, QImage::Format_ARGB32);
@@ -89,7 +99,6 @@ QString WriteWgs84Set(const QString & folder, const QString & name, double degre
     }
   }
   tile.save(folder + "/" + name + "/layer0/tile00000x00000.png");
-  const double west = -98.63;
   const double north = 29.47;
   WriteText(
     folder + "/" + name + ".geo",
@@ -129,6 +138,26 @@ protected:
 
   bool Tracing() const {return layer_.build_.valid();}
   void WaitForTracing() {layer_.build_.wait();}
+
+  /// Moves the site, and checks that its lines are placed without a jump, with
+  /// columns @p width meters apart in the frame @p to_frame goes to.
+  void ExpectEvenLines(
+    double west, const swri_transform_util::Transform & to_frame, double width)
+  {
+    // Without the last site's lines.
+    ViewElsewhere();
+    WriteWgs84Set(folder_.path(), "site", 0.0001, west);
+    auto library = std::make_shared<ElevationLibrary>();
+    library->SetDirectory(folder_.path());
+    layer_.SetElevationSource(ElevationSource::LocalOnly, library);
+    layer_.SetTransform(to_frame);
+    layer_.SetView(29.4685, std::remainder(west + 0.0128, 360.0), 2.0, 400, 300);
+    EXPECT_TRUE(layer_.Crosses180());
+    ASSERT_TRUE(GetsLines());
+    for (const auto & chunk : layer_.drawn_->chunks) {
+      EXPECT_NEAR(width, chunk.placement[0], 0.01 * width) << "column " << chunk.center.x;
+    }
+  }
 
   bool HasLines() const {return layer_.drawn_ && !layer_.drawn_->chunks.empty();}
 
@@ -235,6 +264,104 @@ TEST(ElevationSet, LoadsAUtmSet)
   set->LatLonToPixel(latitude, longitude, x, y);
   EXPECT_NEAR(200.0, x, 1e-3);
   EXPECT_NEAR(150.0, y, 1e-3);
+}
+
+TEST(ElevationSet, UtmSetsCanCross180Degrees)
+{
+  // A step across the line looked like 360 degrees, so the pixels seemed
+  // 38,000 km wide and the set didn't contain anything (#1251).
+  for (const int zone : {60, 1}) {
+    SCOPED_TRACE(zone);
+    // 10 m pixels, with the line at 17 degrees south in the middle.
+    int utm_zone;
+    char band;
+    double easting;
+    double northing;
+    swri_transform_util::UtmUtil().ToUtm(
+      -17.0, zone == 60 ? 180.0 : -180.0, utm_zone, band, easting, northing);
+    ASSERT_EQ(zone, utm_zone);
+    QTemporaryDir folder;
+    auto point = [&](int x, int y) {
+        return QString("  - point: [%1, %2, %3, %4]\n").arg(x).arg(y)
+               .arg(easting + 10.0 * (x - 200), 0, 'f', 3)
+               .arg(northing - 10.0 * (y - 150), 0, 'f', 3);
+      };
+    WriteText(
+      folder.path() + "/utm.geo",
+      QString(
+        "image_path: utm\nimage_width: 400\nimage_height: 300\nencoding: terrarium\n"
+        "projection: utm\nutm_zone: %1\nutm_band: K\ntiepoints:\n").arg(zone) +
+      point(0, 0) + point(400, 0) + point(0, 300));
+    QString error;
+    const auto set = ElevationSet::Load(folder.path() + "/utm.geo", &error);
+    ASSERT_NE(nullptr, set) << error.toStdString();
+    EXPECT_NEAR(10.0, set->PixelWidthMeters(), 0.1);
+    EXPECT_NEAR(10.0, set->PixelHeightMeters(), 0.1);
+    EXPECT_TRUE(set->Crosses180());
+
+    double x;
+    double y;
+    for (const double longitude : {180.0, -180.0}) {
+      set->LatLonToPixel(-17.0, longitude, x, y);
+      EXPECT_NEAR(200.0, x, 1e-3);
+      EXPECT_NEAR(150.0, y, 1e-3);
+    }
+    // 0.01 degrees is about 1065 m here.
+    set->LatLonToPixel(-17.0, 179.99, x, y);
+    EXPECT_NEAR(93.5, x, 0.5);
+    set->LatLonToPixel(-17.0, -179.99, x, y);
+    EXPECT_NEAR(306.5, x, 0.5);
+    EXPECT_FALSE(set->Contains(-17.0, 179.97));
+    EXPECT_FALSE(set->Contains(-17.0, -179.97));
+    EXPECT_FALSE(set->Contains(-17.0, 0.0));
+
+    // The longitude goes on past the line.
+    double latitude;
+    double west;
+    double east;
+    set->PixelToLatLon(0.0, 150.0, latitude, west);
+    set->PixelToLatLon(400.0, 150.0, latitude, east);
+    EXPECT_NEAR(0.0376, east - west, 0.001);
+  }
+}
+
+TEST(ElevationSet, Wgs84SetsCanGoPast180Degrees)
+{
+  QTemporaryDir folder;
+  auto load = [&folder](double degrees, double west) {
+      return ElevationSet::Load(WriteWgs84Set(folder.path(), "site", degrees, west));
+    };
+
+  // From either side of the line.
+  for (const double west : {179.98, -180.02}) {
+    SCOPED_TRACE(west);
+    const auto set = load(0.0001, west);
+    ASSERT_NE(nullptr, set);
+    EXPECT_TRUE(set->Crosses180());
+    EXPECT_NEAR(9.69, set->PixelWidthMeters(), 0.05);
+    EXPECT_TRUE(set->Contains(29.455, 179.99));
+    EXPECT_TRUE(set->Contains(29.455, -179.98));
+    EXPECT_FALSE(set->Contains(29.455, 179.97));
+    EXPECT_FALSE(set->Contains(29.455, -179.96));
+  }
+
+  // The whole map, with longitudes from -180 to 180 or 0 to 360.
+  const double whole = 360.0 / 512.0;
+  for (const double west : {-180.0, 0.0}) {
+    SCOPED_TRACE(west);
+    const auto set = load(whole, west);
+    ASSERT_NE(nullptr, set);
+    EXPECT_EQ(west == 0.0, set->Crosses180());
+    for (const double longitude : {-180.0, -179.0, -98.6, -1.0, 0.0, 1.0, 98.6, 179.0, 180.0}) {
+      EXPECT_TRUE(set->Contains(0.0, longitude)) << longitude;
+    }
+  }
+
+  // This is all on one side.
+  const auto set = load(0.0001, 261.37);
+  ASSERT_NE(nullptr, set);
+  EXPECT_FALSE(set->Crosses180());
+  EXPECT_TRUE(set->Contains(29.455, -98.60));
 }
 
 TEST(ElevationSet, ImageryIsNotAnElevationSet)
@@ -349,6 +476,20 @@ TEST_F(ContourLayerTest, DropsTheLinesWhereThereIsNoElevation)
   // The same when the source changes instead of the view.
   layer_.SetElevationSource(ElevationSource::LocalOnly, std::make_shared<ElevationLibrary>());
   EXPECT_FALSE(HasLines());
+}
+
+TEST_F(ContourLayerTest, PlacesLinesAcross180Degrees)
+{
+  geometry_msgs::msg::TransformStamped same;
+  same.transform.rotation.w = 1.0;
+  const swri_transform_util::Transform local(
+    std::make_shared<swri_transform_util::Wgs84ToTfTransform>(
+      same, std::make_shared<swri_transform_util::LocalXyWgs84Util>(29.47, 180.0)));
+  for (const double west : {179.99, -180.01}) {
+    SCOPED_TRACE(west);
+    ExpectEvenLines(west, local, 9.70);
+    ExpectEvenLines(west, tile_map::DegreesToMeters(), 11.13);
+  }
 }
 
 TEST_F(ContourLayerTest, DropsLinesFinishedAfterLeavingTheirArea)

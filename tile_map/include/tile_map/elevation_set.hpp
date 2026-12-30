@@ -63,7 +63,9 @@ enum class ElevationSource
  * encoding, with alpha 0 where there is no data, and the .geo says so with
  * `encoding: terrarium`.  The tiepoints map pixel corners to longitude and
  * latitude (`projection: wgs84`) or to UTM easting and northing
- * (`projection: utm`, with `utm_zone` and `utm_band`).
+ * (`projection: utm`, with `utm_zone` and `utm_band`).  In a wgs84 set that
+ * crosses 180 degrees longitude, the longitudes go on past it, as in 179 to
+ * 181.
  *
  * tile_map's make_elevation_set script writes these from AWS Terrain Tiles or
  * from elevation GeoTIFFs.
@@ -90,7 +92,9 @@ public:
   int64_t Rows(int32_t layer) const;
 
   /// Latitude and longitude of a point given in layer 0 pixels, measured
-  /// from the corner of the first pixel.
+  /// from the corner of the first pixel.  The longitude doesn't jump inside
+  /// the set, so where that crosses 180 degrees it goes on past 180 or -180.
+  /// TransformAcross180() takes such longitudes.
   void PixelToLatLon(double x, double y, double & latitude, double & longitude) const;
 
   /// The layer 0 pixel position of a latitude and longitude (the inverse of
@@ -99,6 +103,10 @@ public:
 
   /// True if the point is within the set's pixels.
   bool Contains(double latitude, double longitude) const;
+
+  /// True if part of the set is on the other side of 180 degrees longitude
+  /// from its middle.
+  bool Crosses180() const {return crosses_180_;}
 
   /// Ground size of a layer 0 pixel in meters, across (x) and down (y), at
   /// the middle of the set.
@@ -139,6 +147,7 @@ private:
   double affine_[6] = {0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
   double pixel_width_m_ = 1.0;
   double pixel_height_m_ = 1.0;
+  bool crosses_180_ = false;
 
   using TileKey = std::tuple<int32_t, int64_t, int64_t>;
   mutable std::mutex cache_mutex_;

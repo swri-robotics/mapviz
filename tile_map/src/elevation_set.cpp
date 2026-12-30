@@ -28,15 +28,18 @@
 
 #include <tile_map/elevation_set.hpp>
 
+#include <QChar>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QImage>
+#include <QList>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
+#include <initializer_list>
 #include <string>
 #include <utility>
 
@@ -194,6 +197,13 @@ std::shared_ptr<ElevationSet> ElevationSet::Load(const QString & geo_path, QStri
   // Pixel size at the middle of the set.
   const double cx = 0.5 * static_cast<double>(set->width_);
   const double cy = 0.5 * static_cast<double>(set->height_);
+  if (!set->utm_) {
+    // The longitudes can be from 0 to 360, for example.
+    double longitude;
+    double latitude;
+    set->PixelToCoordinates(cx, cy, longitude, latitude);
+    set->affine_[0] -= 360.0 * std::round(longitude / 360.0);
+  }
   double lat0;
   double lon0;
   double lat_x;
@@ -212,6 +222,14 @@ std::shared_ptr<ElevationSet> ElevationSet::Load(const QString & geo_path, QStri
   if (!(set->pixel_width_m_ > 0.0) || !(set->pixel_height_m_ > 0.0)) {
     Fail(error, "its pixels have no size");
     return nullptr;
+  }
+  for (const double x : {0.0, static_cast<double>(set->width_)}) {
+    for (const double y : {0.0, static_cast<double>(set->height_)}) {
+      double latitude;
+      double longitude;
+      set->PixelToLatLon(x, y, latitude, longitude);
+      set->crosses_180_ = set->crosses_180_ || std::abs(longitude) > 180.0;
+    }
   }
   return set;
 }
@@ -241,6 +259,9 @@ void ElevationSet::PixelToLatLon(double x, double y, double & latitude, double &
   PixelToCoordinates(x, y, cx, cy);
   if (utm_) {
     Utm().ToLatLon(utm_zone_, utm_band_, cx, cy, latitude, longitude);
+    // Sets in the first and last zones can cross 180 degrees.
+    const double zone_middle = 6.0 * utm_zone_ - 183.0;
+    longitude = zone_middle + std::remainder(longitude - zone_middle, 360.0);
   } else {
     longitude = cx;
     latitude = cy;
@@ -274,7 +295,8 @@ void ElevationSet::LatLonToPixel(double latitude, double longitude, double & x, 
       return;
     }
     const double dlat = latitude - lat;
-    const double dlon = longitude - lon;
+    // The short way around.
+    const double dlon = std::remainder(longitude - lon, 360.0);
     const double dx = (d * dlat - b * dlon) / det;
     const double dy = (a * dlon - c * dlat) / det;
     x += dx;

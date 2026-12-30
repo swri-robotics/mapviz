@@ -170,6 +170,13 @@ public:
   /// ground layers can go between it and DrawRaised().
   void DrawGround();
 
+  /// True if the shading comes from an elevation set that crosses 180 degrees
+  /// longitude, so that it can reach past the end of the map.
+  bool GroundCrosses180() const
+  {
+    return terrain_enabled_ && local_terrain_.Set() && local_terrain_.Set()->Crosses180();
+  }
+
   /// Draws what stands up out of the map: buildings and trees.
   void DrawRaised();
 
