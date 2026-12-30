@@ -476,6 +476,16 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  if(nav2_msgs_FOUND)
+    ament_add_gtest(test_move_base_plugin test/test_move_base_plugin.cpp
+      ENV QT_QPA_PLATFORM=offscreen)
+    if(TARGET test_move_base_plugin)
+      target_link_libraries(test_move_base_plugin ${PROJECT_NAME})
+      target_include_directories(test_move_base_plugin
+        PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+    endif()
+  endif()
+
   ament_add_gtest(test_has_position test/test_has_position.cpp)
   if(TARGET test_has_position)
     target_include_directories(test_has_position PRIVATE include)

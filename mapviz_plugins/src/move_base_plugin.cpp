@@ -46,7 +46,7 @@
 // C++ standard libraries
 #include <array>
 #include <cmath>
-#include <cstdio>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
@@ -101,6 +101,18 @@ constexpr int kServerPollIntervalMs = 1000;
 
 // Publisher queue depth for /initialpose.
 constexpr int kInitialPoseQueueDepth = 1;
+
+// How far off an initial pose placed by hand may be, as variances in m^2 and
+// rad^2.  These are the defaults of RViz's 2D Pose Estimate tool: standard
+// deviations of half a meter and 15 degrees.
+constexpr double kInitialPosePositionVariance = 0.5 * 0.5;
+constexpr double kInitialPoseYawVariance = (M_PI / 12.0) * (M_PI / 12.0);
+
+// Where the variances are in a pose's row-major 6x6 covariance, whose rows are
+// x, y, z, roll, pitch and yaw.
+constexpr size_t kVarianceX = 0;
+constexpr size_t kVarianceY = 7;
+constexpr size_t kVarianceYaw = 35;
 
 // Throttle for status-label updates, in seconds.
 constexpr double kStatusThrottleSec = 1.0;
@@ -218,7 +230,8 @@ void MoveBasePlugin::timerCallback()
   const bool connected = move_base_client_ && move_base_client_->action_server_is_ready();
   ui_.pushButtonAbort->setEnabled(connected);
   ui_.pushButtonGoalPose->setEnabled(connected);
-  ui_.pushButtonInitialPose->setEnabled(connected);
+  // The initial pose goes to the localization node, which doesn't need the
+  // action server.  Nav2 can even wait for the pose before starting it.
 
   if (!connected) {
     PrintError("[navigate_to_pose] server not connected");
@@ -342,6 +355,10 @@ bool MoveBasePlugin::handleMouseRelease([[maybe_unused]] QMouseEvent * event)
     initpose.pose.pose.position.y = arrow_tail_position_.y();
     initpose.pose.pose.position.z = 0.0;
     initpose.pose.pose.orientation = tf2::toMsg(quat);
+    // All zeros would mean that the pose is exact.
+    initpose.pose.covariance[kVarianceX] = kInitialPosePositionVariance;
+    initpose.pose.covariance[kVarianceY] = kInitialPosePositionVariance;
+    initpose.pose.covariance[kVarianceYaw] = kInitialPoseYawVariance;
 
     init_pose_pub_->publish(initpose);
     ui_.pushButtonInitialPose->setChecked(false);

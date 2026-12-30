@@ -60,6 +60,10 @@ class MoveBasePlugin : public mapviz::MapvizPlugin, protected QOpenGLFunctions_1
 {
   Q_OBJECT
 
+  /// The canvas and publisher are normally set up by Initialize(), which needs
+  /// an OpenGL context, so the unit test fixture is a friend that can set them.
+  friend class MoveBasePluginTest;
+
 public:
   using NavigateToPose = nav2_msgs::action::NavigateToPose;
   using GoalHandle = rclcpp_action::ClientGoalHandle<NavigateToPose>;
