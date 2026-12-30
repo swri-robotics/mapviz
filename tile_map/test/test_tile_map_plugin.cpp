@@ -28,6 +28,7 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QImage>
 #include <QInputDialog>
@@ -74,6 +75,7 @@ public:
   using tile_map::TileMapPlugin::HandleTileFailure;
   using tile_map::TileMapPlugin::Paint;
   using tile_map::TileMapPlugin::SaveCustomSource;
+  using tile_map::TileMapPlugin::SelectSource;
   using tile_map::TileMapPlugin::TestTileSource;
 };
 
@@ -245,6 +247,48 @@ TEST(TileMapConfig, SkipsCustomSourceOfUnknownType)
     "source: OSM Basemap\n");
 
   EXPECT_EQ(std::vector<std::string>{"OSM Basemap"}, CustomSourceNames(saved));
+  EXPECT_EQ("OSM Basemap", saved["source"].as<std::string>());
+}
+
+TEST(TileMapConfig, KeepsTheNameOfAMissingSource)
+{
+  // Carto was shown without a word, and replaced the name when the config was
+  // saved (#1248).
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  QWidget * widget = plugin.GetConfigWidget(nullptr);
+  auto * status = widget->findChild<QLabel *>(QString("status"));
+  auto * combo = widget->findChild<QComboBox *>(QString("source_combo"));
+  ASSERT_NE(nullptr, status);
+  ASSERT_NE(nullptr, combo);
+  const std::string shown = combo->currentText().toStdString();
+  const auto warning = [&shown](const std::string & name) {
+      return "There is no tile source named \"" + name + "\"; showing " + shown + " instead";
+    };
+
+  YAML::Node saved = SaveAfterLoading(plugin, "source: Not Here");
+  EXPECT_EQ(warning("Not Here"), status->text().toStdString());
+  EXPECT_EQ(shown, combo->currentText().toStdString());
+  EXPECT_EQ("Not Here", saved["source"].as<std::string>());
+
+  // One that is skipped is missing too.
+  saved = SaveAfterLoading(
+    plugin,
+    "custom_sources:\n"
+    "  - {name: Future Source, type: tms}\n"
+    "source: Future Source\n");
+  EXPECT_EQ(warning("Future Source"), status->text().toStdString());
+  EXPECT_EQ("Future Source", saved["source"].as<std::string>());
+
+  // Until a source is selected, even the one already shown.
+  plugin.SelectSource(combo->currentText());
+  EXPECT_EQ("OK", status->text().toStdString());
+  EXPECT_EQ(shown, Save(plugin)["source"].as<std::string>());
+
+  saved = SaveAfterLoading(plugin, "source: Not Here");
+  EXPECT_EQ("Not Here", saved["source"].as<std::string>());
+  saved = SaveAfterLoading(plugin, kCustomSource);
+  EXPECT_EQ("OK", status->text().toStdString());
   EXPECT_EQ("OSM Basemap", saved["source"].as<std::string>());
 }
 

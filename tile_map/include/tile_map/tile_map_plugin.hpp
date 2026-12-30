@@ -189,6 +189,9 @@ private:
 
   /// Set while the user has typed a URL or zoom that has not been saved.
   bool dirty_;
+  /// The source that the config names, if it doesn't exist.  It is saved again
+  /// until another one is selected, instead of the one shown in its place.
+  std::string missing_source_;
 
   swri_transform_util::Transform transform_;
   swri_transform_util::Transform inverse_transform_;
