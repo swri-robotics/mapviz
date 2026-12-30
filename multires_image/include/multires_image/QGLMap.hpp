@@ -37,6 +37,7 @@
 #include <QtGlobal>
 
 // C++ standard libraries
+#include <memory>
 #include <string>
 
 // QT auto-generated headers
@@ -54,11 +55,15 @@ class QGLMap : public QOpenGLWidget, protected QOpenGLFunctions_1_1
 
 public:
   explicit QGLMap(QWidget * parent = 0);
-  ~QGLMap() override = default;
+  ~QGLMap() override;
 
   void Exit();
   void UpdateView();
+  /// Shows @p tiles, which have to exist until RemoveTiles() is called or this
+  /// is deleted.
   void SetTiles(TileSet * tiles);
+  /// Stops showing and loading the tiles, so that they can be deleted.
+  void RemoveTiles();
 
   tf2::Vector3 SceneCenter() {return m_scene_center;}
   tf2::Vector3 ViewCenter() {return m_view_center;}
@@ -101,6 +106,9 @@ protected:
   void wheelEvent(QWheelEvent * e) override;
 
 private:
+  /// The unit test's, which checks that the tile view is deleted.
+  friend class QGLMapTest;
+
   Ui::QGLMapClass ui;
 
   bool m_initialized;
@@ -116,7 +124,7 @@ private:
   int m_mouseDownX;
   int m_mouseDownY;
 
-  TileView * m_tileView;
+  std::unique_ptr<TileView> m_tileView;
 
   tf2::Vector3 m_view_top_left;
   tf2::Vector3 m_view_bottom_right;

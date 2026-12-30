@@ -26,11 +26,49 @@
 //
 
 #include <gtest/gtest.h>
+#include <QApplication>
+#include <QByteArray>
+#include <QObject>
+#include <QtGlobal>
 
+#include <memory>
 #include <string>
 
 #include <multires_image/QGLMap.hpp>
+#include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
+#include <multires_image/tile_view.hpp>
+
+#include "tile_set_on_disk.hpp"
+
+namespace multires_image
+{
+/// A map that shows a small tile set.
+class QGLMapTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    ASSERT_TRUE(tiles_.Load());
+    ShowTiles();
+  }
+
+  void ShowTiles()
+  {
+    map_->SetTiles(&tiles_);
+    QObject::connect(
+      map_->m_tileView->Cache(), &QObject::destroyed, map_.get(), [this]() {++caches_deleted_;});
+  }
+
+  const test::TileSetOnDisk on_disk_{512, 512};
+  TileSet tiles_{on_disk_.GeoFile()};
+  std::unique_ptr<QGLMap> map_ = std::make_unique<QGLMap>();
+  /// A tile cache waits for its threads when it is deleted.
+  int caches_deleted_ = 0;
+};
+}  // namespace multires_image
+
+using multires_image::QGLMapTest;
 
 namespace
 {
@@ -112,4 +150,36 @@ TEST(QGLMap, KeepsMetersTheSameBothWays)
   EXPECT_DOUBLE_EQ(
     1.0, QGLMap::XUnitsPerYUnit(multires_image::TileSet::ProjectionFrame("utm"), 3259000.0));
   EXPECT_DOUBLE_EQ(1.0, QGLMap::XUnitsPerYUnit("map", 60.0));
+}
+
+TEST_F(QGLMapTest, StopsLoadingTilesWhenDeleted)
+{
+  // The threads that load the tiles ran until the program exited (#1253).
+  map_.reset();
+  EXPECT_EQ(1, caches_deleted_);
+}
+
+TEST_F(QGLMapTest, StopsLoadingTilesThatAreRemovedOrReplaced)
+{
+  map_->RemoveTiles();
+  EXPECT_EQ(1, caches_deleted_);
+  // There is nothing to show now, or to remove.
+  map_->UpdateView();
+  map_->RemoveTiles();
+  EXPECT_EQ(1, caches_deleted_);
+
+  ShowTiles();
+  ShowTiles();
+  EXPECT_EQ(2, caches_deleted_);
+}
+
+int main(int argc, char ** argv)
+{
+  // QOpenGLWidget needs a QApplication, which needs a display.
+  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+  }
+  QApplication app(argc, argv);
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
 }
