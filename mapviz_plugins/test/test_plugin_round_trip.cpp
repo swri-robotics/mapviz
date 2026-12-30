@@ -436,7 +436,7 @@ INSTANTIATE_TEST_SUITE_P(
       }),
     Case<mapviz_plugins::TexturedMarkerPlugin>(
       "textured_marker", [] {
-        return "topic: /textured_markers\n" + Qos();
+        return "topic: /textured_markers\nalpha: 0.4\n" + Qos();
       }),
     Case<mapviz_plugins::TfFramePlugin>(
       "tf_frame", [] {
@@ -541,6 +541,8 @@ INSTANTIATE_TEST_SUITE_P(
     Clamp<mapviz_plugins::LaserScanPlugin>("laserscan_alpha", "alpha", "5", "1"),
     Clamp<mapviz_plugins::PointCloud2Plugin>("pointcloud2_alpha", "alpha", "5", "1"),
     // Rounded to the widget's two decimal places, back to the default.
+    Clamp<mapviz_plugins::TexturedMarkerPlugin>("textured_marker_alpha", "alpha", "5", "1"),
+    Clamp<mapviz_plugins::TexturedMarkerPlugin>("textured_marker_nan_alpha", "alpha", ".nan", "1"),
     Clamp<mapviz_plugins::RobotImagePlugin>("robot_image_offset_x", "offset_x", "0.001", "0"),
     Clamp<mapviz_plugins::StringPlugin>("string_offset_x", "offset_x", "-50", "0"),
     Clamp<mapviz_plugins::StringPlugin>("string_offset_y", "offset_y", "-50", "0")),

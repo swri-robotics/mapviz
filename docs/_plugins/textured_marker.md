@@ -8,7 +8,7 @@ parameters:
   - name: "Topic"
     description: "The `marti_visualization_msgs/TexturedMarker` or `marti_visualization_msgs/TexturedMarkerArray` topic."
   - name: "Alpha"
-    description: "Opacity of the textured markers, from 0.0 (transparent) to 1.0 (opaque)."
+    description: "Opacity of the textured markers. It applies on top of the `alpha` of each marker, so a marker whose publisher leaves that at 0 can't be seen; the status says so."
   - name: "Clear All Markers"
     description: "Removes all currently cached textured markers from the display."
 ---

@@ -39,6 +39,7 @@
 
 // C++ standard libraries
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -206,17 +207,23 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     MarkerData & markerData = markers_[marker.ns][marker.id];
     markerData.stamp = MessageTime(marker.header.stamp);
 
-    markerData.alpha_ = marker.alpha;
+    // 0 for NaN as well
+    markerData.alpha_ = marker.alpha > 0.0f ? std::min(marker.alpha, 1.0f) : 0.0f;
     markerData.source_frame_ = marker.header.frame_id;
 
     markerData.expire_time = MarkerExpireTime(Now(), marker.lifetime);
 
+    tf2::Quaternion orientation(
+      marker.pose.orientation.x,
+      marker.pose.orientation.y,
+      marker.pose.orientation.z,
+      marker.pose.orientation.w);
+    if (orientation.length2() == 0.0) {
+      // Not a rotation, but what a publisher sends that doesn't set it.
+      orientation = tf2::Quaternion::getIdentity();
+    }
     tf2::Transform offset(
-      tf2::Quaternion(
-        marker.pose.orientation.x,
-        marker.pose.orientation.y,
-        marker.pose.orientation.z,
-        marker.pose.orientation.w),
+      orientation,
       tf2::Vector3(
         marker.pose.position.x,
         marker.pose.position.y,
@@ -512,22 +519,15 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   // freed here rather than when markers arrive.
   DeleteReleasedTextures();
 
-  float alphaVal = alphaVal_;   // Set all markers to same alpha value
-  bool drawn = false;
-  bool all_transformed = true;
-
   std::map<std::string, std::map<int, MarkerData>>::iterator nsIter;
   for (nsIter = markers_.begin(); nsIter != markers_.end(); ++nsIter) {
     std::map<int, MarkerData>::iterator markerIter;
     for (markerIter = nsIter->second.begin(); markerIter != nsIter->second.end(); ++markerIter) {
       MarkerData & marker = markerIter->second;
-      marker.alpha_ = alphaVal;   // Update current marker's alpha value
-
       if (marker.texture_dirty_) {
         UploadTexture(marker);
       }
 
-      all_transformed = all_transformed && marker.transformed;
       if (marker.transformed && marker.texture_id_ != -1) {
         glEnable(GL_TEXTURE_2D);
 
@@ -535,7 +535,7 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
         glBegin(GL_TRIANGLES);
 
-        glColor4f(1.0f, 1.0f, 1.0f, marker.alpha_);
+        glColor4f(1.0f, 1.0f, 1.0f, DrawnAlpha(marker));
 
         double marker_x = marker.texture_x_;
         double marker_y = marker.texture_y_;
@@ -559,14 +559,41 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
         glBindTexture(GL_TEXTURE_2D, 0);
 
         glDisable(GL_TEXTURE_2D);
-
-        drawn = true;
       }
     }
   }
 
-  // If a marker has no transform, TransformMarker() has reported it.
-  if (drawn && all_transformed) {
+  ReportDrawnMarkers();
+}
+
+float TexturedMarkerPlugin::DrawnAlpha(const MarkerData & marker) const
+{
+  return alphaVal_ * marker.alpha_;
+}
+
+void TexturedMarkerPlugin::ReportDrawnMarkers()
+{
+  bool drawn = false;
+  std::string invisible;
+  for (const auto & [ns, markers] : markers_) {
+    for (const auto & [id, marker] : markers) {
+      if (!marker.transformed) {
+        // TransformMarker() has reported it.
+        return;
+      }
+      if (marker.texture_id_ == -1) {
+        continue;
+      }
+      drawn = true;
+      if (marker.alpha_ == 0.0f && invisible.empty()) {
+        invisible = ns + "/" + std::to_string(id);
+      }
+    }
+  }
+  if (!invisible.empty()) {
+    // Most likely, its publisher doesn't set it.
+    PrintWarning("Marker " + invisible + " can't be seen, because its alpha is 0");
+  } else if (drawn) {
     PrintInfo("OK");
   }
 }
@@ -589,6 +616,11 @@ void TexturedMarkerPlugin::LoadConfig(const YAML::Node & node, const std::string
     std::string topic = TrimString(*value);
     ui_.topic->setText(topic.c_str());
   }
+  if (const auto value = ReadSetting<double>(node, "alpha")) {
+    // In this order, 1 for NaN.  The slider keeps it in its own range.
+    const double alpha = std::max(0.0, std::min(1.0, *value));
+    ui_.alphaSlide->setValue(static_cast<int>(std::lround(alpha * ui_.alphaSlide->maximum())));
+  }
 
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
 }
@@ -597,6 +629,8 @@ void TexturedMarkerPlugin::SaveConfig(YAML::Emitter & emitter, const std::string
 {
   std::string topic = TrimString(ui_.topic->text().toStdString());
   emitter << YAML::Key << "topic" << YAML::Value << topic;
+  emitter << YAML::Key << "alpha" << YAML::Value <<
+    static_cast<double>(ui_.alphaSlide->value()) / ui_.alphaSlide->maximum();
 
   SaveQosConfig(emitter, qos_);
 }

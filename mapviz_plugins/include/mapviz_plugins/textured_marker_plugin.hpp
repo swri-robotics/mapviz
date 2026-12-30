@@ -98,6 +98,7 @@ private:
   static std::vector<std::string> SupportedTypes();
   /// Subscribes to topic_ with @p type, one of SupportedTypes().
   void SubscribeWithType(const std::string & type);
+  /// The slider's alpha, which applies on top of each marker's own.
   float alphaVal_;
 
   struct MarkerData
@@ -107,6 +108,7 @@ private:
     // times from different clocks can't be compared.
     rclcpp::Time expire_time{0, 0, RCL_ROS_TIME};
 
+    /// The marker's own alpha, from 0 to 1.
     float alpha_{1.0f};
 
     std::vector<uint8_t> texture_;
@@ -150,6 +152,11 @@ private:
   /// These need the canvas's OpenGL context to be current.
   void DeleteReleasedTextures();
   void UploadTexture(MarkerData & marker);
+
+  /// The alpha to draw @p marker with.
+  float DrawnAlpha(const MarkerData & marker) const;
+  /// Shows in the status whether Draw() could draw every marker.
+  void ReportDrawnMarkers();
 
   /// Textures whose markers are gone, for Draw() to delete.
   std::vector<GLuint> textures_to_delete_;
