@@ -470,6 +470,11 @@ TEST(BingSource, CreditsProvidersCoveringTheView)
     "© 2026 Microsoft Corporation, © 2026 Maxar",
     source.GetAttribution(View(15, 29.0, -99.0, 30.0, -98.0)));
 
+  // Across 180 degrees longitude, so its west edge is east of its east edge.
+  EXPECT_EQ(
+    "© 2026 Microsoft Corporation",
+    source.GetAttribution(View(15, -20.0, 175.0, -15.0, -175.0)));
+
   // Level 0 is outside every provider's zoom range.
   EXPECT_EQ("", source.GetAttribution(View(0, -90.0, -180.0, 90.0, 180.0)));
 }

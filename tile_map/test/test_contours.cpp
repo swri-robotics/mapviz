@@ -30,6 +30,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -315,6 +316,31 @@ TEST(ContourLayer, BlockPixelsNoSmallerThanTheScreens)
     const double cell = tile_map::MetersPerPixel(block.level, 29.452743);
     EXPECT_GE(cell, scale) << scale;
     EXPECT_LT(cell, 2.0 * scale + 1e-9) << scale;
+  }
+}
+
+TEST(ContourLayer, BlockContinuesAcross180Degrees)
+{
+  // It stopped at the line, so there were no contours past it (#1308).
+  for (const double longitude : {180.0, -180.0}) {
+    SCOPED_TRACE(longitude);
+    const ContourLayer::Block block = ContourLayer::BlockFor(-16.85, longitude, 10.0, 800, 600);
+    const int64_t all = int64_t{1} << block.level;
+    ASSERT_GE(block.columns, 2);
+    EXPECT_LT(block.x, all);
+    EXPECT_GT(block.x + block.columns, all);
+
+    // Longitudes stay in range, and carry on from the other side of the line.
+    const double line = static_cast<double>(all - block.x) * block.tile_size;
+    double latitude;
+    double west;
+    double east;
+    ContourLayer::GridToLatLon(block, line - 1.0, 0.0, latitude, west);
+    ContourLayer::GridToLatLon(block, line, 0.0, latitude, east);
+    EXPECT_GT(west, 179.9);
+    EXPECT_LE(west, 180.0);
+    EXPECT_LT(east, -179.9);
+    EXPECT_GE(east, -180.0);
   }
 }
 

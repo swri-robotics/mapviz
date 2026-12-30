@@ -56,6 +56,8 @@ struct ImageryTile
   size_t url_hash = 0;
 };
 
+/// An area in degrees.  One that crosses 180 degrees longitude has its west
+/// edge east of its east edge.
 struct ViewBounds
 {
   int32_t level = 0;
@@ -63,6 +65,19 @@ struct ViewBounds
   double west = -180.0;
   double north = 90.0;
   double east = 180.0;
+
+  /// Whether any of it is in an area that doesn't cross 180 degrees.
+  bool Overlaps(
+    double area_south, double area_west, double area_north, double area_east) const
+  {
+    if (south > area_north || north < area_south) {
+      return false;
+    }
+    if (west > east) {
+      return west <= area_east || east >= area_west;
+    }
+    return west <= area_east && east >= area_west;
+  }
 };
 
 /**

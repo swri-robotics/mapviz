@@ -58,9 +58,7 @@ struct Area
 bool Overlaps(const ViewBounds & view, const std::vector<Area> & areas)
 {
   for (const Area & area : areas) {
-    if (view.south <= area.north && view.north >= area.south &&
-      view.west <= area.east && view.east >= area.west)
-    {
+    if (view.Overlaps(area.south, area.west, area.north, area.east)) {
       return true;
     }
   }
@@ -215,6 +213,12 @@ double TileRowLatitude(int32_t level, double y)
   return swri_math_util::_rad_2_deg * std::atan(std::sinh(r));
 }
 
+int64_t WrapColumn(int32_t level, int64_t x)
+{
+  const int64_t columns = int64_t{1} << level;
+  return ((x % columns) + columns) % columns;
+}
+
 std::vector<std::pair<int64_t, int64_t>> TilesAround(
   int32_t level, double latitude, double longitude, double radius, size_t max_tiles)
 {
@@ -222,17 +226,18 @@ std::vector<std::pair<int64_t, int64_t>> TilesAround(
   if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(radius)) {
     return tiles;
   }
+  longitude = std::clamp(longitude, -180.0, 180.0);
   const double meters_per_degree = swri_transform_util::_earth_equator_circumference / 360.0;
   const double cos_lat = std::max(
     0.01, static_cast<double>(std::cos(latitude * swri_math_util::_deg_2_rad)));
   const double dlat = radius / meters_per_degree;
-  const double dlon = radius / (meters_per_degree * cos_lat);
+  const double dlon = std::min(360.0, radius / (meters_per_degree * cos_lat));
 
   const double n = std::pow(2.0, level);
   const int64_t max_index = static_cast<int64_t>(n) - 1;
-  auto to_x = [n, max_index](double lon) {
-      return std::clamp(
-        static_cast<int64_t>(std::floor((lon + 180.0) / 360.0 * n)), int64_t{0}, max_index);
+  // The columns continue past the edges of the map, and wrap around below.
+  auto to_x = [n](double lon) {
+      return static_cast<int64_t>(std::floor((lon + 180.0) / 360.0 * n));
     };
   auto to_y = [n, max_index](double lat) {
       lat = static_cast<double>(swri_math_util::_deg_2_rad) *
@@ -241,16 +246,21 @@ std::vector<std::pair<int64_t, int64_t>> TilesAround(
       const double y = (1.0 - std::asinh(std::tan(lat)) / pi) / 2.0 * n;
       return std::clamp(static_cast<int64_t>(std::floor(y)), int64_t{0}, max_index);
     };
-  const int64_t x0 = to_x(longitude - dlon);
-  const int64_t x1 = to_x(longitude + dlon);
+  int64_t x0 = to_x(longitude - dlon);
+  int64_t columns = to_x(longitude + dlon) - x0 + 1;
+  if (columns > max_index) {
+    // The whole way around: each column once.
+    x0 = 0;
+    columns = max_index + 1;
+  }
   const int64_t y0 = to_y(latitude + dlat);
   const int64_t y1 = to_y(latitude - dlat);
-  if (static_cast<size_t>((x1 - x0 + 1) * (y1 - y0 + 1)) > max_tiles) {
+  if (static_cast<size_t>(columns * (y1 - y0 + 1)) > max_tiles) {
     return tiles;
   }
   for (int64_t y = y0; y <= y1; ++y) {
-    for (int64_t x = x0; x <= x1; ++x) {
-      tiles.emplace_back(x, y);
+    for (int64_t i = 0; i < columns; ++i) {
+      tiles.emplace_back(WrapColumn(level, x0 + i), y);
     }
   }
   return tiles;
