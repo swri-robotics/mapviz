@@ -316,6 +316,8 @@ def target_projection(projection, latitude, longitude):
 def pixel_size(projection, meters, latitude):
     """Pixel width and height in the set's coordinates for a size in meters."""
     if projection == 'wgs84':
+        # At a pole, a degree of longitude has no width.
+        latitude = min(89.0, max(-89.0, latitude))
         return (meters / (METERS_PER_DEGREE * math.cos(math.radians(latitude))),
                 meters / METERS_PER_DEGREE)
     return meters, meters
@@ -525,6 +527,20 @@ def terrarium_sources(zoom):
     return lines
 
 
+def open_file(path):
+    """Open an elevation file with GDAL.  Raises ValueError if it can't."""
+    try:
+        dataset = gdal.Open(path)
+    except RuntimeError as error:
+        # GDAL puts the name in front of some of its messages.
+        raise ValueError(f"Can't read {path}: {str(error).removeprefix(f'{path}: ')}") from error
+    if dataset.RasterCount == 0:
+        # Formats like netCDF can hold several grids.
+        raise ValueError(f'{path} has no heights of its own; use one of the subdatasets that '
+                         'gdalinfo lists')
+    return dataset
+
+
 def height_scale(datasets, units):
     """Meters per unit of height in the source files."""
     if units != 'auto':
@@ -542,13 +558,25 @@ def height_scale(datasets, units):
 
 
 def center_of(bounds=None, datasets=()):
-    """Latitude and longitude of the middle of the area, for picking a UTM zone."""
+    """
+    Latitude and longitude of the middle of the area, for picking a UTM zone.
+
+    Raises ValueError if that depends on a file that doesn't say where it is.
+    """
     if bounds is not None:
         south, west, north, east = bounds
         return 0.5 * (south + north), 0.5 * (west + east)
-    info = gdal.Info(datasets[0], format='json')
-    lon, lat = info['wgs84Extent']['coordinates'][0][0]
-    lon2, lat2 = info['wgs84Extent']['coordinates'][0][2]
+    path = datasets[0].GetDescription()
+    if not datasets[0].GetProjection():
+        raise ValueError(f'{path} has no coordinate system; add it with gdal_translate -a_srs')
+    try:
+        corners = gdal.Info(datasets[0], format='json')['wgs84Extent']['coordinates'][0]
+    except (KeyError, RuntimeError) as error:
+        raise ValueError(
+            f"Can't tell where {path} is: it has no position, or its coordinate system "
+            "can't be converted to longitude and latitude") from error
+    lon, lat = corners[0]
+    lon2, lat2 = corners[2]
     return 0.5 * (lat + lat2), 0.5 * (lon + lon2)
 
 
@@ -610,6 +638,8 @@ def parse_args(argv):
         problem = bounds_problem(args.bounds)
         if problem:
             parser.error(f'--bounds {problem}')
+    if args.resolution is not None and not 0.0 < args.resolution < math.inf:
+        parser.error('--resolution must be more than 0')
     return args
 
 
@@ -713,7 +743,11 @@ def main(argv=None):
             if done % 50 == 0 or done == total:
                 print(f'  {done}/{total}')
 
-        heights, transform = mosaic_terrarium(args.bounds, args.zoom, progress=progress)
+        try:
+            heights, transform = mosaic_terrarium(args.bounds, args.zoom, progress=progress)
+        except OSError as error:
+            print(f"Can't download the tiles: {error}", file=sys.stderr)
+            return 1
         source = gdal.GetDriverByName('MEM').Create(
             '', heights.shape[1], heights.shape[0], 1, gdal.GDT_Float32)
         source.SetGeoTransform(transform)
@@ -737,18 +771,22 @@ def main(argv=None):
             'resolution, each pixel the mean of the four below it.',
         ]
     else:
-        datasets = [gdal.Open(path) for path in args.files]
         try:
+            datasets = [open_file(path) for path in args.files]
             scale = height_scale(datasets, args.units)
+            latitude, longitude = center_of(args.bounds, datasets)
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
-        latitude, longitude = center_of(args.bounds, datasets)
         srs, keys = target_projection(args.projection, latitude, longitude)
         resolution = None
         if args.resolution:
             resolution = pixel_size(args.projection, args.resolution, latitude)
-        heights, transform = warp(datasets, srs, resolution, args.bounds)
+        try:
+            heights, transform = warp(datasets, srs, resolution, args.bounds)
+        except RuntimeError as error:
+            print(f"Can't convert {', '.join(args.files)}: {error}", file=sys.stderr)
+            return 1
         heights *= scale
         attribution = args.attribution or ''
         sources = [f'- {Path(path).name}' for path in args.files]

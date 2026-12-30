@@ -212,6 +212,103 @@ def test_dem_to_utm_at_a_set_resolution(tmp_path):
     assert math.isclose(width, 194, abs_tol=4)
 
 
+def write_dem(path, srs='EPSG:4326', transform=(-98.62, 0.0002, 0.0, 29.46, 0.0, -0.0002)):
+    """Write a small GeoTIFF, 250 m high, and return its path as a string."""
+    dataset = mes.gdal.GetDriverByName('GTiff').Create(
+        str(path), 50, 50, 1, mes.gdal.GDT_Float32)
+    if srs:
+        dataset.SetProjection(srs)
+    if transform:
+        dataset.SetGeoTransform(transform)
+    dataset.GetRasterBand(1).WriteArray(np.full((50, 50), 250.0, dtype=np.float32))
+    return str(path)
+
+
+def expect_refused(tmp_path, capsys, *args):
+    """Check that `dem` fails without writing a set, and return its message."""
+    output = tmp_path / 'sets'
+    assert mes.main(['dem', *args, '--output', str(output), '--name', 'site']) == 1
+    assert names_in(output) == []
+    return capsys.readouterr().err
+
+
+@needs_gdal
+def test_files_that_cannot_be_read_are_named(tmp_path, capsys):
+    # These ended with a traceback (#1252).
+    good = write_dem(tmp_path / 'good.tif')
+    missing = str(tmp_path / 'missing.tif')
+    assert expect_refused(tmp_path, capsys, good, missing).startswith(f"Can't read {missing}: ")
+
+    text = tmp_path / 'text.tif'
+    text.write_text('not elevation')
+    assert expect_refused(tmp_path, capsys, str(text)).startswith(f"Can't read {text}: ")
+
+    # The start of the file is fine, so it can be opened but not read.
+    cut = tmp_path / 'cut.tif'
+    cut.write_bytes(Path(good).read_bytes()[:-5000])
+    assert expect_refused(tmp_path, capsys, str(cut)).startswith(f"Can't convert {cut}: ")
+
+
+@needs_gdal
+def test_files_that_do_not_say_where_they_are_are_named(tmp_path, capsys):
+    path = write_dem(tmp_path / 'no_srs.tif', srs=None)
+    assert f'{path} has no coordinate system' in expect_refused(tmp_path, capsys, path)
+
+    path = write_dem(tmp_path / 'no_position.tif', transform=None)
+    assert f"Can't tell where {path} is" in expect_refused(tmp_path, capsys, path)
+
+    path = write_dem(tmp_path / 'neither.tif', srs=None, transform=None)
+    message = expect_refused(tmp_path, capsys, path, '--bounds', '29', '-99', '30', '-98')
+    assert message.startswith(f"Can't convert {path}: ")
+
+
+def test_files_without_heights_of_their_own_are_named(monkeypatch):
+    class Dataset:
+        RasterCount = 0
+
+    class Gdal:
+
+        @staticmethod
+        def Open(path):
+            return Dataset()
+
+    monkeypatch.setattr(mes, 'gdal', Gdal)
+    with pytest.raises(ValueError, match='grids.nc has no heights of its own'):
+        mes.open_file('grids.nc')
+
+
+@needs_gdal
+def test_a_failed_download_is_reported(tmp_path, capsys, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError('no network')
+
+    monkeypatch.setattr(mes, 'mosaic_terrarium', fail)
+    assert mes.main(['terrarium', '--bounds', '29.44', '-98.63', '29.47', '-98.59',
+                     '--output', str(tmp_path), '--name', 'site']) == 1
+    assert "Can't download the tiles: no network" in capsys.readouterr().err
+    assert names_in(tmp_path) == []
+
+
+def test_pixels_stay_narrow_at_the_poles():
+    # They were many times wider than the map (#1252).
+    for latitude in (90.0, -90.0, 89.9999):
+        width, height = mes.pixel_size('wgs84', 30.0, latitude)
+        assert width == pytest.approx(0.0154, abs=0.0001)
+        assert height == pytest.approx(0.00027, abs=0.00001)
+    assert mes.pixel_size('utm', 30.0, 90.0) == (30.0, 30.0)
+    # Elsewhere, they are the size asked for.
+    width, height = mes.pixel_size('wgs84', 30.0, 60.0)
+    assert width == pytest.approx(2.0 * height)
+
+
+@pytest.mark.parametrize('resolution', ['0', '-5', 'nan', 'inf'])
+def test_resolutions_that_are_not_a_size_are_refused(resolution, capsys):
+    with pytest.raises(SystemExit):
+        mes.parse_args(['dem', 'a.tif', '--output', 'o', '--name', 'n',
+                        '--resolution', resolution])
+    assert '--resolution must be more than 0' in capsys.readouterr().err
+
+
 def test_terrarium_attribution_lists_every_source(tmp_path):
     (tmp_path / 'site').mkdir()
     path = mes.write_attribution(
