@@ -149,8 +149,12 @@ public:
   BuildingLayer & Buildings() {return *buildings_;}
   const BuildingLayer & Buildings() const {return *buildings_;}
 
-  /// The transform from WGS84 into the frame being drawn.
-  void SetTransform(const swri_transform_util::Transform & wgs84_to_target);
+  /// The transforms from WGS84 into the frame being drawn, for what
+  /// DrawGround() and DrawRaised() draw.  They differ in a frame of longitudes
+  /// and latitudes, where the ground can be drawn again on the other side of
+  /// 180 degrees but the view's buildings and trees have to be together.
+  void SetTransform(
+    const swri_transform_util::Transform & ground, const swri_transform_util::Transform & raised);
 
   /// The area being drawn: its center, meters per pixel and size in pixels.
   void SetView(double latitude, double longitude, double scale, int32_t width, int32_t height);
@@ -234,6 +238,7 @@ private:
   };
   std::optional<CullArea> cull_;
   uint64_t cull_generation_ = 0;
+  /// The transform for buildings and trees.
   swri_transform_util::Transform transform_;
 
   /// The last view passed to SetView(), for layers that need it again.

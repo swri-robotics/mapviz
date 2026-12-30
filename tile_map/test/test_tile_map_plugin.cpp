@@ -57,16 +57,20 @@
 #include <utility>
 #include <vector>
 
+#include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/read_setting.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.hpp>
 #include <tile_map/terrain.hpp>
 #include <tile_map/tile_map_plugin.hpp>
+
+#include "swri_transform_util/transform_manager.h"
 
 namespace
 {
 rclcpp::Node::SharedPtr g_node;
 
-/// Paint(), CurrentAttribution() and SaveCustomSource() are protected.
+/// These are protected.
 class TestTileMapPlugin : public tile_map::TileMapPlugin
 {
 public:
@@ -77,6 +81,7 @@ public:
   using tile_map::TileMapPlugin::SaveCustomSource;
   using tile_map::TileMapPlugin::SelectSource;
   using tile_map::TileMapPlugin::TestTileSource;
+  using tile_map::TileMapPlugin::UpdateView;
 };
 
 /// Paints the plugin onto a transparent canvas of the given size.
@@ -721,6 +726,53 @@ TEST(TileMap25d, CreditsTheDataItDraws)
       "render_25d: {enabled: true, terrain_shading: false, buildings: false,\n"
       "  tree_source: imagery}"), "");
   EXPECT_EQ("© OpenStreetMap contributors", plugin.CurrentAttribution());
+}
+
+TEST(TileMapView, CoversTheViewInAFrameInDegrees)
+{
+  // The scale is in degrees per pixel in wgs84, but was taken as meters, so
+  // only a few tiny tiles in the middle were drawn (#1311).  The credits
+  // follow the zoom level and the area that are drawn.
+  QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 9));
+  {
+    QOpenGLWidget canvas;
+    canvas.resize(800, 600);
+    TestTileMapPlugin plugin;
+    plugin.SetNode(*g_node);
+    auto buffer = std::make_shared<tf2_ros::Buffer>(g_node->get_clock());
+    mapviz::MapvizPlugin & base = plugin;
+    ASSERT_TRUE(
+      base.Initialize(
+        buffer, nullptr,
+        std::make_shared<swri_transform_util::TransformManager>(g_node, buffer), &canvas));
+    plugin.LoadConfigPlugin(
+      YAML::Load(
+        "custom_sources:\n"
+        "  - {name: None, type: wmts, max_zoom: 19, base_url: 'file:///none/{z}/{x}/{y}.png'}\n"
+        "source: None\n"
+        "render_25d: {enabled: true, buildings: false, trees: false}\n"), "");
+    plugin.SetTargetFrame("wgs84");
+    const auto credits = [&plugin](double x, double y, double scale, const char * area) {
+        EXPECT_TRUE(plugin.UpdateView(x, y, scale));
+        return plugin.CurrentAttribution().contains(area);
+      };
+
+    // Views 8 degrees wide, next to Australia's area and across 180 degrees
+    // from New Zealand's, with the view on either side of the line.
+    EXPECT_TRUE(credits(153.0, -25.0, 0.01, "Australia"));
+    EXPECT_FALSE(credits(158.0, -25.0, 0.01, "Australia"));
+    EXPECT_TRUE(credits(-179.5, -40.0, 0.01, "New Zealand"));
+    EXPECT_TRUE(credits(180.5, -40.0, 0.01, "New Zealand"));
+    // 10 degrees past the line, it is out of view.
+    EXPECT_FALSE(credits(190.0, -40.0, 0.01, "New Zealand"));
+    // Coarse levels, for views of the whole map, only use global data.
+    EXPECT_FALSE(credits(135.0, -25.0, 0.3, "Australia"));
+
+    plugin.SetTargetFrame("unconnected");
+    EXPECT_FALSE(plugin.UpdateView(0.0, 0.0, 1.0));
+    plugin.Shutdown();
+  }
+  QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
 }
 
 TEST(TileMapAttribution, PaintsNothingWithoutAnAttribution)
