@@ -231,6 +231,37 @@ TEST(SlopeShade, DarkensSlopesWhicheverWayTheyFace)
   EXPECT_NEAR(255.0 * std::sqrt(0.5), qAlpha(east), 1.0);
 }
 
+TEST(SlopeShade, ShadesAnEvenSlopeEvenly)
+{
+  // Cells at the edges, and next to gaps in the data, looked about half as
+  // steep, which left light lines between tiles (#1314).
+  const std::vector<std::pair<float, float>> slopes = {{2.0f, 0.0f}, {0.0f, 2.0f}, {1.5f, -1.0f}};
+  for (const auto & [east, south] : slopes) {
+    SCOPED_TRACE(std::to_string(east) + " east, " + std::to_string(south) + " south");
+    std::vector<float> heights;
+    for (int row = 0; row < 8; ++row) {
+      for (int col = 0; col < 8; ++col) {
+        const bool gap = (row == 3 && col == 3) || (row == 0 && col == 5);
+        heights.push_back(
+          gap ? std::numeric_limits<float>::quiet_NaN() : 100.0f + east * col + south * row);
+      }
+    }
+    const QImage overlay = SlopeShade(heights, 8, 8, 2.0, FullStrength());
+    const double gradient = std::hypot(east, south) / 2.0;
+    const double expected = 255.0 * gradient / std::hypot(1.0, gradient);
+    for (int row = 0; row < 8; ++row) {
+      for (int col = 0; col < 8; ++col) {
+        const bool gap = std::isnan(heights[row * 8 + col]);
+        EXPECT_NEAR(gap ? 0.0 : expected, qAlpha(overlay.pixel(col, row)), 1.0)
+          << "row " << row << ", column " << col;
+      }
+    }
+  }
+
+  // There is nothing to tell the slope across a single row from.
+  EXPECT_TRUE(Transparent(SlopeShade(RisingNorth(8, 1, 2.0f), 8, 1, 2.0, FullStrength())));
+}
+
 TEST(SlopeShade, SteeperSlopesAndExaggerationShadeMore)
 {
   const QImage gentle = SlopeShade(RisingEast(8, 8, 0.5f), 8, 8, 2.0, FullStrength());
