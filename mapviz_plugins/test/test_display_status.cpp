@@ -40,6 +40,7 @@
 #include <string>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <mapviz/mapviz_plugin.hpp>
 #include <mapviz_plugins/attitude_indicator_plugin.hpp>
 #include <mapviz_plugins/draw_polygon_plugin.hpp>
 #include <mapviz_plugins/grid_plugin.hpp>

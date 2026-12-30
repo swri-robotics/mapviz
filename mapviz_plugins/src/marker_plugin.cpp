@@ -832,7 +832,7 @@ void MarkerPlugin::Transform()
     } else {
       marker.transformed = false;
       if (NamespaceVisible(markerIter.first.first) &&
-        (all_transformed || marker.source_frame < missing_frame))
+        (all_transformed || marker.source_frame.compare(missing_frame) < 0))
       {
         missing_frame = marker.source_frame;
         all_transformed = false;
