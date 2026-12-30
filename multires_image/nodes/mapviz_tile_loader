@@ -29,6 +29,7 @@ from collections import namedtuple
 import fnmatch
 import math
 import os
+import time
 
 from geometry_msgs.msg import PoseStamped
 from gps_msgs.msg import GPSFix
@@ -47,6 +48,10 @@ except ImportError:
     GNSSFix = None
 
 GeoReference = namedtuple('GeoReference', 'path min_lat min_lon max_lat max_lon area')
+
+# How long to wait for mapviz to respond to a request, in seconds.  If it exits
+# while handling one, the response never comes.
+REQUEST_TIMEOUT = 10.0
 
 
 def distance(lat1, lon1, lat2, lon2):
@@ -76,7 +81,9 @@ class MapvizTileLoader(Node):
         self._gps_fix = None
         self._local_xy = None
         self._last_path = None
-        self._request_pending = False
+        # The request that mapviz hasn't responded to yet, and when to give up on it.
+        self._request = None
+        self._request_deadline = 0.0
 
         self._gps_sub = self.create_subscription(GPSFix, 'gps', self.gps_callback, 10)
         if GNSSFix is not None:
@@ -132,18 +139,14 @@ class MapvizTileLoader(Node):
 
     def parse_georeference(self, geofile):
         self.get_logger().info(f'Parsing {geofile}...')
-        min_lat = 90.0
-        max_lat = -90.0
-        min_lon = 180.0
-        max_lon = -180.0
         try:
             with open(geofile) as f:
                 geodata = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as e:
-            self.get_logger().warn(f'  skipped: unreadable: {e}')
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            self.get_logger().warning(f'  skipped: unreadable: {e}')
             return None
         if not isinstance(geodata, dict):
-            self.get_logger().warn('  skipped: not a georeference')
+            self.get_logger().warning('  skipped: not a georeference')
             return None
         if 'encoding' in geodata:
             # An elevation set for tile_map (see make_elevation_set), not imagery.
@@ -157,14 +160,17 @@ class MapvizTileLoader(Node):
         if projection == 'utm':
             self.get_logger().info('  projection: utm')
             if 'utm_zone' in geodata:
-                zone = int(geodata['utm_zone'])
+                try:
+                    zone = int(geodata['utm_zone'])
+                except (OverflowError, TypeError, ValueError):
+                    zone = 0
                 if 1 <= zone <= 60:
                     self.get_logger().info(f'  utm zone: {zone}')
                 else:
-                    self.get_logger().warn('  invalid utm zone!')
+                    self.get_logger().warning(f'  invalid utm zone: {geodata["utm_zone"]}')
                     return None
             else:
-                self.get_logger().warn('  no utm zone!')
+                self.get_logger().warning('  no utm zone!')
                 return None
             if 'utm_band' in geodata:
                 band = str(geodata['utm_band']).upper()
@@ -172,10 +178,10 @@ class MapvizTileLoader(Node):
                 if len(band) == 1 and 'C' <= band <= 'X' and band not in 'IO':
                     self.get_logger().info(f'  utm band: {band}')
                 else:
-                    self.get_logger().warn('  invalid utm band!')
+                    self.get_logger().warning('  invalid utm band!')
                     return None
             else:
-                self.get_logger().warn('  no utm band!')
+                self.get_logger().warning('  no utm band!')
                 return None
 
             utm_proj = pyproj.Proj(proj='utm', zone=zone, ellps='WGS84', south=(band < 'N'))
@@ -191,25 +197,29 @@ class MapvizTileLoader(Node):
             def to_lat_lon(lon, lat):
                 return lat, lon
         else:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f'  skipped: no latitude and longitude in projection "{projection}"')
             return None
 
-        if 'tiepoints' in geodata:
-            if len(geodata['tiepoints']) > 1:
-                for point in geodata['tiepoints']:
-                    lat, lon = to_lat_lon(point['point'][2], point['point'][3])
-                    min_lon = min(lon, min_lon)
-                    max_lon = max(lon, max_lon)
-                    min_lat = min(lat, min_lat)
-                    max_lat = max(lat, max_lat)
-            else:
-                self.get_logger().warn('  not enough tiepoints!')
-                return None
-        else:
-            self.get_logger().warn('  no tiepoints!')
+        if 'tiepoints' not in geodata:
+            self.get_logger().warning('  no tiepoints!')
+            return None
+        try:
+            points = [to_lat_lon(float(tiepoint['point'][2]), float(tiepoint['point'][3]))
+                      for tiepoint in geodata['tiepoints']]
+        except (IndexError, KeyError, OverflowError, TypeError, ValueError) as e:
+            self.get_logger().warning(f'  skipped: invalid tiepoints: {e!r}')
+            return None
+        if len(points) < 2:
+            self.get_logger().warning('  not enough tiepoints!')
+            return None
+        if not all(math.isfinite(lat) and math.isfinite(lon) for lat, lon in points):
+            self.get_logger().warning('  skipped: a tiepoint has no latitude and longitude')
             return None
 
+        lats, lons = zip(*points)
+        min_lat, max_lat = min(lats), max(lats)
+        min_lon, max_lon = min(lons), max(lons)
         area = (max_lat - min_lat) * (max_lon - min_lon)
 
         self.get_logger().info(
@@ -240,9 +250,14 @@ class MapvizTileLoader(Node):
         return path
 
     def update_tileset(self, path):
+        if self._request is not None and time.monotonic() > self._request_deadline:
+            self.get_logger().warning(
+                f'gave up waiting for a response from {self._client.srv_name}')
+            self._client.remove_pending_request(self._request)
+            self._request = None
         # If the geo-file has changed, call the service for adding/updating
         # the mapviz display.
-        if path is None or path == self._last_path or self._request_pending:
+        if path is None or path == self._last_path or self._request is not None:
             return
         self.get_logger().info(f'updating tileset: {path}')
         request = AddMapvizDisplay.Request()
@@ -251,21 +266,24 @@ class MapvizTileLoader(Node):
         request.name = self.display_name
         request.visible = True
         request.properties.append(KeyValue(key='path', value=path))
-        self._request_pending = True
-        future = self._client.call_async(request)
-        future.add_done_callback(lambda f: self.on_tileset_response(f, path))
+        self._request = self._client.call_async(request)
+        self._request_deadline = time.monotonic() + REQUEST_TIMEOUT
+        self._request.add_done_callback(lambda f: self.on_tileset_response(f, path))
 
     def on_tileset_response(self, future, path):
-        self._request_pending = False
+        # This can be the response to a request that was given up on, if it
+        # arrived just before that.  Another request may be waiting by now.
+        if future is self._request:
+            self._request = None
         response = future.result()
         if response.success:
             self._last_path = path
         else:
-            self.get_logger().warn(f'failed to update tileset: {response.message}')
+            self.get_logger().warning(f'failed to update tileset: {response.message}')
 
     def on_timer(self):
         if self.use_local_xy:
-            if self._last_path is None and self.georeferences and self._local_xy is not None:
+            if self._local_xy is not None:
                 path = self.select_tileset(self._local_xy.pose.position.y,
                                            self._local_xy.pose.position.x)
                 self.update_tileset(path)

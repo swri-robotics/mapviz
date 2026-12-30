@@ -169,9 +169,9 @@ Southwest Research Institute, whose frame is `far_field`. To use it for your own
 sites, copy it and change the origin and `base_directory`. Set **Fixed Frame**
 to `far_field`, or change `local_xy_frame`.
 
-It chooses the tile set once, from the origin. To follow the vehicle instead,
-set `use_local_xy` to `false` and give the node a position on `gps`
-(`gps_msgs/GPSFix`) or `gnss_fix` (`gps_msgs/GNSSFix`).
+It chooses the tile set from the origin, and again if the origin changes. To
+follow the vehicle instead, set `use_local_xy` to `false` and give the node a
+position on `gps` (`gps_msgs/GPSFix`) or `gnss_fix` (`gps_msgs/GNSSFix`).
 
 The node reads the `.geo` files when it starts, so restart it after you add one.
 All its parameters are listed on the
