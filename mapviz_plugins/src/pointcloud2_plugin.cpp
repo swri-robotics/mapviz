@@ -52,6 +52,7 @@
 
 // C++ standard libraries
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -994,13 +995,18 @@ bool PointCloud2Plugin::UpdateAutoRange()
         continue;
       }
       const double val = point.features[static_cast<size_t>(feature)];
+      if (!std::isfinite(val)) {
+        // Some sensors report missing points as infinity, and a range up to
+        // it would give every other point the same color.
+        continue;
+      }
       min = std::min(min, val);
       max = std::max(max, val);
     }
   }
 
   if (min > max) {
-    // No points contributed; leave the previous range in place.
+    // No points with a finite value; leave the previous range in place.
     return false;
   }
 
