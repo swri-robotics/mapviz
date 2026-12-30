@@ -3,7 +3,7 @@ title: "Measuring"
 description: "Measure point-to-point and cumulative distances on the canvas with the mouse."
 image: ""
 details: |
-  Click on the canvas to place measurement points. The **Distance** readout shows the length of the most recent segment, and **Total Distance** shows the sum of all segments.
+  Click on the canvas to place measurement points. The **Distance** readout shows the length of the most recent segment, and **Total Distance** shows the sum of all segments. The points stay in place when the fixed frame changes. In `wgs84`, distances are measured along the surface of the Earth.
 parameters:
   - name: "Main Color"
     description: "Color of the measurement lines and text."

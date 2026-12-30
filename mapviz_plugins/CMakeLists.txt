@@ -441,6 +441,14 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  ament_add_gtest(test_measuring_plugin test/test_measuring_plugin.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_measuring_plugin)
+    target_link_libraries(test_measuring_plugin ${PROJECT_NAME} tf2_ros::tf2_ros)
+    target_include_directories(test_measuring_plugin
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_robot_model_plugin test/test_robot_model_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_robot_model_plugin)
