@@ -53,6 +53,10 @@ class CoordinatePickerPlugin : public mapviz::MapvizPlugin
 {
   Q_OBJECT
 
+  /// The canvas is normally set by Initialize(), which needs Mapviz running, so
+  /// the unit test fixture is a friend that can set it and click on it.
+  friend class CoordinatePickerPluginTest;
+
 public:
   CoordinatePickerPlugin();
   ~CoordinatePickerPlugin() override;

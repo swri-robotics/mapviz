@@ -1473,8 +1473,8 @@ TEST_F(MeasuringPluginTest, CountsAPointAtTheOrigin)
   ASSERT_EQ(2u, Measurements(plugin).size());
   EXPECT_DOUBLE_EQ(5.0, Measurements(plugin)[0]);
   EXPECT_DOUBLE_EQ(5.0, Measurements(plugin).back());
-  EXPECT_EQ("5 meters", TotalText(plugin));
-  EXPECT_EQ("5 meters", LastSegmentText(plugin));
+  EXPECT_EQ("5.000 meters", TotalText(plugin));
+  EXPECT_EQ("5.000 meters", LastSegmentText(plugin));
 }
 
 TEST_F(MeasuringPluginTest, CountsTheOriginInTheMiddleOfAPath)
@@ -1491,8 +1491,22 @@ TEST_F(MeasuringPluginTest, CountsTheOriginInTheMiddleOfAPath)
   EXPECT_DOUBLE_EQ(5.0, Measurements(plugin)[0]);
   EXPECT_DOUBLE_EQ(2.0, Measurements(plugin)[1]);
   EXPECT_DOUBLE_EQ(7.0, Measurements(plugin)[2]);
-  EXPECT_EQ("7 meters", TotalText(plugin));
-  EXPECT_EQ("2 meters", LastSegmentText(plugin));
+  EXPECT_EQ("7.000 meters", TotalText(plugin));
+  EXPECT_EQ("2.000 meters", LastSegmentText(plugin));
+}
+
+TEST_F(MeasuringPluginTest, ShowsLongDistancesInFull)
+{
+  // These were rounded to four digits, and shown as 1.235e+04 (#1235).
+  mapviz_plugins::MeasuringPlugin plugin;
+  plugin.SetNode(*g_node);
+
+  Measure(
+    plugin,
+    {tf2::Vector3(0, 0, 0), tf2::Vector3(1234567, 0, 0), tf2::Vector3(1234567, 12345.678, 0)});
+
+  EXPECT_EQ("12345.678 meters", LastSegmentText(plugin));
+  EXPECT_EQ("1246912.678 meters", TotalText(plugin));
 }
 
 TEST_F(MeasuringPluginTest, ShowsNothingForASinglePoint)
