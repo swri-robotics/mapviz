@@ -297,6 +297,14 @@ void Map25d::DrawRaised()
   renderer_.Draw(lean_);
 }
 
+void Map25d::ResetCache()
+{
+  terrain_view_.ResetCache();
+  local_terrain_.ReleaseTextures();
+  buildings_->Reset();
+  trees_.Reset();
+}
+
 void Map25d::ReleaseTextures()
 {
   terrain_view_.RefreshTextures();

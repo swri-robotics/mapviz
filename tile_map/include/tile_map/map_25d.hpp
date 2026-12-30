@@ -169,6 +169,11 @@ public:
   /// Draws what stands up out of the map: buildings and trees.
   void DrawRaised();
 
+  /// Downloads and works out everything again, including what failed before.
+  /// The view has to be set again.  Clear the imagery's cache first, since
+  /// trees are looked for in it.  Needs the canvas's GL context.
+  void ResetCache();
+
   /// Frees the textures, which are made again if this is drawn again.  Needs
   /// the canvas's GL context.
   void ReleaseTextures();

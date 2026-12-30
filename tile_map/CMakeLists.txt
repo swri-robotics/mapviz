@@ -264,6 +264,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_${PROJECT_NAME}_elevation_set ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_${PROJECT_NAME}_reset_cache test/test_reset_cache.cpp)
+  if(TARGET test_${PROJECT_NAME}_reset_cache)
+    target_link_libraries(test_${PROJECT_NAME}_reset_cache ${PROJECT_NAME})
+  endif()
+
   ament_add_gtest(test_${PROJECT_NAME}_trees test/test_trees.cpp)
   if(TARGET test_${PROJECT_NAME}_trees)
     target_link_libraries(test_${PROJECT_NAME}_trees ${PROJECT_NAME})

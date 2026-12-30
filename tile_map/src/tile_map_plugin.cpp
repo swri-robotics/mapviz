@@ -68,7 +68,6 @@
 #include <tile_map/carto_source.hpp>
 #include <tile_map/stadia_source.hpp>
 #include <tile_map/wmts_source.hpp>
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <mapviz/status_label.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
@@ -994,6 +993,14 @@ void TileMapPlugin::ResetTileCache()
 {
   const mapviz::CanvasContext context(canvas_);
   tile_map_.ResetCache();
+  map_25d_.ResetCache();
+  // After the 2.5D layers, whose elevation tiles they share.
+  contours_.Reset();
+  // Have the next Draw() pass the current view on, so the layers ask for it.
+  last_height_ = 0;
+  if (canvas_) {
+    canvas_->update();
+  }
 }
 
 void TileMapPlugin::PrintError(const std::string & message)

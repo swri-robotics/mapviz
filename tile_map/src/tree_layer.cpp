@@ -59,15 +59,23 @@ int32_t TreeLayer::AnalysisLevel(const TileSource & source)
 
 bool TreeLayer::SetImagery(const std::shared_ptr<TileSource> & source, const ImageCachePtr & cache)
 {
-  if (source == source_ && cache == cache_) {
+  // The same source has other tiles after its API key changes, for example.
+  const uint64_t source_revision = source ? source->TileRevision() : 0;
+  if (source == source_ && cache == cache_ && source_revision == source_revision_) {
     return false;
   }
   source_ = source;
+  source_revision_ = source_revision;
   cache_ = cache;
-  tiles_.clear();
   view_tiles_.clear();
-  ++revision_;
+  Reset();
   return true;
+}
+
+void TreeLayer::Reset()
+{
+  tiles_.clear();
+  ++revision_;
 }
 
 void TreeLayer::SetView(

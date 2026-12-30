@@ -28,27 +28,40 @@
 
 #include <tile_map/contour_layer.hpp>
 
+#include <QBrush>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QImage>
+#include <QOpenGLFunctions>
+#include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QPointF>
 #include <QRectF>
 #include <QTransform>
+#include <Qt>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "swri_math_util/constants.h"
 #include "swri_transform_util/earth_constants.h"
+#include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tile_map/contours.hpp>
+#include <tile_map/elevation_set.hpp>
+#include <tile_map/image_cache.hpp>
 #include <tile_map/terrain.hpp>
+#include <tile_map/tile_source.hpp>
 #include <tile_map/wmts_source.hpp>
 
 namespace tile_map
@@ -99,9 +112,14 @@ void ContourLayer::SetImageCache(const ImageCachePtr & cache)
 {
   if (cache != cache_) {
     cache_ = cache;
-    heights_.clear();
-    ++revision_;
+    Reset();
   }
+}
+
+void ContourLayer::Reset()
+{
+  heights_.clear();
+  ++revision_;
 }
 
 void ContourLayer::SetInterval(double interval)
