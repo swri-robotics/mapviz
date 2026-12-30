@@ -33,6 +33,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QList>
+#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
 #include <QUrlQuery>
@@ -40,6 +42,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -83,6 +86,13 @@ constexpr auto TILE_Y_ATTRIBUTE =
 constexpr auto GENERATION_ATTRIBUTE =
   static_cast<QNetworkRequest::Attribute>(QNetworkRequest::User + 2);
 
+/// The folder that tiles from @p source are kept in.
+QString SourceCachePath(const QString & cache_dir, BuildingSource source)
+{
+  // "overpass2": the query gained woods and trees, so older responses (which
+  // have only buildings) are not reused.
+  return cache_dir + (source == BuildingSource::Overpass ? "/overpass2" : "/stadia");
+}
 }  // namespace
 
 BuildingLayer::BuildingLayer(rclcpp::Logger logger, const QString & cache_dir)
@@ -126,15 +136,34 @@ void BuildingLayer::SetOverpassUrl(const QString & url)
   }
 }
 
-void BuildingLayer::Forget()
+void BuildingLayer::DropTiles()
 {
-  // Requests already sent are left to finish, but their replies are ignored.
+  // Replies from before this are ignored, including the canceled ones.
   ++generation_;
+  // Leaving them to finish would send a server more requests at a time than
+  // it should get.
+  for (QNetworkReply * reply : network_.findChildren<QNetworkReply *>()) {
+    reply->abort();
+  }
   ++revision_;
   in_flight_ = 0;
   queue_.clear();
   tiles_.clear();
   last_error_.clear();
+}
+
+void BuildingLayer::Reset()
+{
+  DropTiles();
+  key_rejected_ = false;
+  for (const BuildingSource source : {BuildingSource::Overpass, BuildingSource::Stadia}) {
+    QDir(SourceCachePath(cache_dir_, source)).removeRecursively();
+  }
+}
+
+void BuildingLayer::Forget()
+{
+  DropTiles();
   // Ask for the view again.
   for (const TileKey & tile : view_tiles_) {
     tiles_[tile].state = TileData::State::Queued;
@@ -157,16 +186,12 @@ std::vector<BuildingLayer::TileKey> BuildingLayer::TilesInView(
 QString BuildingLayer::CachePath(
   const QString & cache_dir, BuildingSource source, const TileKey & tile)
 {
-  const bool overpass = source == BuildingSource::Overpass;
-  // "overpass2": the query gained woods and trees, so older responses (which
-  // have only buildings) are not reused.
-  return QString("%1/%2/%3/%4/%5.%6")
-         .arg(cache_dir)
-         .arg(overpass ? "overpass2" : "stadia")
+  return QString("%1/%2/%3/%4.%5")
+         .arg(SourceCachePath(cache_dir, source))
          .arg(TILE_LEVEL)
          .arg(tile.first)
          .arg(tile.second)
-         .arg(overpass ? "json" : "pbf");
+         .arg(source == BuildingSource::Overpass ? "json" : "pbf");
 }
 
 void BuildingLayer::SetView(

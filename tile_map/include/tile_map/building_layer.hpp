@@ -100,6 +100,10 @@ public:
   void SetOverpassUrl(const QString & url);
   const QString & OverpassUrl() const {return overpass_url_;}
 
+  /// Drops every tile, also those on disk, and an earlier rejection of the
+  /// Stadia key.  The next SetView() fetches the view again.
+  void Reset();
+
   /// The area being drawn; fetches buildings for it that aren't loaded yet.
   void SetView(double latitude, double longitude, double scale, int32_t width, int32_t height);
 
@@ -161,6 +165,8 @@ private:
   /// can't be read, with `error` set.
   bool LoadTile(const TileKey & tile, const QByteArray & data, QString & error);
   void Project(TileData & tile);
+  /// Drops every tile, and cancels the requests already sent.
+  void DropTiles();
   /// Drops every tile and asks for the view again, after the source changes.
   void Forget();
 

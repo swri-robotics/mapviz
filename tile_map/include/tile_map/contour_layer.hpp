@@ -32,6 +32,7 @@
 #include <QColor>
 #include <QElapsedTimer>
 #include <QOpenGLFunctions_1_1>
+#include <QPainter>
 #include <QString>
 
 #include <cstddef>
@@ -48,8 +49,6 @@
 #include <tile_map/image_cache.hpp>
 #include <tile_map/tile_source.hpp>
 #include "swri_transform_util/transform.h"
-
-class QPainter;
 
 namespace tile_map
 {
@@ -85,6 +84,10 @@ public:
 
   /// Where elevation tiles come from (see Map25d::GetTerrainImageCache()).
   void SetImageCache(const ImageCachePtr & cache);
+
+  /// Reads the elevation again, including tiles that failed to download.  The
+  /// image cache has to be cleared first, or it returns what it had.
+  void Reset();
 
   /// Whether to use elevation sets on disk, and where they are.
   void SetElevationSource(
@@ -174,6 +177,10 @@ public:
     const Block & block, const std::vector<std::shared_ptr<const std::vector<float>>> & tiles);
 
 private:
+  /// Its tiles come from a fixed address, so the unit test uses a friend that
+  /// can stand in for a failed download.
+  friend class ContourLayerTest;
+
   /// Lines in one square of the grid, relative to its middle, in cells.
   struct Chunk
   {

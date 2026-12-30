@@ -73,9 +73,14 @@ public:
 
   using TileKey = std::tuple<int32_t, int64_t, int64_t>;
 
-  /// The imagery to look for trees in.  Returns true if it changed, in
-  /// which case the view has to be set again.
+  /// The imagery to look for trees in.  Returns true if it changed, or its
+  /// tiles did (see TileSource::TileRevision()), in which case the view has to
+  /// be set again.
   bool SetImagery(const std::shared_ptr<TileSource> & source, const ImageCachePtr & cache);
+
+  /// Looks for trees again, also in tiles that failed to download.  The image
+  /// cache has to be cleared first, or it returns what it had.
+  void Reset();
 
   /// The area being drawn.
   void SetView(double latitude, double longitude, double scale, int32_t width, int32_t height);
@@ -118,6 +123,8 @@ private:
   void Project(TileData & tile);
 
   std::shared_ptr<TileSource> source_;
+  /// The source's TileRevision() when tiles_ were made.
+  uint64_t source_revision_ = 0;
   ImageCachePtr cache_;
   std::map<TileKey, TileData> tiles_;
   std::vector<TileKey> view_tiles_;
