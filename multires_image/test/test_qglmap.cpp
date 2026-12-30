@@ -256,6 +256,23 @@ TEST_F(QGLMapTest, ReachesTheCornersOfARotatedImage)
   }
 }
 
+TEST(TileView, PicksTheSameLayerHoweverTheImageIsRotated)
+{
+  // The pixels of rotated images, and of wgs84 ones away from the equator, seemed
+  // larger, so tiles with too much detail were loaded (#1325).
+  multires_image::test::WithPixelsOfOneMeter(
+    [](const TileSetOnDisk & on_disk, double meter) {
+      TileSet tiles(on_disk.GeoFile());
+      ASSERT_TRUE(tiles.Load());
+      multires_image::TileView view(&tiles, nullptr);
+      double x, y;
+      tiles.GeoReference().GetCoordinate(2048, 256, x, y);
+      // Layer 2 has pixels of 4 m, and layer 3 of 8 m.
+      view.SetView(x, y, 100.0 * meter, 100.0 * meter, 6.0 * meter);
+      EXPECT_EQ(2, view.Layer());
+    });
+}
+
 int main(int argc, char ** argv)
 {
   // QOpenGLWidget needs a QApplication, which needs a display.

@@ -38,9 +38,8 @@
 #include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_set_layer.hpp>
+#include "swri_transform_util/earth_constants.h"
 #include "swri_transform_util/frames.h"
-#include "swri_transform_util/georeference.h"
-#include "swri_transform_util/transform_util.h"
 
 namespace mapviz_plugins
 {
@@ -53,31 +52,10 @@ MultiresView::MultiresView(multires_image::TileSet * tiles, QOpenGLWidget * widg
   m_endRow(0),
   m_endColumn(0)
 {
-  double top, left, bottom, right;
-
-  tiles->GeoReference().GetCoordinate(0, 0, left, top);
-
-  tiles->GeoReference().GetCoordinate(
-    tiles->GeoReference().Width(),
-    tiles->GeoReference().Height(),
-    right,
-    bottom);
-
-  double width_m, height_m;
+  min_scale_ = tiles->PixelSize();
   if (tiles->Frame() == swri_transform_util::_wgs84_frame) {
-    width_m = swri_transform_util::GreatCircleDistance(top, left, top, right);
-    height_m = swri_transform_util::GreatCircleDistance(top, left, bottom, left);
-  } else {
-    width_m = std::fabs(right - left);
-    height_m = std::fabs(top - bottom);
-  }
-
-  double scale_x = width_m / tiles->GeoReference().Width();
-  double scale_y = height_m / tiles->GeoReference().Height();
-
-  min_scale_ = scale_x;
-  if (scale_y > scale_x) {
-    min_scale_ = scale_y;
+    // SetView() gets the scale in meters.
+    min_scale_ *= swri_transform_util::_earth_mean_radius * M_PI / 180.0;
   }
 }
 

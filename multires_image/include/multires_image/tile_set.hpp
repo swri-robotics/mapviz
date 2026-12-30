@@ -60,6 +60,11 @@ public:
   /// The swri_transform_util frame the tile set's coordinates are in.
   std::string Frame() const {return ProjectionFrame(m_geo.Projection());}
 
+  /// The longer side of a full-resolution pixel, in the units of y: degrees of
+  /// latitude for a wgs84 tile set, and usually meters for others.  Load() has
+  /// to have succeeded.
+  double PixelSize() const;
+
   /// The swri_transform_util frame for a .geo file's projection.  Both
   /// "wgs84" and "geographic" mean latitude and longitude, which is the wgs84
   /// frame.  The known projections match in any case; anything else, such as
@@ -67,8 +72,8 @@ public:
   static std::string ProjectionFrame(const std::string & projection);
 
   /// The layer to draw at @p scale meters per device pixel, for a tile set
-  /// whose full-resolution layer has @p min_scale meters per pixel: the
-  /// coarsest layer that still has at least one pixel per device pixel.
+  /// whose full-resolution layer has @p min_scale meters per pixel (see
+  /// PixelSize()): the coarsest layer that still has at least one pixel per device pixel.
   static int LayerForScale(double min_scale, double scale, int layer_count);
 
   TileSetLayer * GetLayer(int layer) {return m_layers[layer];}

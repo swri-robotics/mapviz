@@ -30,14 +30,10 @@
 
 #include <QOpenGLFunctions>
 
-// C++ standard libraries
-#include <cmath>
-
 #include <multires_image/tile.hpp>
 #include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_set_layer.hpp>
-#include "swri_transform_util/georeference.h"
 
 namespace multires_image
 {
@@ -50,19 +46,8 @@ TileView::TileView(TileSet * tiles, QOpenGLWidget * widget)
   m_endRow(0),
   m_endColumn(0)
 {
-  double top, left, bottom, right;
-  tiles->GeoReference().GetCoordinate(0, 0, left, top);
-  tiles->GeoReference().GetCoordinate(
-    tiles->GeoReference().Width(),
-    tiles->GeoReference().Height(), right, bottom);
-
-  double scale_x = std::abs(right - left) / tiles->GeoReference().Width();
-  double scale_y = std::abs(top - bottom) / tiles->GeoReference().Height();
-
-  min_scale_ = scale_x;
-  if (scale_y > scale_x) {
-    min_scale_ = scale_y;
-  }
+  // SetView() gets the scale in the units of y as well.
+  min_scale_ = tiles->PixelSize();
 }
 
 void TileView::SetView(
