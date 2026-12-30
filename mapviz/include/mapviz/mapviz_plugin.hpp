@@ -204,6 +204,8 @@ public:
     tf_buf_ = tf_buffer;
     tf_ = tf_listener;
     tf_manager_ = tf_manager;
+    // For DevicePixels(), which draws lines and points too thin without it.
+    canvas_ = canvas;
     return Initialize(canvas);
   }
 
