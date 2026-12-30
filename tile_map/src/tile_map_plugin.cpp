@@ -810,10 +810,16 @@ void TileMapPlugin::UpdateStatus()
     return;
   }
 
-  // Bing has no tiles to draw without a key.
+  // Bing has no tiles to draw until it has accepted a key.
   const auto bing = std::dynamic_pointer_cast<BingSource>(source);
-  if (bing && bing->GetApiKey().isEmpty()) {
-    PrintWarning("Enter a Bing API key and click Save");
+  if (bing && !bing->IsReady()) {
+    if (bing->GetApiKey().isEmpty()) {
+      PrintWarning("Enter a Bing API key and click Save");
+    } else if (!bing->Error().empty()) {
+      PrintError(bing->Error());
+    } else {
+      PrintInfo("Waiting for Bing");
+    }
     return;
   }
 

@@ -396,6 +396,31 @@ TEST(BingSource, IgnoresRepliesForAnEarlierKey)
   EXPECT_TRUE(source.GetAttributionLogo().isNull());
 }
 
+TEST(BingSource, KeepsItsErrorUntilTheKeyIsSetAgain)
+{
+  // The display shows it for as long as there are no tiles (#1303).
+  BingReplies replies;
+  replies.Write("rejected", R"({"statusCode": 401})");
+  replies.Write("good", BingMetadata(""));
+  TestBingSource source;
+  source.SetMetadataUrl(replies.Url());
+  EXPECT_EQ("", source.Error());
+
+  source.SetApiKey("rejected");
+  EXPECT_EQ("", source.Error());
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_EQ("Bing authorization error: 401", source.Error());
+
+  source.SetApiKey("missing");
+  EXPECT_EQ("", source.Error());
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_EQ(0u, source.Error().find("Unable to reach Bing")) << source.Error();
+
+  source.SetApiKey("good");
+  ASSERT_TRUE(source.WaitForReplies(1));
+  EXPECT_EQ("", source.Error());
+}
+
 TEST(BingSource, AsksAgainForTheSameKey)
 {
   // This is how to try again after Bing couldn't be reached.

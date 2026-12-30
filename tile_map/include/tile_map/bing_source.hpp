@@ -123,6 +123,10 @@ public:
    */
   void SetApiKey(const QString & api_key);
 
+  /// Why there are no tiles for the key, such as that Bing rejected it.  Empty
+  /// if there are, or while waiting for Bing's reply.
+  const std::string & Error() const {return error_;}
+
   static const QString BING_TYPE;
 
 protected Q_SLOTS:
@@ -149,6 +153,9 @@ protected:
    */
   void HandleMetadata(const QByteArray & reply);
 
+  /// Emits ErrorMessage(), and keeps the message for Error().
+  void Fail(const std::string & message);
+
   /// Part of the world, and range of zoom levels, that a provider covers.
   struct CoverageArea
   {
@@ -170,6 +177,7 @@ protected:
   /// Incremented whenever the key is set, so that replies to requests made
   /// before that are ignored.
   int generation_ = 0;
+  std::string error_;
   QImage logo_;
   std::vector<ImageryProvider> providers_;
   std::hash<std::string> hash_;
