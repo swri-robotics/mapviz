@@ -1438,8 +1438,11 @@ protected:
   /// Places vertices as if they had been clicked, then measures.
   static void Measure(MeasuringPlugin & plugin, const std::vector<tf2::Vector3> & vertices)
   {
-    plugin.vertices_ = vertices;
-    plugin.DistanceCalculation();
+    plugin.vertices_.clear();
+    for (const tf2::Vector3 & vertex : vertices) {
+      plugin.vertices_.push_back({plugin.target_frame_, vertex});
+    }
+    plugin.UpdateMeasurements();
   }
 
   static const std::vector<double> & Measurements(const MeasuringPlugin & plugin)

@@ -92,7 +92,8 @@ protected:
 
   void Draw(double x, double y, double scale) override;
 
-  void Transform() override {}
+  /// Keeps the vertices in place when frames move or the fixed frame changes.
+  void Transform() override;
 
   void LoadConfig(const YAML::Node & node, const std::string & path) override;
 
@@ -111,13 +112,29 @@ protected Q_SLOTS:
   void AlphaChanged(double) {}
 
 private:
+  /// A point clicked on the map, with the fixed frame it was clicked in.
+  struct Vertex
+  {
+    std::string frame;
+    tf2::Vector3 position;
+  };
+
+  /// The vertex for a click at @p point on the canvas.
+  Vertex VertexAt(const QPointF & point) const;
+
+  /// Works out where the vertices are in the fixed frame now, and measures the
+  /// distances between them.
+  void UpdateMeasurements();
+
   Ui::measuring_config ui_;
   mapviz::ConfigWidgetHolder config_widget_;
 
   mapviz::MapCanvas * map_canvas_;
   tf2::Vector3 last_position_;
 
-  std::vector<tf2::Vector3> vertices_;
+  std::vector<Vertex> vertices_;
+  /// The vertices in the current fixed frame, in the same order.  Empty if one
+  /// of them can't be transformed to it.
   std::vector<tf2::Vector3> transformed_vertices_;
 
   int selected_point_;

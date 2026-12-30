@@ -51,6 +51,7 @@
 #include <Qt>
 
 // C++ Libraries
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -65,11 +66,17 @@
 
 // ROS Libraries
 #include <rclcpp/rclcpp.hpp>
+#include "swri_transform_util/frames.h"
+#include "swri_transform_util/transform.h"
+#include "swri_transform_util/transform_util.h"
+#include <tf2/time.hpp>
 
 // Mapviz Libraries
 #include <pluginlib/class_list_macros.hpp>
 
 PLUGINLIB_EXPORT_CLASS(mapviz_plugins::MeasuringPlugin, mapviz::MapvizPlugin)
+
+namespace stu = swri_transform_util;
 
 namespace mapviz_plugins
 {
@@ -79,6 +86,18 @@ namespace
 QString DistanceText(double meters)
 {
   return QString::number(meters, 'f', 3);
+}
+
+/// The distance in meters between two points of @p frame as seen on the map,
+/// which is flat: points clicked in different frames can differ in height by as
+/// much as the altitude there.
+double Distance(const std::string & frame, const tf2::Vector3 & a, const tf2::Vector3 & b)
+{
+  if (stu::FrameIdsEqual(frame, stu::_wgs84_frame)) {
+    // These are degrees.
+    return stu::GreatCircleDistance(a, b);
+  }
+  return std::hypot(b.x() - a.x(), b.y() - a.y());
 }
 }  // namespace
 
@@ -130,6 +149,7 @@ MeasuringPlugin::~MeasuringPlugin()
 void MeasuringPlugin::Clear()
 {
   vertices_.clear();
+  transformed_vertices_.clear();
   measurements_.clear();
   ui_.measurement->setText(tr("Click on the map. Distance between clicks will appear here"));
   ui_.totaldistance->setText(
@@ -183,8 +203,8 @@ bool MeasuringPlugin::handleMousePress(QMouseEvent * event)
   double closest_distance = std::numeric_limits<double>::max();
   QPointF point = mapviz::MouseEventPosition(event);
   RCLCPP_DEBUG(Logger(), "Map point: %f %f", point.x(), point.y());
-  for (size_t i = 0; i < vertices_.size(); i++) {
-    tf2::Vector3 vertex = vertices_[i];
+  for (size_t i = 0; i < transformed_vertices_.size(); i++) {
+    const tf2::Vector3 & vertex = transformed_vertices_[i];
     QPointF transformed = map_canvas_->FixedFrameToMapGlCoord(QPointF(vertex.x(), vertex.y()));
 
     double distance = QLineF(transformed, point).length();
@@ -207,7 +227,7 @@ bool MeasuringPlugin::handleMousePress(QMouseEvent * event)
   } else if (event->button() == Qt::RightButton) {
     if (closest_distance < 15) {
       vertices_.erase(vertices_.begin() + closest_point);
-      DistanceCalculation();  // function to calculate distance
+      UpdateMeasurements();
       return true;
     }
   }
@@ -219,13 +239,8 @@ bool MeasuringPlugin::handleMousePress(QMouseEvent * event)
 bool MeasuringPlugin::handleMouseRelease(QMouseEvent * event)
 {
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < vertices_.size()) {
-    QPointF point = mapviz::MouseEventPosition(event);
-    QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
-    tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-    vertices_[selected_point_].setX(position.x());
-    vertices_[selected_point_].setY(position.y());
-
-    DistanceCalculation();
+    vertices_[selected_point_] = VertexAt(mapviz::MouseEventPosition(event));
+    UpdateMeasurements();
 
     selected_point_ = -1;
 
@@ -240,15 +255,48 @@ bool MeasuringPlugin::handleMouseRelease(QMouseEvent * event)
     // events from being fired if the user is dragging the mouse across the map
     // or just holding the cursor in place.
     if (msecsDiff < max_ms_ && distance <= max_distance_) {
-      QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
-      tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-      vertices_.push_back(position);
-      DistanceCalculation();  // call to calculate distance
+      vertices_.push_back(VertexAt(point));
+      UpdateMeasurements();
     }
   }
   is_mouse_down_ = false;
   // Let other plugins process this event too
   return false;
+}
+
+MeasuringPlugin::Vertex MeasuringPlugin::VertexAt(const QPointF & point) const
+{
+  const QPointF position = map_canvas_->MapGlCoordToFixedFrame(point);
+  return {target_frame_, tf2::Vector3(position.x(), position.y(), 0.0)};
+}
+
+void MeasuringPlugin::Transform()
+{
+  if (!vertices_.empty()) {
+    UpdateMeasurements();
+  }
+}
+
+void MeasuringPlugin::UpdateMeasurements()
+{
+  transformed_vertices_.clear();
+  // The vertices are usually all from the same frame, so its transform is only
+  // looked up once.  It starts as the identity, for the fixed frame itself.
+  std::string frame = target_frame_;
+  stu::Transform transform;
+  for (const Vertex & vertex : vertices_) {
+    if (vertex.frame != frame) {
+      frame = vertex.frame;
+      if (!GetTransformWithoutWaiting(frame, tf2::TimePointZero, transform)) {
+        transformed_vertices_.clear();
+        PrintError("No transform between " + frame + " and " + target_frame_);
+        return;
+      }
+    }
+    transformed_vertices_.push_back(transform * vertex.position);
+  }
+
+  DistanceCalculation();
 }
 
 void MeasuringPlugin::DistanceCalculation()
@@ -257,11 +305,12 @@ void MeasuringPlugin::DistanceCalculation()
   double distance_sum = 0;  // sum of distance from all points
   measurements_.clear();
   // One measurement per segment, so that measurements_[i] always describes the
-  // segment between vertices_[i] and vertices_[i + 1].  Indexing off the
-  // previous vertex rather than tracking it in a sentinel-valued variable keeps
-  // that invariant even when a vertex lands exactly on the origin.
-  for (size_t i = 1; i < vertices_.size(); i++) {
-    distance_instant = vertices_[i - 1].distance(vertices_[i]);
+  // segment between vertices i and i + 1.  Indexing off the previous vertex
+  // rather than tracking it in a sentinel-valued variable keeps that invariant
+  // even when a vertex lands exactly on the origin.
+  for (size_t i = 1; i < transformed_vertices_.size(); i++) {
+    distance_instant = Distance(
+      target_frame_, transformed_vertices_[i - 1], transformed_vertices_[i]);
     distance_sum = distance_sum + distance_instant;
     measurements_.push_back(distance_instant);
   }
@@ -276,13 +325,8 @@ void MeasuringPlugin::DistanceCalculation()
 bool MeasuringPlugin::handleMouseMove(QMouseEvent * event)
 {
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < vertices_.size()) {
-    QPointF point = mapviz::MouseEventPosition(event);
-    std::string frame = target_frame_;
-    QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
-    tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-    vertices_[selected_point_].setY(position.y());
-    vertices_[selected_point_].setX(position.x());
-    DistanceCalculation();  // function to calculate distance
+    vertices_[selected_point_] = VertexAt(mapviz::MouseEventPosition(event));
+    UpdateMeasurements();
     return true;
   }   // Let other plugins process this event too
   return false;
@@ -295,7 +339,7 @@ void MeasuringPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   glColor4d(color.redF(), color.greenF(), color.blueF(), ui_.alpha->value() / 2.0);
   glBegin(GL_LINE_STRIP);
 
-  for (const auto & vertex : vertices_) {
+  for (const auto & vertex : transformed_vertices_) {
     glVertex2d(vertex.x(), vertex.y());
   }
 
@@ -311,18 +355,21 @@ void MeasuringPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   glPointSize(DevicePixels(9));
   glBegin(GL_POINTS);
 
-  for (const auto & vertex : vertices_) {
+  for (const auto & vertex : transformed_vertices_) {
     glVertex2d(vertex.x(), vertex.y());
   }
   glEnd();
 
-  PrintInfo("OK");
+  // Otherwise UpdateMeasurements() has reported the error.
+  if (transformed_vertices_.size() == vertices_.size()) {
+    PrintInfo("OK");
+  }
 }
 
 void MeasuringPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double /*scale*/)
 {
   bool show_measurements = ui_.show_measurements->isChecked();
-  if (!show_measurements || vertices_.empty()) {
+  if (!show_measurements || transformed_vertices_.empty()) {
     return;
   }
 
@@ -344,9 +391,9 @@ void MeasuringPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
   std::vector<MeasurementBox> tags;
 
   // (midpoint positioned) measurements
-  for (size_t i = 0; i + 1 < vertices_.size(); i++) {
-    tf2::Vector3 v1 = vertices_[i];
-    tf2::Vector3 v2 = vertices_[i + 1];
+  for (size_t i = 0; i + 1 < transformed_vertices_.size(); i++) {
+    const tf2::Vector3 & v1 = transformed_vertices_[i];
+    const tf2::Vector3 & v2 = transformed_vertices_[i + 1];
 
     mb.string = " " + DistanceText(measurements_[i]) + " m ";
     // drawText used here to get correct mb.rect size
@@ -357,7 +404,8 @@ void MeasuringPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
   // (endpoint positioned) total dist
   mb.string = " Total: " + DistanceText(measurements_.back()) + " m ";
   painter->drawText(qrect, 0, mb.string, &mb.rect);
-  mb.rect.moveTopLeft(tf.map(QPointF(vertices_.back().x(), vertices_.back().y())));
+  const tf2::Vector3 & last = transformed_vertices_.back();
+  mb.rect.moveTopLeft(tf.map(QPointF(last.x(), last.y())));
   tags.push_back(mb);
 
   // prevent text overlapping
