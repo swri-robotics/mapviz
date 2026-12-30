@@ -344,6 +344,12 @@ if(BUILD_TESTING)
       ${std_msgs_TARGETS})
   endif()
 
+  ament_add_gtest(test_window_settings test/test_window_settings.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_window_settings)
+    target_link_libraries(test_window_settings ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_config_item test/test_config_item.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_config_item)

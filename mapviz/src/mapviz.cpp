@@ -993,11 +993,22 @@ void Mapviz::Open(const std::string & filename)
       ui_.actionShow_Status_Bar->setChecked(*show_status_bar);
     }
 
+    // First, because neither the panel nor the window can change size while it
+    // is fixed.
+    const bool force_720p = ReadSetting<bool>(doc, "force_720p", logger).value_or(false);
+    const bool force_480p = ReadSetting<bool>(doc, "force_480p", logger).value_or(false);
+    if (!force_720p && !force_480p) {
+      ui_.actionResizable->setChecked(true);
+    }
+
     if (const auto panel_width = ReadSetting<int>(doc, "panel_width", logger)) {
       if (*panel_width >= CONFIG_PANEL_PINNED_WIDTH) {
         pinned_panel_width_ = *panel_width;
-        resizeDocks({ui_.configdock}, {*panel_width}, Qt::Horizontal);
-        ui_.configdock->setMinimumWidth(PinnedPanelMinimumWidth());
+        // While it is unpinned it stays collapsed, and opens to this width.
+        if (config_panel_pinned_) {
+          resizeDocks({ui_.configdock}, {*panel_width}, Qt::Horizontal);
+          ui_.configdock->setMinimumWidth(PinnedPanelMinimumWidth());
+        }
       }
     }
 
@@ -1013,12 +1024,18 @@ void Mapviz::Open(const std::string & filename)
       resize(width(), std::min(*window_height, desktop.height()));
     }
 
-    if (const auto scale = ReadSetting<double>(doc, "min_view_scale", logger)) {
-      ui_.min_view_scale->setValue(*scale);
+    // Each of these limits the other, so a minimum above the old maximum only
+    // fits once the new maximum is set.
+    const auto min_scale = ReadSetting<double>(doc, "min_view_scale", logger);
+    const auto max_scale = ReadSetting<double>(doc, "max_view_scale", logger);
+    if (min_scale) {
+      ui_.min_view_scale->setValue(*min_scale);
     }
-
-    if (const auto scale = ReadSetting<double>(doc, "max_view_scale", logger)) {
-      ui_.max_view_scale->setValue(*scale);
+    if (max_scale) {
+      ui_.max_view_scale->setValue(*max_scale);
+    }
+    if (min_scale) {
+      ui_.min_view_scale->setValue(*min_scale);
     }
 
     if (const auto scale = ReadSetting<float>(doc, "view_scale", logger)) {
@@ -1033,11 +1050,11 @@ void Mapviz::Open(const std::string & filename)
       canvas_->SetOffsetY(*y);
     }
 
-    if (ReadSetting<bool>(doc, "force_720p", logger).value_or(false)) {
+    if (force_720p) {
       ui_.actionForce_720p->setChecked(true);
     }
 
-    if (ReadSetting<bool>(doc, "force_480p", logger).value_or(false)) {
+    if (force_480p) {
       ui_.actionForce_480p->setChecked(true);
     }
 
@@ -1110,7 +1127,9 @@ void Mapviz::Save(const std::string & filename)
       << ui_.actionShow_Capture_Tools->isChecked();
   out << YAML::Key << "window_width" << YAML::Value << width();
   out << YAML::Key << "window_height" << YAML::Value << height();
-  out << YAML::Key << "panel_width" << YAML::Value << ui_.configdock->width();
+  // Not the panel's own width, which is that of a narrow strip while it is
+  // unpinned.
+  out << YAML::Key << "panel_width" << YAML::Value << pinned_panel_width_;
   out << YAML::Key << "view_scale" << YAML::Value << canvas_->ViewScale();
   out << YAML::Key << "min_view_scale" << YAML::Value << canvas_->MinViewScale();
   out << YAML::Key << "max_view_scale" << YAML::Value << canvas_->MaxViewScale();
