@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -63,15 +64,28 @@ Image::Image(const QString & uri, size_t uri_hash, uint64_t priority)
 : uri_(uri),
   uri_hash_(uri_hash),
   loading_(false),
+  priority_(priority),
   failures_(0),
-  failed_(false),
-  priority_(priority)
+  failed_(false)
 {
+}
+
+std::shared_ptr<QImage> Image::GetImage() const
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return image_;
+}
+
+void Image::SetDecodedImage(std::shared_ptr<QImage> img)
+{
+  // The previous image is freed along with img, after the lock is released.
+  std::lock_guard<std::mutex> lock(mutex_);
+  image_.swap(img);
 }
 
 void Image::InitializeImage()
 {
-  image_ = std::make_shared<QImage>();
+  SetDecodedImage(std::make_shared<QImage>());
 }
 
 void Image::SetPendingData(const QByteArray & data)
@@ -90,11 +104,18 @@ QByteArray Image::TakePendingData()
 
 void Image::ClearImage()
 {
-  image_.reset();
+  SetDecodedImage(nullptr);
+}
+
+bool Image::Failed() const
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return failed_;
 }
 
 void Image::AddFailure()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   failures_++;
   failed_ = failures_ > MAXIMUM_FAILURES;
 }
