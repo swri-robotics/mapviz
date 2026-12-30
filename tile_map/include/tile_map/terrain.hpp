@@ -77,12 +77,17 @@ double MetersPerPixel(int32_t level, double latitude);
 /// `level` spans 2^-level of each.
 void LatLonToMercator(double latitude, double longitude, double & x, double & y);
 
+/// How far north and south web mercator maps go, in degrees.  The projection
+/// reaches infinity at the poles.
+constexpr double MAX_LATITUDE = 85.0511;
+
 /// Latitude of the north edge of tile row y (fractional rows are allowed).
 double TileRowLatitude(int32_t level, double y);
 
 /**
  * The web mercator tiles at `level` within `radius` meters of a point, row by
- * row from the north west, or none if there would be more than `max_tiles`.
+ * row from the north west, or none if there would be more than `max_tiles` or
+ * the point or radius isn't finite.
  */
 std::vector<std::pair<int64_t, int64_t>> TilesAround(
   int32_t level, double latitude, double longitude, double radius, size_t max_tiles);

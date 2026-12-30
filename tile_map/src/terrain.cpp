@@ -28,6 +28,7 @@
 
 #include <tile_map/terrain.hpp>
 
+#include <QList>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
 #include <QStringList>
@@ -39,6 +40,7 @@
 
 #include "swri_math_util/constants.h"
 #include "swri_transform_util/earth_constants.h"
+#include <tile_map/tile_source.hpp>
 
 namespace tile_map
 {
@@ -201,8 +203,8 @@ double MetersPerPixel(int32_t level, double latitude)
 
 void LatLonToMercator(double latitude, double longitude, double & x, double & y)
 {
-  const double lat =
-    std::clamp(latitude, -85.0511, 85.0511) * static_cast<double>(swri_math_util::_deg_2_rad);
+  const double lat = static_cast<double>(swri_math_util::_deg_2_rad) *
+    std::clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
   x = (longitude + 180.0) / 360.0;
   y = (1.0 - std::asinh(std::tan(lat)) / static_cast<double>(swri_math_util::_pi)) / 2.0;
 }
@@ -217,6 +219,9 @@ std::vector<std::pair<int64_t, int64_t>> TilesAround(
   int32_t level, double latitude, double longitude, double radius, size_t max_tiles)
 {
   std::vector<std::pair<int64_t, int64_t>> tiles;
+  if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(radius)) {
+    return tiles;
+  }
   const double meters_per_degree = swri_transform_util::_earth_equator_circumference / 360.0;
   const double cos_lat = std::max(
     0.01, static_cast<double>(std::cos(latitude * swri_math_util::_deg_2_rad)));
@@ -230,7 +235,8 @@ std::vector<std::pair<int64_t, int64_t>> TilesAround(
         static_cast<int64_t>(std::floor((lon + 180.0) / 360.0 * n)), int64_t{0}, max_index);
     };
   auto to_y = [n, max_index](double lat) {
-      lat = std::clamp(lat, -85.0511, 85.0511) * static_cast<double>(swri_math_util::_deg_2_rad);
+      lat = static_cast<double>(swri_math_util::_deg_2_rad) *
+        std::clamp(lat, -MAX_LATITUDE, MAX_LATITUDE);
       const double pi = static_cast<double>(swri_math_util::_pi);
       const double y = (1.0 - std::asinh(std::tan(lat)) / pi) / 2.0 * n;
       return std::clamp(static_cast<int64_t>(std::floor(y)), int64_t{0}, max_index);

@@ -146,10 +146,12 @@ ContourLayer::Block ContourLayer::BlockFor(
   double latitude, double longitude, double scale, int32_t width, int32_t height)
 {
   Block block;
-  if (!(scale > 0.0)) {
+  if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(scale) ||
+    scale <= 0.0)
+  {
     return block;
   }
-  latitude = std::clamp(latitude, -85.0511, 85.0511);
+  latitude = std::clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
   longitude = std::clamp(longitude, -180.0, 180.0);
   // The deepest level whose pixels are at least as large as the screen's
   // (no deeper than the data set goes), or a coarser one if the view needs
@@ -179,7 +181,9 @@ ContourLayer::Block ContourLayer::LocalBlockFor(
   double latitude, double longitude, double scale, int32_t width, int32_t height)
 {
   Block block;
-  if (!set || !(scale > 0.0)) {
+  if (!set || !std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(scale) ||
+    scale <= 0.0)
+  {
     return block;
   }
   double px;

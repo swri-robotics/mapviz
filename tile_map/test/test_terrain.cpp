@@ -33,6 +33,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -144,6 +145,17 @@ TEST(Terrain, WebMercatorGeometry)
   EXPECT_NEAR(85.0511, tile_map::TileRowLatitude(0, 0.0), 1e-4);
   EXPECT_NEAR(0.0, tile_map::TileRowLatitude(1, 1.0), 1e-9);
   EXPECT_NEAR(-85.0511, tile_map::TileRowLatitude(0, 1.0), 1e-4);
+}
+
+TEST(Terrain, NoTilesAroundAPointThatIsNotFinite)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(tile_map::TilesAround(14, 29.45, -98.6, 1000.0, 16).empty());
+  EXPECT_FALSE(tile_map::TilesAround(14, -90.0, -98.6, 100.0, 16).empty());
+  EXPECT_TRUE(tile_map::TilesAround(14, nan, -98.6, 1000.0, 16).empty());
+  EXPECT_TRUE(tile_map::TilesAround(14, 29.45, infinity, 1000.0, 16).empty());
+  EXPECT_TRUE(tile_map::TilesAround(14, 29.45, -98.6, nan, 16).empty());
 }
 
 TEST(SlopeShade, LeavesFlatGroundUntouched)
