@@ -164,6 +164,7 @@ target_compile_definitions(multires_widget PRIVATE
 
 # Build nodes
 set(VIEW_NODE_SRC_FILES
+  src/nodes/multires_view_main.cpp
   src/nodes/multires_view_node.cpp
 )
 set(VIEW_NODE_HEADER_FILES
@@ -302,6 +303,19 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_multires_image_plugin)
     target_link_libraries(test_multires_image_plugin ${PROJECT_NAME}_plugin)
+  endif()
+
+  # The window is part of the program, not of a library.
+  ament_add_gtest(test_multires_view_node
+    test/test_multires_view_node.cpp
+    src/nodes/multires_view_node.cpp
+    ${VIEW_NODE_HEADER_FILES}
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_multires_view_node)
+    set_target_properties(test_multires_view_node PROPERTIES
+      AUTOMOC ON
+      QT_MAJOR_VERSION ${QT_VERSION_MAJOR})
+    target_link_libraries(test_multires_view_node multires_widget rclcpp::rclcpp)
   endif()
 
   find_package(ament_cmake_pytest REQUIRED)
