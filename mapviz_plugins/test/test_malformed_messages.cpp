@@ -322,6 +322,9 @@ protected:
 
   size_t BufferedScans() const {return plugin_.scans_.size();}
 
+  /// The minimum and maximum value that points are colored between.
+  std::pair<double, double> AutoRange() const {return {plugin_.min_value_, plugin_.max_value_};}
+
   /// The color of the first point of the @p index th buffered scan.
   QColor ScanColor(size_t index) const
   {
@@ -724,6 +727,43 @@ TEST_F(PointCloud2PluginTest, ColorsEachBufferedScanByItsOwnFields)
   SelectTransformer("amplitude");
   EXPECT_EQ(QColor(Qt::black), ScanColor(0));
   EXPECT_EQ(QColor(Qt::white), ScanColor(1));
+}
+
+TEST_F(PointCloud2PluginTest, LeavesNonFiniteValuesOutOfTheAutoRange)
+{
+  // One infinite value gave the rest of the points the same color (#1232).
+  plugin_.SetTargetFrame("map");
+  LoadConfig(
+    "buffer_size: 5\n"
+    "use_rainbow: false\n"
+    "use_automaxmin: true\n"
+    "min_color: '#000000'\n"
+    "max_color: '#ffffff'\n");
+  const float inf = std::numeric_limits<float>::infinity();
+  for (const float z : {-20.0f, 20.0f, inf, -inf, std::nanf("")}) {
+    Receive(CloudWithFields({"x", "y", "z"}, {0, 0, z}));
+  }
+  ASSERT_EQ(5u, BufferedScans());
+
+  SelectTransformer("z");
+  EXPECT_EQ(QColor(Qt::black), ScanColor(0));
+  EXPECT_EQ(QColor(Qt::white), ScanColor(1));
+  // Infinite values get the color of the end they are past.
+  EXPECT_EQ(QColor(Qt::white), ScanColor(2));
+  EXPECT_EQ(QColor(Qt::black), ScanColor(3));
+  EXPECT_EQ(QColor(Qt::black), ScanColor(4));
+}
+
+TEST_F(PointCloud2PluginTest, KeepsTheAutoRangeWhenNoValueIsFinite)
+{
+  plugin_.SetTargetFrame("map");
+  LoadConfig("buffer_size: 1\nuse_automaxmin: true\n");
+  Receive(CloudWithFields({"x", "y", "z"}, {0, 0, -20}));
+  SelectTransformer("z");
+  ASSERT_EQ(std::make_pair(-20.0, -20.0), AutoRange());
+
+  Receive(CloudWithFields({"x", "y", "z"}, {0, 0, std::numeric_limits<float>::infinity()}));
+  EXPECT_EQ(std::make_pair(-20.0, -20.0), AutoRange());
 }
 
 TEST_F(PointCloud2PluginTest, DrawsACloudAfterTheFixedFrameChanges)
