@@ -141,6 +141,7 @@ void ImagePlugin::SetWidth(double width)
   } else {
     width_ = std::round(width);
   }
+  UpdateHeight();
 }
 
 void ImagePlugin::SetHeight(double height)
@@ -178,34 +179,44 @@ void ImagePlugin::SetAnchor(QString anchor)
 
 void ImagePlugin::SetUnits(QString units)
 {
-  // do this in both cases to avoid image clamping
-  ui_.width->setMaximum(10000);
-  ui_.height->setMaximum(10000);
-
+  Units new_units;
   if (units == "pixels") {
-    ui_.width->setDecimals(0);
-    ui_.height->setDecimals(0);
-    units_ = PIXELS;
-    width_ = width_ * static_cast<double>(canvas_->width()) / 100.0;
-    height_ = height_ * static_cast<double>(canvas_->height()) / 100.0;
-    ui_.width->setSuffix(" px");
-    ui_.height->setSuffix(" px");
+    new_units = PIXELS;
   } else if (units == "percent") {
-    ui_.width->setDecimals(1);
-    ui_.height->setDecimals(1);
-    units_ = PERCENT;
-    width_ = width_ * 100.0 / static_cast<double>(canvas_->width());
-    height_ = height_ * 100.0 / static_cast<double>(canvas_->height());
-    ui_.width->setSuffix(" %");
-    ui_.height->setSuffix(" %");
+    new_units = PERCENT;
+  } else {
+    return;
   }
-  ui_.width->setValue(width_);
-  ui_.height->setValue(height_);
 
-  if (units_ == PERCENT) {
-    ui_.width->setMaximum(100);
-    ui_.height->setMaximum(100);
+  // Convert the size before changing the widgets, which round it.  Choosing the
+  // same units again signals this too.
+  double width = width_;
+  double height = height_;
+  if (new_units != units_) {
+    if (new_units == PIXELS) {
+      width *= static_cast<double>(canvas_->width()) / 100.0;
+      height *= static_cast<double>(canvas_->height()) / 100.0;
+    } else {
+      width *= 100.0 / static_cast<double>(canvas_->width());
+      height *= 100.0 / static_cast<double>(canvas_->height());
+    }
   }
+  units_ = new_units;
+
+  const auto show = [this](QDoubleSpinBox * spin_box, double value) {
+      // The value can be over the new maximum until it is set.
+      spin_box->setMaximum(10000);
+      spin_box->setDecimals(units_ == PERCENT ? 1 : 0);
+      spin_box->setSuffix(units_ == PERCENT ? " %" : " px");
+      spin_box->setValue(value);
+      spin_box->setMaximum(units_ == PERCENT ? 100 : 10000);
+    };
+  show(ui_.width, width);
+  show(ui_.height, height);
+  // The widgets only signal the values that change what they show.
+  width_ = ui_.width->value();
+  height_ = ui_.height->value();
+  UpdateHeight();
 }
 
 void ImagePlugin::SetSubscription(bool visible)
@@ -230,23 +241,57 @@ void ImagePlugin::SetTransport(const QString & transport)
 void ImagePlugin::KeepRatioChanged(bool checked)
 {
   ui_.height->setEnabled(!checked);
-  if (checked) {
-    double height = width_ * original_aspect_ratio_;
-    if (units_ == PERCENT) {
-      height *= static_cast<double>(canvas_->width()) / static_cast<double>(canvas_->height());
-      // Round to 2 decimal places for percent
-      height = std::round(height * 100.0) / 100.0;
-    } else {
-      // Round to nearest whole number for pixels
-      height = std::round(height);
-    }
-    ui_.height->setValue(height);
+  UpdateHeight();
+}
+
+void ImagePlugin::UpdateHeight()
+{
+  if (!has_image_ || !ui_.keep_ratio->isChecked()) {
+    return;
   }
+  double height = width_ * original_aspect_ratio_;
+  if (units_ == PERCENT) {
+    height *= static_cast<double>(canvas_->width()) / static_cast<double>(canvas_->height());
+    // Round to 2 decimal places for percent
+    height = std::round(height * 100.0) / 100.0;
+  } else {
+    // Round to nearest whole number for pixels
+    height = std::round(height);
+  }
+  ui_.height->setValue(height);
 }
 
 void ImagePlugin::SetRotation(QString rotation)
 {
   rotation_ = rotation.toInt();
+  RotateImage();
+}
+
+void ImagePlugin::RotateImage()
+{
+  if (!has_image_) {
+    return;
+  }
+
+  // Into a new image, because without a rotation this one is cv_image_'s.
+  cv::Mat rotated;
+  if (rotation_ == 90) {
+    cv::rotate(cv_image_->image, rotated, cv::ROTATE_90_CLOCKWISE);
+  } else if (rotation_ == 180) {
+    cv::rotate(cv_image_->image, rotated, cv::ROTATE_180);
+  } else if (rotation_ == 270) {
+    cv::rotate(cv_image_->image, rotated, cv::ROTATE_90_COUNTERCLOCKWISE);
+  } else {
+    rotated = cv_image_->image;
+  }
+  rotated_image_ = rotated;
+
+  // Scale it again
+  last_width_ = 0;
+  last_height_ = 0;
+  original_aspect_ratio_ = static_cast<double>(rotated_image_.rows) /
+    static_cast<double>(rotated_image_.cols);
+  UpdateHeight();
 }
 
 void ImagePlugin::Resubscribe()
@@ -405,26 +450,8 @@ void ImagePlugin::handleImage(const sensor_msgs::msg::Image::ConstSharedPtr imag
   }
   cv_image_ = converted;
 
-  // Apply rotation if needed
-  if (rotation_ == 90) {
-    cv::rotate(cv_image_->image, cv_image_->image, cv::ROTATE_90_CLOCKWISE);
-  } else if (rotation_ == 180) {
-    cv::rotate(cv_image_->image, cv_image_->image, cv::ROTATE_180);
-  } else if (rotation_ == 270) {
-    cv::rotate(cv_image_->image, cv_image_->image, cv::ROTATE_90_COUNTERCLOCKWISE);
-  }
-
-  last_width_ = 0;
-  last_height_ = 0;
-  // Calculate aspect ratio after rotation
-  original_aspect_ratio_ = static_cast<double>(cv_image_->image.rows) /
-    static_cast<double>(cv_image_->image.cols);
-
-  if (ui_.keep_ratio->isChecked()) {
-    KeepRatioChanged(true);
-  }
-
   has_image_ = true;
+  RotateImage();
 }
 
 void ImagePlugin::PrintError(const std::string & message)
@@ -484,7 +511,7 @@ void ImagePlugin::ScaleImage(double width, double height)
     return;
   }
 
-  cv::resize(cv_image_->image, scaled_image_, cv::Size2f(width, height), 0, 0, cv::INTER_AREA);
+  cv::resize(rotated_image_, scaled_image_, cv::Size2f(width, height), 0, 0, cv::INTER_AREA);
   overlay_.SetImage(scaled_image_);
 }
 
@@ -618,6 +645,7 @@ void ImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
       ui_.rotation->setCurrentIndex(index);
     }
   }
+  RotateImage();
 }
 
 void ImagePlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)
