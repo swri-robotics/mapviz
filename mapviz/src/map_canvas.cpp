@@ -226,6 +226,9 @@ void MapCanvas::paintGL()
   initGlBlending();
   glMatrixMode(GL_MODELVIEW);
   glPushMatrix();
+  // QPainter put its own transform here.  On a scaled (HiDPI) screen it contains
+  // that scale, which UpdateView() already covers with the viewport.
+  glLoadIdentity();
 
   glClearColor(bg_color_.redF(), bg_color_.greenF(), bg_color_.blueF(), 1.0f);
   UpdateView();
