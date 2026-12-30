@@ -36,6 +36,7 @@
 // C++ standard libraries
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -87,8 +88,8 @@ void QGLMap::UpdateView()
     if (m_fit_scene && m_tileView != nullptr) {
       m_scale = ScaleToFit(
         width(), height(),
-        std::abs(m_scene_bottom_right.x() - m_scene_top_left.x()) / m_x_per_y,
-        std::abs(m_scene_bottom_right.y() - m_scene_top_left.y()));
+        (m_scene_bottom_right.x() - m_scene_top_left.x()) / m_x_per_y,
+        m_scene_top_left.y() - m_scene_bottom_right.y());
     }
     Recenter();
 
@@ -117,13 +118,22 @@ void QGLMap::SetTiles(TileSet * tiles)
 {
   RemoveTiles();
 
-  double top, left, bottom, right;
-  tiles->GeoReference().GetCoordinate(0, 0, left, top);
-  tiles->GeoReference().GetCoordinate(
-    tiles->GeoReference().Width(),
-    tiles->GeoReference().Height(),
-    right,
-    bottom);
+  // The image can be rotated or flipped, so any corner can be the outermost.
+  const swri_transform_util::GeoReference & geo = tiles->GeoReference();
+  double left, top;
+  geo.GetCoordinate(0, 0, left, top);
+  double right = left;
+  double bottom = top;
+  for (const int column : {0, static_cast<int>(geo.Width())}) {
+    for (const int row : {0, static_cast<int>(geo.Height())}) {
+      double x, y;
+      geo.GetCoordinate(column, row, x, y);
+      left = std::min(left, x);
+      right = std::max(right, x);
+      top = std::max(top, y);
+      bottom = std::min(bottom, y);
+    }
+  }
 
   m_scene_top_left = tf2::Vector3(left, top, 0);
   m_scene_bottom_right = tf2::Vector3(right, bottom, 0);
@@ -326,8 +336,6 @@ void QGLMap::Recenter()
   const double view_width = width() * m_scale * m_x_per_y;
   const double view_height = height() * m_scale;
 
-  // The scene's top left is the image's first pixel, which can have either the
-  // larger or the smaller y, so each axis is clamped without assuming which.
   m_view_center.setX(
     ClampViewCenter(
       m_view_center.x(), view_width, m_scene_top_left.x(), m_scene_bottom_right.x()));

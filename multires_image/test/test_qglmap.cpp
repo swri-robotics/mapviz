@@ -31,19 +31,25 @@
 #include <QObject>
 #include <QtGlobal>
 
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <multires_image/QGLMap.hpp>
 #include <multires_image/tile_cache.hpp>
 #include <multires_image/tile_set.hpp>
 #include <multires_image/tile_view.hpp>
+#include <tf2/LinearMath/Vector3.hpp>
 
+#include "swri_transform_util/georeference.h"
 #include "tile_set_on_disk.hpp"
 
 namespace multires_image
 {
-/// A map that shows a small tile set.
+/// A map that shows a small tile set, or another one.
 class QGLMapTest : public ::testing::Test
 {
 protected:
@@ -60,6 +66,36 @@ protected:
       map_->m_tileView->Cache(), &QObject::destroyed, map_.get(), [this]() {++caches_deleted_;});
   }
 
+  /// Shows a tile set in a view of 600 x 400 pixels.
+  void Show(TileSet * tiles)
+  {
+    map_->SetTiles(tiles);
+    map_->resize(600, 400);
+    // This has no OpenGL context to initialize it with.
+    map_->m_initialized = true;
+    map_->UpdateView();
+  }
+
+  /// Zooms in so that the view is 60 x 40 units.
+  void ZoomIn()
+  {
+    map_->m_fit_scene = false;
+    map_->m_scale = 0.1;
+    map_->UpdateView();
+  }
+
+  void MoveTo(const tf2::Vector3 & center) {map_->ChangeCenter(center.x(), center.y());}
+
+  /// Whether a point is in view, or on its edge.
+  bool InView(const tf2::Vector3 & point) const
+  {
+    const double margin = 0.01;
+    return point.x() >= map_->m_view_top_left.x() - margin &&
+           point.x() <= map_->m_view_bottom_right.x() + margin &&
+           point.y() >= map_->m_view_bottom_right.y() - margin &&
+           point.y() <= map_->m_view_top_left.y() + margin;
+  }
+
   const test::TileSetOnDisk on_disk_{512, 512};
   TileSet tiles_{on_disk_.GeoFile()};
   std::unique_ptr<QGLMap> map_ = std::make_unique<QGLMap>();
@@ -69,6 +105,8 @@ protected:
 }  // namespace multires_image
 
 using multires_image::QGLMapTest;
+using multires_image::TileSet;
+using multires_image::test::TileSetOnDisk;
 
 namespace
 {
@@ -171,6 +209,51 @@ TEST_F(QGLMapTest, StopsLoadingTilesThatAreRemovedOrReplaced)
   ShowTiles();
   ShowTiles();
   EXPECT_EQ(2, caches_deleted_);
+}
+
+TEST_F(QGLMapTest, ReachesTheCornersOfARotatedImage)
+{
+  // Only two opposite corners were used, so the view couldn't be moved to the
+  // others, or fit them in (#1254).
+  for (const double degrees : {0.0, 30.0, 45.0, 90.0, 135.0, 180.0, 300.0}) {
+    SCOPED_TRACE(degrees);
+    const TileSetOnDisk on_disk(1024, 512, 256, degrees * M_PI / 180.0);
+    TileSet tiles(on_disk.GeoFile());
+    ASSERT_TRUE(tiles.Load());
+    std::vector<tf2::Vector3> corners;
+    for (const int column : {0, 1024}) {
+      for (const int row : {0, 512}) {
+        double x, y;
+        tiles.GeoReference().GetCoordinate(column, row, x, y);
+        corners.emplace_back(x, y, 0.0);
+      }
+    }
+
+    Show(&tiles);
+    for (const tf2::Vector3 & corner : corners) {
+      EXPECT_TRUE(InView(corner)) << corner.x() << ", " << corner.y();
+    }
+
+    ZoomIn();
+    for (const tf2::Vector3 & corner : corners) {
+      EXPECT_FALSE(InView(corner));
+      MoveTo(corner);
+      EXPECT_TRUE(InView(corner)) << corner.x() << ", " << corner.y();
+    }
+
+    // The view stops at the edges of the area that holds the image.
+    MoveTo(tf2::Vector3(1e6, 1e6, 0.0));
+    const tf2::Vector3 far = map_->ViewCenter();
+    double x_max = corners[0].x();
+    double y_max = corners[0].y();
+    for (const tf2::Vector3 & corner : corners) {
+      x_max = std::max(x_max, corner.x());
+      y_max = std::max(y_max, corner.y());
+    }
+    EXPECT_NEAR(x_max - 30.0, far.x(), 0.01);
+    EXPECT_NEAR(y_max - 20.0, far.y(), 0.01);
+    map_->RemoveTiles();
+  }
 }
 
 int main(int argc, char ** argv)

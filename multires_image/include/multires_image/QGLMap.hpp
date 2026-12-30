@@ -130,6 +130,8 @@ private:
   tf2::Vector3 m_view_bottom_right;
   tf2::Vector3 m_view_center;
 
+  /// The smallest area, along the axes, that holds the whole image.  As in the
+  /// view, y goes up.
   tf2::Vector3 m_scene_top_left;
   tf2::Vector3 m_scene_bottom_right;
   tf2::Vector3 m_scene_center;

@@ -56,8 +56,9 @@ class TileSetOnDisk
 {
 public:
   /// @p geo_tile_size is the tile size the .geo file claims; the tiles on disk
-  /// are always kTileSize.
-  TileSetOnDisk(int width, int height, int geo_tile_size = kTileSize)
+  /// are always kTileSize.  The image is turned counterclockwise by @p rotation,
+  /// in radians, around its first pixel.
+  TileSetOnDisk(int width, int height, int geo_tile_size = kTileSize, double rotation = 0.0)
   {
     // An image no bigger than a tile has only the full-resolution layer.
     int layers = 1;
@@ -95,10 +96,13 @@ public:
         "projection: utm\n"
         "tiepoints:\n"
         "  - point: [0, 0, 1000.0, 2000.0]\n"
-        "  - point: [%1, 0, %4, 2000.0]\n"
-        "  - point: [0, %2, 1000.0, %5]\n")
+        "  - point: [%1, 0, %4, %5]\n"
+        "  - point: [0, %2, %6, %7]\n")
       .arg(width).arg(height).arg(geo_tile_size)
-      .arg(1000.0 + width).arg(2000.0 - height)
+      .arg(1000.0 + width * std::cos(rotation), 0, 'f', 6)
+      .arg(2000.0 + width * std::sin(rotation), 0, 'f', 6)
+      .arg(1000.0 + height * std::sin(rotation), 0, 'f', 6)
+      .arg(2000.0 - height * std::cos(rotation), 0, 'f', 6)
       .toUtf8());
   }
 
