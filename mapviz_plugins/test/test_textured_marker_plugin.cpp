@@ -30,6 +30,7 @@
 #include <QLabel>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
+#include <QSlider>
 #include <QString>
 
 #include <chrono>
@@ -142,6 +143,13 @@ protected:
   void Transform() {plugin_.Transform();}
 
   std::string Status() const {return plugin_.ui_.status->text().toStdString();}
+
+  float DrawnAlpha(int32_t id) {return plugin_.DrawnAlpha(Data(id));}
+
+  void MoveAlphaSlider(int position) {plugin_.ui_.alphaSlide->setValue(position);}
+
+  /// Shows the status that Draw() ends with.
+  void Report() {plugin_.ReportDrawnMarkers();}
 
   std::vector<GLuint> Released() const {return plugin_.textures_to_delete_;}
 
@@ -445,6 +453,74 @@ TEST_F(TexturedMarkerPluginTest, DoesNotKeepTheOldPlaceForANewMarker)
   replacement.header.frame_id = "nowhere";
   Receive(replacement);
   EXPECT_FALSE(Data(1).transformed);
+}
+
+TEST_F(TexturedMarkerPluginTest, AppliesTheMarkersAlphaAndTheSliders)
+{
+  // The slider's replaced the marker's (#1257).
+  TexturedMarker marker = Marker();
+  marker.alpha = 0.5f;
+  Receive(marker);
+  EXPECT_FLOAT_EQ(0.5f, DrawnAlpha(1));
+  // The slider goes from 5 to 25.
+  MoveAlphaSlider(10);
+  EXPECT_FLOAT_EQ(0.2f, DrawnAlpha(1));
+
+  MoveAlphaSlider(25);
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const std::vector<std::pair<float, float>> alphas = {
+    {1.0f, 1.0f}, {3.0f, 1.0f}, {0.0f, 0.0f}, {-1.0f, 0.0f}, {nan, 0.0f}};
+  for (const auto & [alpha, drawn] : alphas) {
+    marker.alpha = alpha;
+    Receive(marker);
+    EXPECT_FLOAT_EQ(drawn, DrawnAlpha(1)) << alpha;
+  }
+}
+
+TEST_F(TexturedMarkerPluginTest, SaysWhenAMarkerIsInvisible)
+{
+  // A publisher that doesn't set the alpha sends 0.
+  Receive(Marker(1));
+  GiveTexture(1, 11);
+  Report();
+  EXPECT_EQ("OK", Status());
+
+  TexturedMarker unset = Marker(2);
+  unset.alpha = 0.0f;
+  Receive(unset);
+  GiveTexture(2, 12);
+  Report();
+  EXPECT_EQ("Marker test/2 can't be seen, because its alpha is 0", Status());
+
+  Receive(Marker(2));
+  GiveTexture(2, 12);
+  Report();
+  EXPECT_EQ("OK", Status());
+
+  // A missing transform is still reported instead.
+  TexturedMarker lost = Marker(3);
+  lost.alpha = 0.0f;
+  lost.header.frame_id = "nowhere";
+  Receive(lost);
+  Report();
+  EXPECT_EQ("No transform between nowhere and map", Status());
+}
+
+TEST_F(TexturedMarkerPluginTest, TakesAnUnsetOrientationAsNoRotation)
+{
+  // It gave corners at NaN, so the marker wasn't drawn (#1257).
+  TexturedMarker marker = Marker();
+  marker.pose.orientation.w = 0.0;
+  marker.pose.position.x = 5.0;
+  Receive(marker);
+
+  // The 2 m by 1 m image, from its top left to its bottom right corner.
+  const std::vector<tf2::Vector3> & quad = Data(1).transformed_quad_;
+  ASSERT_EQ(6u, quad.size());
+  EXPECT_DOUBLE_EQ(4.0, quad[0].x());
+  EXPECT_DOUBLE_EQ(0.5, quad[0].y());
+  EXPECT_DOUBLE_EQ(6.0, quad[2].x());
+  EXPECT_DOUBLE_EQ(-0.5, quad[2].y());
 }
 
 int main(int argc, char ** argv)
