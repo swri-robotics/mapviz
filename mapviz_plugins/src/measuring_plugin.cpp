@@ -31,7 +31,6 @@
 // QT libraries
 #include <QDateTime>
 #include <QMouseEvent>
-#include <QTextStream>
 #include <QPainter>
 #include <QBrush>
 #include <QCheckBox>
@@ -46,6 +45,7 @@
 #include <QPen>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QString>
 #include <QTransform>
 #include <QWidget>
 #include <Qt>
@@ -73,6 +73,14 @@ PLUGINLIB_EXPORT_CLASS(mapviz_plugins::MeasuringPlugin, mapviz::MapvizPlugin)
 
 namespace mapviz_plugins
 {
+namespace
+{
+/// @p meters to the nearest millimeter, however long the distance is.
+QString DistanceText(double meters)
+{
+  return QString::number(meters, 'f', 3);
+}
+}  // namespace
 
 MeasuringPlugin::MeasuringPlugin()
 : MapvizPlugin()
@@ -259,25 +267,10 @@ void MeasuringPlugin::DistanceCalculation()
   }
   measurements_.push_back(distance_sum);
 
-  QString new_point;
-  QTextStream stream(&new_point);
-  stream.setRealNumberPrecision(4);
-
-  if (distance_instant > 0.0) {
-    stream << distance_instant << " meters";
-  }
-
-  ui_.measurement->setText(new_point);
-
-  QString new_point2;
-  QTextStream stream2(&new_point2);
-  stream2.setRealNumberPrecision(4);
-
-  if (distance_sum > 0.0) {
-    stream2 << distance_sum << " meters";
-  }
-
-  ui_.totaldistance->setText(new_point2);
+  ui_.measurement->setText(
+    distance_instant > 0.0 ? DistanceText(distance_instant) + " meters" : QString());
+  ui_.totaldistance->setText(
+    distance_sum > 0.0 ? DistanceText(distance_sum) + " meters" : QString());
 }
 
 bool MeasuringPlugin::handleMouseMove(QMouseEvent * event)
@@ -355,18 +348,14 @@ void MeasuringPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, doub
     tf2::Vector3 v1 = vertices_[i];
     tf2::Vector3 v2 = vertices_[i + 1];
 
-    mb.string.setNum(measurements_[i], 'g', 5);
-    mb.string.prepend(" ");
-    mb.string.append(" m ");
+    mb.string = " " + DistanceText(measurements_[i]) + " m ";
     // drawText used here to get correct mb.rect size
     painter->drawText(qrect, 0, mb.string, &mb.rect);
     mb.rect.moveTopLeft(tf.map(QPointF((v1.x() + v2.x()) / 2, (v1.y() + v2.y()) / 2)));
     tags.push_back(mb);
   }
   // (endpoint positioned) total dist
-  mb.string.setNum(measurements_.back(), 'g', 5);
-  mb.string.prepend(" Total: ");
-  mb.string.append(" m ");
+  mb.string = " Total: " + DistanceText(measurements_.back()) + " m ";
   painter->drawText(qrect, 0, mb.string, &mb.rect);
   mb.rect.moveTopLeft(tf.map(QPointF(vertices_.back().x(), vertices_.back().y())));
   tags.push_back(mb);

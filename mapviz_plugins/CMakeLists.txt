@@ -433,6 +433,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_canvas_click_filter ${PROJECT_NAME})
   endif()
 
+  ament_add_gtest(test_coordinate_picker_plugin test/test_coordinate_picker_plugin.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_coordinate_picker_plugin)
+    target_link_libraries(test_coordinate_picker_plugin ${PROJECT_NAME} tf2_ros::tf2_ros)
+    target_include_directories(test_coordinate_picker_plugin
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_robot_model_plugin test/test_robot_model_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_robot_model_plugin)

@@ -65,7 +65,6 @@
 #include "swri_transform_util/transform.h"
 #include "swri_transform_util/transform_util.h"
 #include <pluginlib/class_list_macros.hpp>
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <tf2/LinearMath/Vector3.hpp>
 
@@ -73,6 +72,12 @@ PLUGINLIB_EXPORT_CLASS(mapviz_plugins::CoordinatePickerPlugin, mapviz::MapvizPlu
 
 namespace mapviz_plugins
 {
+namespace
+{
+// Decimals shown for a point: about 1 cm in degrees, and 1 mm in meters.
+constexpr int kDegreeDecimals = 7;
+constexpr int kMeterDecimals = 3;
+}  // namespace
 
 CoordinatePickerPlugin::CoordinatePickerPlugin()
 : MapvizPlugin()
@@ -184,10 +189,13 @@ void CoordinatePickerPlugin::PointClicked(const QPointF & clicked)
     point.y());
   QString new_point;
   QTextStream stream(&new_point);
+  // Without fixed notation, the precision is the total number of digits, which
+  // rounds large coordinates such as UTM's to hundreds of meters.
+  stream.setRealNumberNotation(QTextStream::FixedNotation);
   if (swri_transform_util::FrameIdsEqual(frame, swri_transform_util::_wgs84_frame)) {
-    stream.setRealNumberPrecision(9);
+    stream.setRealNumberPrecision(kDegreeDecimals);
   } else {
-    stream.setRealNumberPrecision(4);
+    stream.setRealNumberPrecision(kMeterDecimals);
   }
   stream << point.x() << ", " << point.y();
 
