@@ -122,6 +122,18 @@ protected:
     return face;
   }
 
+  using TexturePtr = std::shared_ptr<RobotModelPlugin::TextureData>;
+
+  static std::vector<TexturePtr> RetiredTextures(const RobotModelPlugin & plugin)
+  {
+    return plugin.retired_textures_;
+  }
+
+  static void SetBaking(RobotModelPlugin & plugin, bool baking)
+  {
+    plugin.bake_in_progress_ = baking;
+  }
+
   /// Starts a bake thread that is still running when the test continues.
   static void StartBake(RobotModelPlugin & plugin, std::atomic_bool & finished)
   {
@@ -666,6 +678,40 @@ TEST_F(RobotModelPluginTest, FindsTexturesByPathOrUri)
     EXPECT_EQ(QColor(Qt::blue).rgb(), geometries[0].mesh_faces[0].color.rgb());
   }
   qputenv("AMENT_PREFIX_PATH", prefixes);
+}
+
+TEST_F(RobotModelPluginTest, FreesTexturesThatABakeUploadsAfterTheyAreReplaced)
+{
+  // Only textures that had already been uploaded were kept to be freed, so
+  // replacing the robot before a bake uploaded them leaked them (#1241).
+  const MeshFolder folder;
+  folder.WriteImage("meshes/skin.png", Qt::red);
+  const std::string mesh = folder.WriteParts({"Kd 1 1 1\nmap_Kd skin.png"});
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, MeshUrdf(mesh));
+  const TexturePtr texture = Geometries(plugin).at(0).textures.at(0);
+
+  SetBaking(plugin, true);
+  ParseUrdf(plugin, kBoxUrdf);
+  EXPECT_EQ((std::vector<TexturePtr>{texture}), RetiredTextures(plugin));
+}
+
+TEST_F(RobotModelPluginTest, OnlyKeepsReplacedTexturesThatNeedFreeing)
+{
+  // Without a bake running, a texture that was never uploaded has nothing to
+  // free.  A hidden display never uploads any, and never frees any either.
+  const MeshFolder folder;
+  folder.WriteImage("meshes/skin.png", Qt::red);
+  const std::string mesh = folder.WriteParts({"Kd 1 1 1\nmap_Kd skin.png"});
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, MeshUrdf(mesh));
+  ParseUrdf(plugin, MeshUrdf(mesh));
+  EXPECT_TRUE(RetiredTextures(plugin).empty());
+
+  const TexturePtr texture = Geometries(plugin).at(0).textures.at(0);
+  texture->gl_id = 7;
+  ParseUrdf(plugin, kBoxUrdf);
+  EXPECT_EQ((std::vector<TexturePtr>{texture}), RetiredTextures(plugin));
 }
 
 namespace

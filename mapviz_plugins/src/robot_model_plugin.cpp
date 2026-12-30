@@ -690,19 +690,6 @@ void UploadTexture(const RobotModelPlugin::TextureData & texture)
   texture.gl_id = static_cast<uint32_t>(tid);
 }
 
-/// Adds the GL textures of these geometries' URDF textures to `ids`, once each.
-void CollectTextures(
-  const std::vector<RobotModelPlugin::LinkGeometry> & geoms, std::vector<GLuint> & ids)
-{
-  for (const auto & geom : geoms) {
-    for (const auto & texture : geom.textures) {
-      if (texture->gl_id != 0 && std::find(ids.begin(), ids.end(), texture->gl_id) == ids.end()) {
-        ids.push_back(texture->gl_id);
-      }
-    }
-  }
-}
-
 uint8_t ColorByte(double value)
 {
   return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
@@ -837,12 +824,7 @@ void RobotModelPlugin::Shutdown()
     }
     {
       std::lock_guard<std::mutex> lock(geometry_mutex_);
-      CollectTextures(geometries_, retired_textures_);
-      for (const auto & geom : geometries_) {
-        for (const auto & texture : geom.textures) {
-          texture->gl_id = 0;
-        }
-      }
+      RetireTextures();
     }
     FreeRetiredTextures();
     buffer_25d_.destroy();
@@ -895,7 +877,7 @@ void RobotModelPlugin::SourceChanged(int index)
   description_sub_.reset();
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    CollectTextures(geometries_, retired_textures_);
+    RetireTextures();
     geometries_.clear();
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
@@ -984,7 +966,7 @@ void RobotModelPlugin::connectCallback(const std::string & topic, const rmw_qos_
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    CollectTextures(geometries_, retired_textures_);
+    RetireTextures();
     geometries_.clear();
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
@@ -1053,7 +1035,7 @@ void RobotModelPlugin::parseUrdf(const std::string & xml)
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    CollectTextures(geometries_, retired_textures_);
+    RetireTextures();
     geometries_ = std::move(new_geometries);
     drawn_quad_valid_ = false;
     urdf_dirty_ = true;
@@ -1115,7 +1097,13 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
 {
   FreeRetiredTextures();
 
-  if (ui_.render_25d->isChecked()) {
+  // Only this thread starts a bake.  One that finishes during this frame is
+  // dealt with on the next, so that its image is adopted before another starts.
+  const bool baking = bake_in_progress_;
+
+  // 2.5D uses the textures that a bake uploads, so it waits for the bake to
+  // finish.  Until then the top-down image is drawn.
+  if (ui_.render_25d->isChecked() && !baking) {
     FreeBakedImage();
     Draw25d(x, y, scale);
     return;
@@ -1147,7 +1135,7 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
     }
 
     // Trigger a background bake if the URDF changed or zoom shifted significantly.
-    if (!bake_in_progress_) {
+    if (!baking) {
       // When already at the texture cap, zooming in further won't produce a
       // larger texture, suppress those rebakes. Still rebake on zoom-out (ratio
       // > 1.5) since that means we're wasting memory on an oversized texture.
@@ -1223,28 +1211,42 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
   PrintInfo("OK");
 }
 
+void RobotModelPlugin::RetireTextures()
+{
+  // A bake still running may not have uploaded its textures yet, so keep them
+  // all.  Otherwise leave out those that never were, which would pile up while
+  // the display is hidden.
+  const bool baking = bake_in_progress_;
+  for (const auto & geom : geometries_) {
+    for (const auto & texture : geom.textures) {
+      if (baking || texture->gl_id != 0) {
+        retired_textures_.push_back(texture);
+      }
+    }
+  }
+}
+
 void RobotModelPlugin::FreeRetiredTextures()
 {
-  // A bake still running may be drawing with them.
+  // A bake still running may be uploading them or drawing with them.
   if (bake_in_progress_) {
     return;
   }
-  std::vector<GLuint> ids;
+  std::vector<std::shared_ptr<TextureData>> textures;
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    ids.swap(retired_textures_);
+    textures.swap(retired_textures_);
   }
-  if (!ids.empty()) {
-    glDeleteTextures(static_cast<GLsizei>(ids.size()), ids.data());
+  for (const auto & texture : textures) {
+    if (texture->gl_id != 0) {
+      glDeleteTextures(1, &texture->gl_id);
+      texture->gl_id = 0;
+    }
   }
 }
 
 void RobotModelPlugin::FreeBakedImage()
 {
-  // A bake still running finishes first; its image is freed on a later frame.
-  if (bake_in_progress_) {
-    return;
-  }
   // Already freed: nothing has baked since (only Draw() starts bakes).
   if (!bake_thread_.joinable() && display_texture_ == 0 && urdf_dirty_) {
     return;
