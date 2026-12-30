@@ -134,13 +134,14 @@ void Map25d::SetElevationSource(
   }
 }
 
-void Map25d::SetTransform(const swri_transform_util::Transform & wgs84_to_target)
+void Map25d::SetTransform(
+  const swri_transform_util::Transform & ground, const swri_transform_util::Transform & raised)
 {
-  transform_ = wgs84_to_target;
-  terrain_view_.SetTransform(wgs84_to_target);
-  local_terrain_.SetTransform(wgs84_to_target);
-  buildings_->SetTransform(wgs84_to_target);
-  trees_.SetTransform(wgs84_to_target);
+  terrain_view_.SetTransform(ground);
+  local_terrain_.SetTransform(ground);
+  transform_ = raised;
+  buildings_->SetTransform(raised);
+  trees_.SetTransform(raised);
 }
 
 void Map25d::UpdateCullArea()

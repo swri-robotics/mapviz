@@ -35,6 +35,7 @@
 #include <QMessageBox>
 #include <QUrl>
 #include <QNetworkRequest>
+#include <QOpenGLFunctions>
 #include <QDateTime>
 #include <QFontInfo>
 #include <QFontMetrics>
@@ -73,6 +74,7 @@
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/building_layer.hpp>
 #include <tile_map/contour_layer.hpp>
+#include <tile_map/degrees_frame.hpp>
 #include <tile_map/elevation_set.hpp>
 #include <tile_map/hide_keys.hpp>
 #include <tile_map/image_cache.hpp>
@@ -80,11 +82,11 @@
 #include <tile_map/terrain.hpp>
 #include <tile_map/tile_map_view.hpp>
 #include "swri_transform_util/transform.h"
+#include "swri_transform_util/transform_util.h"
 
 // ROS libraries
 #include <rclcpp/rclcpp.hpp>
 #include "swri_math_util/constants.h"
-#include "swri_transform_util/earth_constants.h"
 #include "swri_transform_util/frames.h"
 
 // Declare plugin
@@ -176,15 +178,13 @@ constexpr int ELEVATION_FIRST_ROW = 20;
 namespace
 {
 /// The area within half the canvas diagonal of the center, so the bounds
-/// still cover the view when the map is rotated.  Views that cross the
-/// antimeridian are clipped at it.
+/// still cover the view when the map is rotated.
 ViewBounds ViewAround(
   double latitude, double longitude, double scale,
   int32_t width, int32_t height, int32_t level)
 {
   // scale is in meters per pixel.
-  const double meters_per_degree = swri_transform_util::_earth_equator_circumference / 360.0;
-  const double radius = 0.5 * scale * std::hypot(width, height) / meters_per_degree;
+  const double radius = 0.5 * scale * std::hypot(width, height) / MetersPerDegree();
   const double cos_lat = std::cos(latitude / swri_math_util::_rad_2_deg);
 
   ViewBounds view;
@@ -203,6 +203,12 @@ ViewBounds ViewAround(
     }
   }
   return view;
+}
+
+/// Whether a frame's x and y are longitudes and latitudes.
+bool InDegrees(const std::string & frame)
+{
+  return swri_transform_util::FrameIdsEqual(frame, swri_transform_util::_wgs84_frame);
 }
 
 using TileSourceMap = std::map<QString, std::shared_ptr<TileSource>>;
@@ -1091,6 +1097,61 @@ void TileMapPlugin::Shutdown()
   map_25d_.ReleaseTextures();
 }
 
+bool TileMapPlugin::UpdateView(double x, double y, double scale)
+{
+  swri_transform_util::Transform to_wgs84;
+  if (!GetTransformWithoutWaiting(source_frame_, target_frame_, to_wgs84)) {
+    return false;
+  }
+  tf2::Vector3 center(x, y, 0);
+  center = to_wgs84 * center;
+
+  if (InDegrees(target_frame_)) {
+    copies_ = MapCopies(center.x(), 0.5 * scale * std::hypot(canvas_->width(), canvas_->height()));
+    map_25d_.SetTransform(to_target_, DegreesToMetersNear(center.x()));
+    // The view can be moved past 180 degrees.
+    center.setX(std::remainder(center.x(), 360.0));
+  } else {
+    copies_ = {0.0};
+    map_25d_.SetTransform(to_target_, to_target_);
+  }
+  // The layers take meters per pixel.
+  scale *= meters_per_unit_;
+
+  if (center.y() != last_center_y_ ||
+    center.x() != last_center_x_ ||
+    scale != last_scale_ ||
+    canvas_->width() != last_width_ ||
+    canvas_->height() != last_height_ ||
+    tile_map_.TilesAreStale())
+  {
+    // Draw() is called very frequently, and SetView is a fairly expensive operation, so we
+    // can save some CPU time by only calling it when the relevant parameters have changed.
+    last_center_y_ = center.y();
+    last_center_x_ = center.x();
+    last_scale_ = scale;
+    last_width_ = canvas_->width();
+    last_height_ = canvas_->height();
+    tile_map_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
+    if (render_25d_) {
+      map_25d_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
+    }
+    if (topographic_) {
+      contours_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
+    }
+    RCLCPP_DEBUG(Logger(), "TileMapPlugin::UpdateView: Successfully set view");
+
+    int32_t level;
+    int64_t tile_x;
+    int64_t tile_y;
+    if (tile_map_.GetCenterTile(level, tile_x, tile_y)) {
+      view_bounds_ = ViewAround(
+        center.y(), center.x(), scale, last_width_, last_height_, level);
+    }
+  }
+  return true;
+}
+
 void TileMapPlugin::Draw(double x, double y, double scale)
 {
   if (!tile_map_.IsReady()) {
@@ -1099,66 +1160,47 @@ void TileMapPlugin::Draw(double x, double y, double scale)
 
   // The lean is the canvas's, shared with other displays drawn in 2.5D.
   const auto * map_canvas = dynamic_cast<const mapviz::MapCanvas *>(canvas_);
-  const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
+  map_25d_.SetLean(map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN);
 
-  swri_transform_util::Transform to_wgs84;
-  if (GetTransformWithoutWaiting(source_frame_, target_frame_, to_wgs84)) {
-    tf2::Vector3 center(x, y, 0);
-    center = to_wgs84 * center;
-
-    map_25d_.SetLean(lean);
-
-    if (center.y() != last_center_y_ ||
-      center.x() != last_center_x_ ||
-      scale != last_scale_ ||
-      canvas_->width() != last_width_ ||
-      canvas_->height() != last_height_ ||
-      tile_map_.TilesAreStale())
-    {
-      // Draw() is called very frequently, and SetView is a fairly expensive operation, so we
-      // can save some CPU time by only calling it when the relevant parameters have changed.
-      last_center_y_ = center.y();
-      last_center_x_ = center.x();
-      last_scale_ = scale;
-      last_width_ = canvas_->width();
-      last_height_ = canvas_->height();
-      tile_map_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
-      if (render_25d_) {
-        map_25d_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
-      }
-      if (topographic_) {
-        contours_.SetView(center.y(), center.x(), scale, canvas_->width(), canvas_->height());
-      }
-      RCLCPP_DEBUG(Logger(), "TileMapPlugin::Draw: Successfully set view");
-
-      int32_t level;
-      int64_t tile_x;
-      int64_t tile_y;
-      if (tile_map_.GetCenterTile(level, tile_x, tile_y)) {
-        view_bounds_ = ViewAround(
-          center.y(), center.x(), scale, last_width_, last_height_, level);
-      }
-    }
-    tile_map_.Draw();
-    if (render_25d_) {
-      // All the Stadia sources share one key.
-      auto stadia = FindSource<StadiaSource>(tile_sources_, STAMEN_TERRAIN_NAME);
-      if (stadia) {
-        map_25d_.Buildings().SetStadiaApiKey(stadia->GetApiKey());
-      }
-      map_25d_.SetImagery(tile_map_.GetTileSource(), tile_map_.GetImageCache());
-      map_25d_.SetDrawnTiles(tile_map_.DrawnTiles(), tile_map_.TextureRevision());
-      map_25d_.DrawGround();
-    }
-    // Contours lie on the ground: over the terrain shading, under buildings
-    // and trees.
-    if (topographic_) {
-      contours_.Draw(canvas_->devicePixelRatioF());
-    }
-    if (render_25d_) {
-      map_25d_.DrawRaised();
-    }
+  if (!UpdateView(x, y, scale)) {
+    return;
   }
+
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  // From meters to the units of the fixed frame.  Heights stay in meters.
+  glScaled(1.0 / meters_per_unit_, 1.0 / meters_per_unit_, 1.0);
+  const auto draw_copies = [this](const std::function<void()> & draw) {
+      for (const double east : copies_) {
+        glPushMatrix();
+        glTranslated(east * meters_per_unit_, 0.0, 0.0);
+        draw();
+        glPopMatrix();
+      }
+    };
+
+  draw_copies([this]() {tile_map_.Draw();});
+  if (render_25d_) {
+    // All the Stadia sources share one key.
+    auto stadia = FindSource<StadiaSource>(tile_sources_, STAMEN_TERRAIN_NAME);
+    if (stadia) {
+      map_25d_.Buildings().SetStadiaApiKey(stadia->GetApiKey());
+    }
+    map_25d_.SetImagery(tile_map_.GetTileSource(), tile_map_.GetImageCache());
+    map_25d_.SetDrawnTiles(tile_map_.DrawnTiles(), tile_map_.TextureRevision());
+    draw_copies([this]() {map_25d_.DrawGround();});
+  }
+  // Contours lie on the ground: over the terrain shading, under buildings
+  // and trees.
+  if (topographic_) {
+    draw_copies([this]() {contours_.Draw(canvas_->devicePixelRatioF());});
+  }
+  if (render_25d_) {
+    map_25d_.DrawRaised();
+  }
+
+  glMatrixMode(GL_MODELVIEW);
+  glPopMatrix();
 }
 
 int TileMapPlugin::CurrentMaxZoom() const
@@ -1192,7 +1234,13 @@ QString TileMapPlugin::CurrentAttribution() const
 void TileMapPlugin::Paint(QPainter * painter, double, double, double)
 {
   if (topographic_ && tile_map_.IsReady()) {
-    contours_.Paint(painter);
+    for (const double east : copies_) {
+      painter->save();
+      painter->scale(1.0 / meters_per_unit_, 1.0 / meters_per_unit_);
+      painter->translate(east * meters_per_unit_, 0.0);
+      contours_.Paint(painter);
+      painter->restore();
+    }
   }
 
   std::shared_ptr<TileSource> source = tile_map_.GetTileSource();
@@ -1309,9 +1357,12 @@ void TileMapPlugin::Transform()
 {
   swri_transform_util::Transform to_target;
   if (GetTransformWithoutWaiting(target_frame_, source_frame_, to_target)) {
-    tile_map_.SetTransform(to_target);
-    map_25d_.SetTransform(to_target);
-    contours_.SetTransform(to_target);
+    const bool in_degrees = InDegrees(target_frame_);
+    to_target_ = in_degrees ? DegreesToMeters() : to_target;
+    meters_per_unit_ = in_degrees ? MetersPerDegree() : 1.0;
+    // UpdateView() passes it to map_25d_, which needs the view's center too.
+    tile_map_.SetTransform(to_target_);
+    contours_.SetTransform(to_target_);
     transform_ok_ = true;
     transform_status_.clear();
   } else {

@@ -89,6 +89,10 @@ protected:
 
   void Paint(QPainter * painter, double x, double y, double scale) override;
 
+  /// Works out what to draw for a view, given as Draw() gets it.  False if
+  /// there is no transform for it.
+  bool UpdateView(double x, double y, double scale);
+
   /// The credit line for the source being drawn, for the area on screen,
   /// followed by credits for the data 2.5D rendering and the topographic map
   /// add, when they are on.
@@ -237,6 +241,15 @@ private:
   /// The area on screen as of the last Draw(), for sources whose
   /// attribution depends on it.
   ViewBounds view_bounds_;
+
+  /// From WGS84 into the frame the layers draw in: the fixed frame, or if
+  /// that is in degrees, the map in meters of degrees_frame.hpp.
+  swri_transform_util::Transform to_target_;
+  /// Meters in a unit of the fixed frame: more than 1 if it is in degrees.
+  double meters_per_unit_ = 1.0;
+  /// How far east, in the fixed frame, to draw each copy of the map.  There is
+  /// more than one where a view in degrees crosses 180 degrees longitude.
+  std::vector<double> copies_{0.0};
 
   double last_center_x_;
   double last_center_y_;

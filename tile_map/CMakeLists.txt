@@ -92,6 +92,7 @@ set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 set(TILE_SRC_FILES
   src/cache_directory.cpp
+  src/degrees_frame.cpp
   src/hide_keys.cpp
   src/image_cache.cpp
   src/texture_cache.cpp
@@ -227,6 +228,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_${PROJECT_NAME}_cache_directory test/test_cache_directory.cpp)
   if(TARGET test_${PROJECT_NAME}_cache_directory)
     target_link_libraries(test_${PROJECT_NAME}_cache_directory ${PROJECT_NAME})
+  endif()
+
+  ament_add_gtest(test_${PROJECT_NAME}_degrees_frame test/test_degrees_frame.cpp)
+  if(TARGET test_${PROJECT_NAME}_degrees_frame)
+    target_link_libraries(test_${PROJECT_NAME}_degrees_frame ${PROJECT_NAME})
   endif()
 
   ament_add_gtest(test_${PROJECT_NAME}_hide_keys test/test_hide_keys.cpp)
