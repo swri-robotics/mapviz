@@ -93,6 +93,11 @@ void LocalTerrainView::Project(const TileKey & key, Tile & tile) const
   }
 }
 
+void LocalTerrainView::ReleaseTextures()
+{
+  tiles_.clear();
+}
+
 void LocalTerrainView::Draw()
 {
   if (!gl_initialized_) {

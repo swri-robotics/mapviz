@@ -34,6 +34,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QObject>
+#include <QOpenGLWidget>
 #include <QPainter>
 #include <QRect>
 #include <QRgb>
@@ -162,6 +163,18 @@ TEST(TileMapSignals, ConnectsEverySignal)
   for (const std::string & warning : g_connect_warnings) {
     ADD_FAILURE() << warning;
   }
+}
+
+TEST(TileMapShutdown, IsSafeWithoutAnOpenGLContext)
+{
+  // It frees the display's textures, which needs the canvas's context.  A
+  // canvas that was never shown doesn't have one.
+  QOpenGLWidget canvas;
+  tile_map::TileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  plugin.Shutdown();
+  EXPECT_TRUE(plugin.Initialize(&canvas));
+  plugin.Shutdown();
 }
 
 TEST(TileMapConfig, SelectsCustomSourceWithSpaceInName)

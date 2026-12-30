@@ -216,6 +216,22 @@ TEST_P(ConfigWidgetOwnership, LeavesAWidgetMapvizTook)
 INSTANTIATE_TEST_SUITE_P(
   Plugins, ConfigWidgetOwnership, ::testing::ValuesIn(AllPlugins()), CaseName);
 
+class ShutdownWithoutAContext : public ::testing::TestWithParam<SignalCase> {};
+
+TEST_P(ShutdownWithoutAContext, IsSafe)
+{
+  // A display frees its textures here, which needs the canvas's OpenGL
+  // context.  A canvas that was never shown doesn't have one.
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = GetParam().create();
+  plugin->SetNode(*g_node);
+  plugin->LoadConfigPlugin(YAML::Node(YAML::NodeType::Map), "");
+  plugin->Shutdown();
+  plugin->Shutdown();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Plugins, ShutdownWithoutAContext, ::testing::ValuesIn(AllPlugins()), CaseName);
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a

@@ -115,8 +115,9 @@ public:
   /// See TextureCache::SetImageFilter().
   void SetImageFilter(TextureCache::ImageFilter filter);
 
-  /// Rebuilds every tile's texture from its downloaded image, e.g. after the
-  /// image filter's settings change.
+  /// Frees every tile's texture, so that Draw() rebuilds those it needs from
+  /// their downloaded images, e.g. after the image filter's settings change.
+  /// Needs the canvas's GL context.
   void RefreshTextures();
 
   /// Whether to draw the next coarser level under the current one while its

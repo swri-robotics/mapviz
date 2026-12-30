@@ -50,6 +50,7 @@
 #include "ament_index_cpp/version.h"
 #include "swri_transform_util/transform.h"
 #include "yaml-cpp/yaml.h"
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/status_label.hpp>
 
 // The version is compared arithmetically rather than with
@@ -269,6 +270,14 @@ bool RobotImagePlugin::Initialize(QOpenGLWidget * canvas)
   return true;
 }
 
+void RobotImagePlugin::Shutdown()
+{
+  const mapviz::CanvasContext context(canvas_);
+  if (context.Current()) {
+    DeleteTexture();
+  }
+}
+
 void RobotImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   // LoadImage() runs from config loading and UI slots, where the canvas's GL
@@ -380,16 +389,21 @@ void RobotImagePlugin::LoadImage()
   }
 }
 
-void RobotImagePlugin::UploadTexture()
+void RobotImagePlugin::DeleteTexture()
 {
-  texture_pending_ = false;
-
   if (texture_loaded_) {
     GLuint ids[1];
     ids[0] = static_cast<GLuint>(texture_id_);
     glDeleteTextures(1, &ids[0]);
     texture_loaded_ = false;
   }
+}
+
+void RobotImagePlugin::UploadTexture()
+{
+  texture_pending_ = false;
+
+  DeleteTexture();
 
   if (image_.isNull()) {
     return;

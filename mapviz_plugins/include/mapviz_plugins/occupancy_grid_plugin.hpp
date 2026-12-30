@@ -74,7 +74,7 @@ public:
   ~OccupancyGridPlugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
