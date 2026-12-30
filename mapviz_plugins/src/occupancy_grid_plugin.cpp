@@ -258,6 +258,8 @@ void OccupancyGridPlugin::connectCallback(const std::string & topic, const rmw_q
     initialized_ = false;
     grid_.reset();
     raw_buffer_.clear();
+    showing_transform_error_ = false;
+    PrintWarning("No messages received");
 
     grid_sub_.reset();
     update_sub_.reset();
@@ -433,9 +435,6 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
   initialized_ = true;
   source_frame_ = grid_->header.frame_id;
   transformed_ = GetTransform(source_frame_, MessageTime(grid_->header.stamp), transform_);
-  if (!transformed_) {
-    PrintError("No transform between " + source_frame_ + " and " + target_frame_);
-  }
 
   texture_width_ = texture_width;
   texture_height_ = texture_height;
@@ -463,13 +462,21 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
   texture_y_ = static_cast<float>(height) / static_cast<float>(texture_height_);
 
   updateTexture();
-  PrintInfo("Map received");
+  showing_transform_error_ = !transformed_;
+  if (transformed_) {
+    PrintInfo("Map received");
+  } else {
+    PrintError("No transform between " + source_frame_ + " and " + target_frame_);
+  }
 }
 
 void OccupancyGridPlugin::handleGridUpdate(
   const map_msgs::msg::OccupancyGridUpdate::ConstSharedPtr msg)
 {
-  PrintInfo("Update Received");
+  if (!grid_) {
+    PrintWarning("Ignored an update, because no grid has been received");
+    return;
+  }
 
   if (initialized_) {
     // An update that doesn't fit inside the grid, or doesn't have a cell for
@@ -501,6 +508,9 @@ void OccupancyGridPlugin::handleGridUpdate(
       }
     }
     updateTexture();
+    if (transformed_) {
+      PrintInfo("Update Received");
+    }
   }
 }
 
@@ -592,16 +602,15 @@ void OccupancyGridPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
 void OccupancyGridPlugin::Transform()
 {
-  if (!initialized_) {return;}
-  swri_transform_util::Transform transform;
-  if (grid_) {
-    if (GetTransform(source_frame_, rclcpp::Time(0), transform) ) {
-      transformed_ = true;
-      transform_ = transform;
-    }
-  }
+  if (!initialized_ || !grid_) {return;}
+  transformed_ = GetTransform(source_frame_, rclcpp::Time(0), transform_);
   if (!transformed_) {
     PrintError("No transform between " + source_frame_ + " and " + target_frame_);
+    showing_transform_error_ = true;
+  } else if (showing_transform_error_) {
+    // Only replace this error, not one about a grid or an update.
+    PrintInfo("OK");
+    showing_transform_error_ = false;
   }
 }
 

@@ -47,6 +47,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QTransform>
+#include <QVariant>
 #include <QWidget>
 #include <Qt>
 #include <QtGlobal>
@@ -573,7 +574,6 @@ void MarkerPlugin::Draw(double /*x*/, double /*y*/, double scale)
     MarkerData & marker = markerIter->second;
 
     if (!(marker.expire_time > now)) {
-      PrintInfo("OK");
       markerIter = markers_.erase(markerIter);
       continue;
     }
@@ -714,7 +714,6 @@ void MarkerPlugin::Draw(double /*x*/, double /*y*/, double scale)
     }
 
     markerIter++;
-    PrintInfo("OK");
   }
 }
 
@@ -764,8 +763,6 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
     QRectF rect(point, QSizeF(10, 10));
     rect = painter->boundingRect(rect, Qt::AlignLeft | Qt::AlignHCenter, text);
     painter->drawText(rect, text);
-
-    PrintInfo("OK");
   }
 
   painter->restore();
@@ -810,6 +807,11 @@ std::vector<tf2::Vector3> MarkerPlugin::EllipseOutline(
 
 void MarkerPlugin::Transform()
 {
+  // Only one missing transform of the markers shown is reported, or the status
+  // would switch between them on every frame.  The markers aren't in order, so
+  // take the first frame by name.
+  std::string missing_frame;
+  bool all_transformed = true;
   for (auto & markerIter : markers_) {
     MarkerData & marker = markerIter.second;
 
@@ -829,7 +831,22 @@ void MarkerPlugin::Transform()
       }
     } else {
       marker.transformed = false;
+      if (NamespaceVisible(markerIter.first.first) &&
+        (all_transformed || marker.source_frame.compare(missing_frame) < 0))
+      {
+        missing_frame = marker.source_frame;
+        all_transformed = false;
+      }
     }
+  }
+
+  if (!initialized_) {
+    return;
+  }
+  if (all_transformed) {
+    PrintInfo("OK");
+  } else {
+    PrintError("No transform between " + missing_frame + " and " + target_frame_);
   }
 }
 

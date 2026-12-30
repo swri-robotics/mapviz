@@ -117,6 +117,8 @@ private:
   rclcpp::Subscription<map_msgs::msg::OccupancyGridUpdate>::SharedPtr update_sub_;
 
   bool transformed_;
+  /// Whether the status shows that there is no transform.
+  bool showing_transform_error_ = false;
   std::string topic_;
   rmw_qos_profile_t qos_;
   swri_transform_util::Transform transform_;

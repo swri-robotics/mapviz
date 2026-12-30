@@ -295,6 +295,8 @@ void GridPlugin::Transform()
     Transform(bottom_points_, transformed_bottom_points_);
 
     transformed_ = true;
+  } else if (initialized_) {
+    PrintError("No transform between " + source_frame_ + " and " + target_frame_);
   }
 }
 

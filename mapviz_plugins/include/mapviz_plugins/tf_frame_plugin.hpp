@@ -50,6 +50,10 @@ class TfFramePlugin : public mapviz_plugins::PointDrawingPlugin
 {
   Q_OBJECT
 
+  /// Messages and timers normally bring the data, so the unit test uses a
+  /// friend that can hand it over directly.
+  friend class DisplayStatusTest;
+
 public:
   TfFramePlugin();
   ~TfFramePlugin() override = default;
@@ -79,6 +83,9 @@ private:
   mapviz::ConfigWidgetHolder config_widget_;
 
   QTimer timer_;
+
+  /// Whether the last TimerCallback() found the frame's transform.
+  bool has_transform_ = false;
 
   void TimerCallback();
 };

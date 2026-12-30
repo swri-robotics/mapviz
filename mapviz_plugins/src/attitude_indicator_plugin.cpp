@@ -236,6 +236,8 @@ void AttitudeIndicatorPlugin::handlePose(const geometry_msgs::msg::Pose::ConstSh
 void AttitudeIndicatorPlugin::applyAttitudeOrientation(
   const geometry_msgs::msg::Quaternion & orientation)
 {
+  PrintInfo("OK!");
+
   tf2::Quaternion attitude_orientation(
     orientation.x,
     orientation.y,
@@ -385,7 +387,6 @@ void AttitudeIndicatorPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   glPopMatrix();
   glMatrixMode(GL_MODELVIEW);
   glPopAttrib();
-  PrintInfo("OK!");
 }
 
 void AttitudeIndicatorPlugin::drawBackground()

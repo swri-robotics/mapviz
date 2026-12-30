@@ -75,6 +75,7 @@
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include "ui_laserscan_config.h"  // NOLINT(build/include_subdir)
+#include "ui_occupancy_grid_config.h"  // NOLINT(build/include_subdir)
 #include "ui_path_config.h"  // NOLINT(build/include_subdir)
 #include "ui_pointcloud2_config.h"  // NOLINT(build/include_subdir)
 
@@ -203,6 +204,14 @@ protected:
   {
     plugin_.handleGridUpdate(update);
   }
+
+  /// Works out the grid's position, as is done before each frame drawn.
+  void Transform() {plugin_.Transform();}
+  bool IsDrawn() const {return plugin_.grid_ && plugin_.transformed_;}
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
+
+  /// Subscribes to another topic, as editing it in the config widget does.
+  void ChangeTopic(const std::string & topic) {plugin_.connectCallback(topic, plugin_.qos_);}
 
   bool HasGrid() const {return static_cast<bool>(plugin_.grid_);}
 
@@ -408,6 +417,10 @@ protected:
   void UseLatestTransforms() {plugin_.SetUseLatestTransforms(true);}
   bool UsesLatestTransforms() const {return plugin_.use_latest_transforms_;}
 
+  /// Works out positions that are missing, as is done before each frame drawn.
+  void Transform() {plugin_.Transform();}
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
+
   size_t KeptScans() const {return plugin_.scans_.size();}
   QSpinBox * BufferSize() {return plugin_.ui_.bufferSize;}
 
@@ -464,6 +477,51 @@ using mapviz_plugins::LaserScanPluginTest;
 using mapviz_plugins::OccupancyGridPluginTest;
 using mapviz_plugins::PathPluginTest;
 using mapviz_plugins::PointCloud2PluginTest;
+
+TEST_F(OccupancyGridPluginTest, StopsDrawingWithoutATransform)
+{
+  // It kept drawing the grid where it last was (#1243).
+  plugin_.SetTargetFrame("map");
+  Receive(Grid(4, 3));
+  Transform();
+  EXPECT_TRUE(IsDrawn());
+  EXPECT_EQ("Map received", Status());
+
+  plugin_.SetTargetFrame("nowhere");
+  Transform();
+  EXPECT_FALSE(IsDrawn());
+  EXPECT_EQ("No transform between map and nowhere", Status());
+  Receive(Update(0, 0, 1, 1));
+  EXPECT_EQ("No transform between map and nowhere", Status());
+  Receive(Grid(4, 3));
+  EXPECT_EQ("No transform between map and nowhere", Status());
+
+  plugin_.SetTargetFrame("map");
+  Transform();
+  EXPECT_TRUE(IsDrawn());
+  EXPECT_EQ("OK", Status());
+}
+
+TEST_F(OccupancyGridPluginTest, KeepsShowingAnErrorAboutAnUpdate)
+{
+  plugin_.SetTargetFrame("map");
+  Receive(Grid(4, 3));
+  Receive(Update(0, 0, 1, 1));
+  EXPECT_EQ("Update Received", Status());
+  Receive(Update(4, 0, 1, 1));
+  EXPECT_EQ("Update is outside of the grid", Status());
+  Transform();
+  EXPECT_EQ("Update is outside of the grid", Status());
+}
+
+TEST_F(OccupancyGridPluginTest, SaysWhenItIgnoresAnUpdateWithoutAGrid)
+{
+  // It said "Update Received", and kept that after its topic changed (#1243).
+  Receive(Update(0, 0, 1, 1));
+  EXPECT_EQ("Ignored an update, because no grid has been received", Status());
+  ChangeTopic("/display_status_test/grid");
+  EXPECT_EQ("No messages received", Status());
+}
 
 TEST_F(OccupancyGridPluginTest, DrawsAGrid)
 {
@@ -1230,6 +1288,23 @@ TEST_F(DisparityPluginTest, ShowsAGoodImageAfterABadOne)
 
   Receive(Disparity(0.0f, 10.0f, {1.0f, 2.0f}));
   EXPECT_TRUE(HasImage());
+}
+
+TEST_F(LaserScanPluginTest, ReportsAMissingTransform)
+{
+  // "OK" replaced the error as soon as the scan was drawn (#1243).
+  auto scan = std::make_shared<LaserScan>();
+  scan->header.frame_id = "laser";
+  scan->ranges = {1.0f};
+  scan->range_max = 10.0f;
+  plugin_.SetTargetFrame("map");
+  Receive(scan);
+  Transform();
+  EXPECT_EQ("No transform between laser and map", Status());
+
+  plugin_.SetTargetFrame("laser");
+  Transform();
+  EXPECT_EQ("OK", Status());
 }
 
 TEST_F(LaserScanPluginTest, DropsRangesOutsideTheLimitsAndNaN)

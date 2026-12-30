@@ -481,6 +481,14 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  ament_add_gtest(test_display_status test/test_display_status.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_display_status)
+    target_link_libraries(test_display_status ${PROJECT_NAME} tf2_ros::tf2_ros)
+    target_include_directories(test_display_status
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_override_cursor test/test_override_cursor.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_override_cursor)

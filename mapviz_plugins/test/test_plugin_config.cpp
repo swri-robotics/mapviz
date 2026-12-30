@@ -1629,6 +1629,19 @@ public:
 
   void Receive(const FixT & fix) {mapviz_plugins::FixFeeder::Receive(*this, fix);}
 
+  /// Forgets the local XY origin.
+  void ForgetOrigin()
+  {
+    this->tf_manager_ = std::make_shared<swri_transform_util::TransformManager>(
+      g_node, std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+  }
+
+  void PrintError(const std::string & message) override {status = message;}
+  void PrintWarning(const std::string & message) override {status = message;}
+
+  /// The last error or warning shown.
+  std::string status;
+
   size_t TrackPoints() const {return this->points().size();}
   tf2::Quaternion LastOrientation() const {return this->points().back().orientation;}
 };
@@ -1666,6 +1679,30 @@ TYPED_TEST(FixTrack, KeepsGrowingAfterAFixWithoutAnAltitude)
   }
 
   EXPECT_EQ(3u, plugin.TrackPoints());
+}
+
+TYPED_TEST(FixTrack, SaysWhyAFixIsNotDrawn)
+{
+  // The status stayed at "No messages received" (#1243).
+  TypeParam plugin;
+  typename TypeParam::Fix fix;
+  fix.status.status = decltype(fix.status)::STATUS_FIX;
+  fix.latitude = std::nan("");
+  fix.longitude = std::nan("");
+  plugin.Receive(fix);
+  EXPECT_EQ("The last fix has no position", plugin.status);
+
+  fix.latitude = 29.45;
+  fix.longitude = -98.61;
+  plugin.status.clear();
+  plugin.Receive(fix);
+  EXPECT_EQ("", plugin.status);
+  EXPECT_EQ(1u, plugin.TrackPoints());
+
+  plugin.ForgetOrigin();
+  plugin.Receive(fix);
+  EXPECT_EQ("No origin initialized; dropping messages", plugin.status);
+  EXPECT_EQ(1u, plugin.TrackPoints());
 }
 
 TYPED_TEST(FixTrack, KeepsAFixWithANegativeStamp)

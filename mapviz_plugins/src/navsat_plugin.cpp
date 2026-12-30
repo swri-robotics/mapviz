@@ -149,15 +149,18 @@ void NavSatPlugin::connectCallback(const std::string & topic, const rmw_qos_prof
 
 void NavSatPlugin::handleNavSatFix(const sensor_msgs::msg::NavSatFix::ConstSharedPtr navsat)
 {
+  last_fix_usable_ = false;
   if (!tf_manager_->LocalXyUtil()->Initialized()) {
-    PrintError("No origin initalized; dropping messages");
+    PrintError("No origin initialized; dropping messages");
     return;
   }
   // Without a position there is nothing to draw, and NaN would corrupt the
   // track.
   if (!HasPosition(*navsat)) {
+    PrintWarning("The last fix has no position");
     return;
   }
+  last_fix_usable_ = true;
   if (!has_message_) {
     initialized_ = true;
     has_message_ = true;
@@ -211,7 +214,7 @@ bool NavSatPlugin::Initialize(QOpenGLWidget * canvas)
 
 void NavSatPlugin::Draw(double /*x*/, double /*y*/, double scale)
 {
-  if (DrawPoints(scale)) {
+  if (DrawPoints(scale) && last_fix_usable_) {
     PrintInfo("OK");
   }
 }

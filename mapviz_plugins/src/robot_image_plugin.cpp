@@ -164,7 +164,9 @@ void RobotImagePlugin::ImageEdited()
 void RobotImagePlugin::FrameEdited()
 {
   source_frame_ = ui_.frame->text().toStdString();
-  PrintWarning("Waiting for transform");
+  if (image_error_.empty()) {
+    PrintWarning("Waiting for transform");
+  }
 
   RCLCPP_INFO(Logger(), "Setting target frame to to %s", source_frame_.c_str());
 
@@ -301,8 +303,6 @@ void RobotImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
     glEnd();
 
     glDisable(GL_TEXTURE_2D);
-
-    PrintInfo("OK");
   }
 }
 
@@ -317,14 +317,25 @@ void RobotImagePlugin::Transform()
     bottom_left_transformed_ = transform * bottom_left_;
     bottom_right_transformed_ = transform * bottom_right_;
     transformed_ = true;
-  } else {
+  }
+
+  if (!initialized_) {
+    return;
+  }
+  // Only one status fits, and without an image there is nothing to transform.
+  if (!image_error_.empty()) {
+    PrintError(image_error_);
+  } else if (!transformed_) {
     PrintError("No transform between " + source_frame_ + " and " + target_frame_);
+  } else {
+    PrintInfo("OK");
   }
 }
 
 void RobotImagePlugin::LoadImage()
 {
   RCLCPP_INFO(Logger(), "Loading image");
+  image_error_ = filename_.empty() ? "No image selected" : "Failed to load image";
   try {
     QImage nullImage;
     image_ = nullImage;
@@ -378,14 +389,16 @@ void RobotImagePlugin::LoadImage()
 #endif
 
       texture_pending_ = true;
+      image_error_.clear();
       if (ui_.ratio_original->isChecked() ) {
         RatioOriginalToggled(true);
       }
-    } else {
-      PrintError("Failed to load image");
     }
   } catch (const std::exception & e) {
-    PrintError("Failed to load image: exception occurred");
+    image_error_ = "Failed to load image: exception occurred";
+  }
+  if (!image_error_.empty()) {
+    PrintError(image_error_);
   }
 }
 

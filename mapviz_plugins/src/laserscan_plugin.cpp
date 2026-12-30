@@ -502,8 +502,6 @@ void LaserScanPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
   }
 
   glEnd();
-
-  PrintInfo("OK");
 }
 
 void LaserScanPlugin::UseRainbowChanged(int check_state)
@@ -524,6 +522,7 @@ void LaserScanPlugin::UseRainbowChanged(int check_state)
 
 void LaserScanPlugin::Transform()
 {
+  bool all_transformed = true;
   for (auto & scan : scans_) {
     if (!scan.transformed) {
       swri_transform_util::Transform transform;
@@ -536,8 +535,12 @@ void LaserScanPlugin::Transform()
         }
       } else {
         PrintError("No transform between " + scan.source_frame_ + " and " + target_frame_);
+        all_transformed = false;
       }
     }
+  }
+  if (initialized_ && all_transformed) {
+    PrintInfo("OK");
   }
   // Z color is based on transformed color, so it is dependent on the
   // transform

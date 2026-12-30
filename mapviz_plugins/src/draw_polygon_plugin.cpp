@@ -57,7 +57,6 @@
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <mapviz_plugins/default_colors.hpp>
 #include "swri_transform_util/transform.h"
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <mapviz/color_button.hpp>
 #include <mapviz/status_label.hpp>
@@ -342,7 +341,12 @@ void DrawPolygonPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   stu::Transform transform;
   std::string frame = ui_.frame->text().toStdString();
+  if (frame.empty()) {
+    PrintWarning("No frame selected");
+    return;
+  }
   if (!GetTransformWithoutWaiting(target_frame_, frame, transform)) {
+    PrintError("No transform between " + frame + " and " + target_frame_);
     return;
   }
 

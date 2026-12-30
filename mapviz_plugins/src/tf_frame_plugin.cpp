@@ -119,6 +119,7 @@ void TfFramePlugin::SelectFrame()
 void TfFramePlugin::FrameEdited()
 {
   source_frame_ = ui_.frame->text().toStdString();
+  has_transform_ = false;
   PrintWarning("Waiting for transform");
 
   RCLCPP_INFO(Logger(), "Setting target frame to to %s", source_frame_.c_str());
@@ -128,8 +129,13 @@ void TfFramePlugin::FrameEdited()
 
 void TfFramePlugin::TimerCallback()
 {
+  if (!initialized_) {
+    return;
+  }
+
   swri_transform_util::Transform transform;
-  if (GetTransform(Clock()->now(), transform)) {
+  has_transform_ = GetTransform(Clock()->now(), transform);
+  if (has_transform_) {
     StampedPoint stamped_point;
     stamped_point.point = transform.GetOrigin();
     stamped_point.orientation = transform.GetOrientation();
@@ -138,6 +144,8 @@ void TfFramePlugin::TimerCallback()
     stamped_point.transformed = false;
 
     pushPoint(stamped_point);
+  } else {
+    PrintError("No transform between " + source_frame_ + " and " + target_frame_);
   }
 }
 
@@ -184,7 +192,8 @@ bool TfFramePlugin::Initialize(QOpenGLWidget * canvas)
 
 void TfFramePlugin::Draw(double /*x*/, double /*y*/, double scale)
 {
-  if (DrawPoints(scale)) {
+  // The points already drawn stay when the frame's transform is lost.
+  if (DrawPoints(scale) && has_transform_) {
     PrintInfo("OK");
   }
 }
