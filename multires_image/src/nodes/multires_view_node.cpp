@@ -26,19 +26,13 @@
 //
 // *****************************************************************************
 
-/**
- * \file
- *
- * multires_image::MultiresViewNode. Description.
- *   - \b Parameters
- *      - \e "node_name"/image_path <tt>[string]</tt> - Description. [""]
- */
-
 #include <multires_image/multires_view_node.hpp>
 
 // QT libraries
-#include <QApplication>
 #include <QMessageBox>
+#include <QMetaObject>
+#include <QString>
+#include <Qt>
 
 #include <chrono>
 #include <memory>
@@ -86,6 +80,12 @@ void MultiresViewNode::SpinLoop()
     // Waits for work, but not so long that closing the window takes a while.
     executor_.spin_once(std::chrono::milliseconds(100));
   }
+
+  if (spinning_) {
+    // ROS was shut down, most commonly by SIGINT (Ctrl-C).  Qt doesn't know about
+    // that, so close the window, which ends the program.
+    QMetaObject::invokeMethod(this, "close", Qt::QueuedConnection);
+  }
 }
 
 void MultiresViewNode::showEvent([[maybe_unused]] QShowEvent * event)
@@ -110,7 +110,12 @@ void MultiresViewNode::Initialize()
       glMap->SetTiles(tile_set_.get());
       glMap->UpdateView();
     } else {
-      QMessageBox::warning(this, "Error", "Failed to load tiles.");
+      // QMessageBox::warning() would run its own event loop, which keeps the program
+      // running until someone closes the message, even after SIGINT.
+      auto * box = new QMessageBox(
+        QMessageBox::Warning, "Error", "Failed to load tiles.", QMessageBox::Ok, this);
+      box->setAttribute(Qt::WA_DeleteOnClose);
+      box->open();
     }
 
     Spin();
@@ -119,25 +124,3 @@ void MultiresViewNode::Initialize()
   }
 }
 }  // namespace multires_image
-
-int main(int argc, char ** argv)
-{
-  rclcpp::init(argc, argv);
-
-  // Initialize QT
-  QApplication app(argc, argv);
-
-  int result = 0;
-  {
-    multires_image::MultiresViewNode node;
-    node.show();
-
-    result = QApplication::exec();
-  }
-
-  // Shut down after the window is gone, but before main() returns.  Otherwise ROS
-  // shuts itself down while the program exits, which can crash because the logging
-  // library may have been cleaned up already.
-  rclcpp::shutdown();
-  return result;
-}
