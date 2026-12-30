@@ -101,7 +101,6 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QStringAlgorithms>
-#include <QVariant>
 #include <QtGlobal>
 
 // YAML libraries
@@ -1493,17 +1492,10 @@ void Mapviz::AddDisplay(
       const std::optional<std::string> failure =
         TryLoadDisplay([&]() {plugin->LoadConfigPlugin(config, "");});
       plugin->SetVisible(req->visible);
+      plugin->DrawIcon();
 
-      if (req->draw_order > 0) {
-        display.first->setData(Qt::UserRole, QVariant(req->draw_order - 1.1));
-        ui_.configs->sortItems();
-
-        ReorderDisplays();
-      } else if (req->draw_order < 0) {
-        display.first->setData(
-          Qt::UserRole, QVariant(ui_.configs->count() + req->draw_order + 0.1));
-        ui_.configs->sortItems();
-
+      if (req->draw_order != 0) {
+        ui_.configs->SetDrawOrder(display.first, req->draw_order);
         ReorderDisplays();
       }
 
@@ -1686,7 +1678,7 @@ MapvizPluginPtr Mapviz::CreateNewDisplay(
   QString pretty_type(real_type.c_str());
   pretty_type = pretty_type.split('/').last();
   config_item->SetType(pretty_type);
-  QListWidgetItem * item = new PluginConfigListItem();
+  QListWidgetItem * item = new QListWidgetItem();
   config_item->SetListItem(item);
   item->setSizeHint(QSize(0, config_item->sizeHint().height()));
   connect(config_item, SIGNAL(UpdateSizeHint()), this, SLOT(UpdateSizeHints()));
@@ -1726,7 +1718,6 @@ MapvizPluginPtr Mapviz::CreateNewDisplay(
   }
 
   ui_.configs->setItemWidget(item, new_config_item.release());
-  ui_.configs->UpdateIndices();
 
   // Add plugin to canvas
   plugin->SetTargetFrame(ui_.fixedframe->currentText().toStdString());

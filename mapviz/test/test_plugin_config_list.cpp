@@ -28,20 +28,29 @@
 // *****************************************************************************
 
 #include <gtest/gtest.h>
+#include <QAbstractItemModel>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDropEvent>
+#include <QLabel>
+#include <QList>
 #include <QListWidgetItem>
 #include <QMimeData>
+#include <QModelIndex>
 #include <QModelIndexList>
 #include <QPersistentModelIndex>
 #include <QPoint>
+#include <QPointF>
 #include <QRect>
 #include <QString>
 #include <QStringList>
+#include <Qt>
 
+#include <algorithm>
 #include <memory>
 #include <set>
+#include <string>
+#include <vector>
 
 #include <mapviz/widgets.hpp>
 
@@ -63,10 +72,9 @@ public:
 
   QListWidgetItem * Add(const QString & name)
   {
-    auto * item = new mapviz::PluginConfigListItem();
+    auto * item = new QListWidgetItem();
     item->setText(name);
     addItem(item);
-    UpdateIndices();
     added_.insert(item);
     return item;
   }
@@ -189,6 +197,54 @@ TEST(PluginConfigList, AddsNoRowWhenTheListIsReplacedDuringTheDrag)
 
   EXPECT_EQ(list.Names(), QStringList({"x", "y"}));
   EXPECT_EQ(list.UnknownRows(), 0);
+}
+
+TEST(PluginConfigList, MovesADisplayToTheDrawOrderGiven)
+{
+  // The displays were sorted by numbers that were out of date once one had
+  // moved, and one could end up a place off even before that (#1245).
+  DisplayList list;
+  list.Add("a");
+  list.Add("b");
+  QListWidgetItem * c = list.Add("c");
+  QListWidgetItem * d = list.Add("d");
+  list.SetDrawOrder(d, 1);
+  EXPECT_EQ(list.Names(), QStringList({"d", "a", "b", "c"}));
+  list.SetDrawOrder(c, 2);
+  EXPECT_EQ(list.Names(), QStringList({"d", "c", "a", "b"}));
+  list.SetDrawOrder(c, 0);
+  EXPECT_EQ(list.Names(), QStringList({"d", "c", "a", "b"}));
+}
+
+TEST(PluginConfigList, MovesEveryDisplayToEveryPlace)
+{
+  const QStringList names = {"a", "b", "c", "d"};
+  const int count = static_cast<int>(names.size());
+  for (int from = 0; from < count; from++) {
+    // Places past the ends are the ends.
+    for (int draw_order = -count - 2; draw_order <= count + 2; draw_order++) {
+      SCOPED_TRACE(testing::Message() << "display " << from << " to draw order " << draw_order);
+      DisplayList list;
+      for (const QString & name : names) {
+        list.Add(name);
+      }
+      QListWidgetItem * moved = list.item(from);
+      // What the display is shown with has to move along with it.
+      auto * widget = new QLabel(moved->text());
+      list.setItemWidget(moved, widget);
+
+      list.SetDrawOrder(moved, draw_order);
+
+      QStringList expected = names;
+      if (draw_order != 0) {
+        const int place = draw_order > 0 ? draw_order - 1 : count + draw_order;
+        expected.move(from, std::clamp(place, 0, count - 1));
+      }
+      EXPECT_EQ(list.Names(), expected);
+      EXPECT_EQ(list.itemWidget(moved), widget);
+      EXPECT_EQ(list.UnknownRows(), 0);
+    }
+  }
 }
 
 int main(int argc, char ** argv)
