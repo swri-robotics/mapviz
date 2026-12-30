@@ -29,6 +29,7 @@
 #include <QBuffer>
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDir>
 #include <QHostAddress>
 #include <QImage>
 #include <QIODevice>
@@ -46,6 +47,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -218,6 +220,38 @@ TEST_F(ImageCacheTest, ForgetsALocalTileOnceItLoads)
   // The request used to stay in uri_to_hash_map_, which was searched for the
   // file path the URI had been rewritten to (#1022).
   EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, LoadsALocalTileWithAnEscapedPath)
+{
+  // The path was used as written, so an escaped one wasn't found (#1249).
+  const QTemporaryDir dir;
+  const QString folder = dir.path() + "/my tiles \u00e9";
+  ASSERT_TRUE(QDir().mkpath(folder));
+  ASSERT_TRUE(QImage::fromData(Png()).save(folder + "/tile.png"));
+  EXPECT_TRUE(Loads("file://" + dir.path() + "/my%20tiles%20%C3%A9/tile.png"));
+  EXPECT_TRUE(Loads("file://" + folder + "/tile.png"));
+}
+
+TEST_F(ImageCacheTest, LoadsALocalTileWithAPathThatOnlyLooksEscaped)
+{
+  // These mean something else in a URL, but are fine in the name of a file.
+  const QTemporaryDir dir;
+  for (const QString name : {"100%", "a%20b", "c#1", "what?", "50% off#2?"}) {
+    SCOPED_TRACE(name.toStdString());
+    const QString folder = dir.path() + "/" + name;
+    ASSERT_TRUE(QDir().mkpath(folder));
+    ASSERT_TRUE(QImage::fromData(Png()).save(folder + "/tile.png"));
+    EXPECT_TRUE(Loads("file://" + folder + "/tile.png"));
+  }
+
+  // The file named as written goes before the one it would be when decoded.
+  ASSERT_TRUE(QDir().mkpath(dir.path() + "/a b"));
+  ASSERT_TRUE(QImage(8, 8, QImage::Format_RGB32).save(dir.path() + "/a b/tile.png"));
+  const QString uri = "file://" + dir.path() + "/a%20b/tile.png";
+  ASSERT_TRUE(Loads(uri));
+  const size_t hash = std::hash<std::string>{}(uri.toStdString());
+  EXPECT_EQ(4, cache_.GetImage(hash, uri)->GetImage()->width());
 }
 
 TEST_F(ImageCacheTest, ResetRetriesTilesThatFailed)
