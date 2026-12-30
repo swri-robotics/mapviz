@@ -100,6 +100,21 @@ swri_transform_util::Transform DegreesToMetersNear(double longitude)
     std::make_shared<ScaleTransform>(MetersPerDegree(), 90.0 * std::round(longitude / 90.0)));
 }
 
+tf2::Vector3 TransformAcross180(
+  const swri_transform_util::Transform & transform, double latitude, double longitude)
+{
+  const double in_range = std::remainder(longitude, 360.0);
+  tf2::Vector3 point = transform * tf2::Vector3(in_range, latitude, 0.0);
+  const double turns = std::round((longitude - in_range) / 360.0);
+  if (turns != 0.0) {
+    // The two sides of the line are the same place in most frames, and a
+    // whole map apart in a frame in degrees.
+    point += turns * (transform * tf2::Vector3(180.0, latitude, 0.0) -
+      transform * tf2::Vector3(-180.0, latitude, 0.0));
+  }
+  return point;
+}
+
 std::vector<double> MapCopies(double longitude, double radius)
 {
   std::vector<double> copies;

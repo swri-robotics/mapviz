@@ -29,11 +29,20 @@
 #include <tile_map/local_terrain_view.hpp>
 
 #include <QImage>
+#include <QOpenGLFunctions>
 
 #include <cmath>
+#include <cstddef>
 #include <iterator>
 #include <memory>
 #include <utility>
+
+#include <tile_map/contour_layer.hpp>
+#include <tile_map/degrees_frame.hpp>
+#include <tile_map/elevation_set.hpp>
+#include <tile_map/terrain.hpp>
+
+#include "swri_transform_util/transform.h"
 
 namespace tile_map
 {
@@ -88,7 +97,7 @@ void LocalTerrainView::Project(const TileKey & key, Tile & tile) const
         (static_cast<double>(column) + static_cast<double>(i) / SUBDIVISIONS) * size,
         (static_cast<double>(row) + static_cast<double>(j) / SUBDIVISIONS) * size,
         latitude, longitude);
-      tile.corners.push_back(transform_ * tf2::Vector3(longitude, latitude, 0.0));
+      tile.corners.push_back(TransformAcross180(transform_, latitude, longitude));
     }
   }
 }

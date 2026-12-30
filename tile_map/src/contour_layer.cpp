@@ -58,6 +58,7 @@
 #include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/contours.hpp>
+#include <tile_map/degrees_frame.hpp>
 #include <tile_map/elevation_set.hpp>
 #include <tile_map/image_cache.hpp>
 #include <tile_map/terrain.hpp>
@@ -471,7 +472,7 @@ void ContourLayer::Place(Built & built) const
       double latitude;
       double longitude;
       GridToLatLon(built.block, x, y, latitude, longitude);
-      return transform_ * tf2::Vector3(longitude, latitude, 0.0);
+      return TransformAcross180(transform_, latitude, longitude);
     };
   for (Chunk & chunk : built.chunks) {
     // A linear fit around the middle of the square, from central differences.
@@ -578,7 +579,7 @@ void ContourLayer::Paint(QPainter * painter)
   }
   const QTransform world = painter->worldTransform();
   auto to_screen = [&](double latitude, double longitude) {
-      const tf2::Vector3 point = transform_ * tf2::Vector3(longitude, latitude, 0.0);
+      const tf2::Vector3 point = TransformAcross180(transform_, latitude, longitude);
       return world.map(QPointF(point.x(), point.y()));
     };
 
@@ -607,8 +608,12 @@ void ContourLayer::Paint(QPainter * painter)
     if (crowded) {
       continue;
     }
-    const QPointF before = to_screen(label.before_latitude, label.before_longitude);
-    const QPointF after = to_screen(label.after_latitude, label.after_longitude);
+    // On the same side of 180 degrees longitude as the middle.
+    auto near_middle = [&label](double longitude) {
+        return label.longitude + std::remainder(longitude - label.longitude, 360.0);
+      };
+    const QPointF before = to_screen(label.before_latitude, near_middle(label.before_longitude));
+    const QPointF after = to_screen(label.after_latitude, near_middle(label.after_longitude));
     const QString text = QString::number(label.height, 'f', 0);
     const double text_width = metrics.horizontalAdvance(text);
     const double span = std::hypot(after.x() - before.x(), after.y() - before.y());

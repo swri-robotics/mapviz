@@ -32,13 +32,17 @@
 #include <cmath>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tile_map/degrees_frame.hpp>
 
+#include "swri_transform_util/local_xy_util.h"
 #include "swri_transform_util/transform.h"
+#include "swri_transform_util/wgs84_transformer.h"
 
 namespace
 {
@@ -83,6 +87,30 @@ TEST(DegreesFrame, KeepsPointsNearALongitudeTogether)
       ExpectAt(x, 10.0, transform, std::remainder(x, 360.0), 10.0);
     }
   }
+}
+
+TEST(DegreesFrame, TransformsLongitudesPast180)
+{
+  // In a frame in degrees they stay past it.
+  const swri_transform_util::Transform degrees = tile_map::DegreesToMeters();
+  for (const double longitude : {-300.0, -180.5, -180.0, -98.5, 0.0, 180.0, 180.5, 300.0}) {
+    const tf2::Vector3 point = tile_map::TransformAcross180(degrees, 52.0, longitude);
+    EXPECT_NEAR(longitude, point.x() / tile_map::MetersPerDegree(), 1e-9);
+    EXPECT_NEAR(52.0, point.y() / tile_map::MetersPerDegree(), 1e-9);
+  }
+
+  // In a local frame, 180.01 is the same place as -179.99.
+  geometry_msgs::msg::TransformStamped same;
+  same.transform.rotation.w = 1.0;
+  const swri_transform_util::Transform local(
+    std::make_shared<swri_transform_util::Wgs84ToTfTransform>(
+      same, std::make_shared<swri_transform_util::LocalXyWgs84Util>(52.0, 180.0)));
+  const tf2::Vector3 east = tile_map::TransformAcross180(local, 52.0, 180.01);
+  EXPECT_NEAR(687.0, east.x(), 1.0);
+  EXPECT_NEAR(0.0, east.distance(local * tf2::Vector3(-179.99, 52.0, 0.0)), 1e-6);
+  const tf2::Vector3 west = tile_map::TransformAcross180(local, 52.0, -180.01);
+  EXPECT_NEAR(-687.0, west.x(), 1.0);
+  EXPECT_NEAR(0.0, west.distance(local * tf2::Vector3(179.99, 52.0, 0.0)), 1e-6);
 }
 
 TEST(DegreesFrame, RepeatsTheMapWhereTheViewGoesPastItsEnds)

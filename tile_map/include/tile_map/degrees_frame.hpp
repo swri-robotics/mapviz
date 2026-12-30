@@ -31,6 +31,8 @@
 
 #include <vector>
 
+#include <tf2/LinearMath/Vector3.hpp>
+
 #include "swri_transform_util/transform.h"
 
 /**
@@ -60,6 +62,12 @@ swri_transform_util::Transform DegreesToMeters();
  * projected with it can usually be kept while the view moves.
  */
 swri_transform_util::Transform DegreesToMetersNear(double longitude);
+
+/// Transforms a point whose longitude can be past 180 or -180 degrees, which
+/// some transforms from WGS84 don't take.  In a frame in degrees it is placed
+/// past 180 too, so that what crosses the line stays in one piece.
+tf2::Vector3 TransformAcross180(
+  const swri_transform_util::Transform & transform, double latitude, double longitude);
 
 /// Where to draw copies of the map, which goes from -180 to 180 degrees, to
 /// fill the view within `radius` degrees of `longitude`: how many degrees to
