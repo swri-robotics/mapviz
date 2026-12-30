@@ -30,8 +30,11 @@
 #include <QByteArray>
 #include <QChar>
 #include <QColor>
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QImage>
+#include <QLabel>
 #include <QString>
 #include <QTemporaryDir>
 #include <Qt>
@@ -58,7 +61,10 @@
 
 #include <mapviz_plugins/ply_header.hpp>
 #include <mapviz_plugins/robot_model_plugin.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "ui_robot_model_config.h"  // NOLINT(build/include_subdir)
 
 namespace mapviz_plugins
 {
@@ -82,6 +88,27 @@ protected:
   static std::vector<LinkGeometry> Geometries(const RobotModelPlugin & plugin)
   {
     return plugin.geometries_;
+  }
+
+  static void SelectSource(RobotModelPlugin & plugin, const QString & source)
+  {
+    plugin.ui_.source_combo->setCurrentText(source);
+  }
+
+  static std::string Status(const RobotModelPlugin & plugin)
+  {
+    return plugin.ui_.status->text().toStdString();
+  }
+
+  /// The topic the plugin is subscribed to, or an empty string for none.
+  static std::string SubscribedTopic(const RobotModelPlugin & plugin)
+  {
+    return plugin.description_sub_ ? plugin.description_sub_->get_topic_name() : "";
+  }
+
+  static size_t SubscribedDepth(const RobotModelPlugin & plugin)
+  {
+    return plugin.description_sub_->get_actual_qos().depth();
   }
 
   static LinkGeometry::MeshFace Face(
@@ -641,12 +668,101 @@ TEST_F(RobotModelPluginTest, FindsTexturesByPathOrUri)
   qputenv("AMENT_PREFIX_PATH", prefixes);
 }
 
+namespace
+{
+rclcpp::Node::SharedPtr g_node;
+}  // namespace
+
+TEST_F(RobotModelPluginTest, SwitchingTheSourceLoadsWhatItsFieldShows)
+{
+  // Switching to the other source and back left the display without a robot,
+  // although the topic or file was still filled in (#1240).
+  auto publisher = g_node->create_publisher<std_msgs::msg::String>(
+    "robot_model_source_test", rclcpp::QoS(1).transient_local());
+  std_msgs::msg::String description;
+  description.data = kBoxUrdf;
+  publisher->publish(description);
+  const MeshFolder folder;
+  const std::string file = folder.Write(
+    "two_links.urdf", ChainUrdf({"base", "tip"}, {{"base", "tip"}}));
+
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.SetNode(*g_node);
+  plugin.LoadConfigPlugin(
+    YAML::Load(
+      "source_type: 0\ntopic: /robot_model_source_test\nqos_depth: 3\nfile_path: " + file),
+    "");
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(g_node);
+  for (int round = 0; round < 2; ++round) {
+    SCOPED_TRACE(round);
+    // The topic is subscribed to again, which delivers the latched message.
+    ASSERT_EQ("/robot_model_source_test", SubscribedTopic(plugin));
+    EXPECT_EQ(3u, SubscribedDepth(plugin));
+    for (int i = 0; i < 1000 && Geometries(plugin).empty(); ++i) {
+      executor.spin_some();
+      QCoreApplication::processEvents();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(1u, Geometries(plugin).size());
+
+    SelectSource(plugin, "File");
+    EXPECT_EQ("", SubscribedTopic(plugin));
+    EXPECT_EQ(2u, Geometries(plugin).size());
+
+    SelectSource(plugin, "Topic");
+    EXPECT_TRUE(Geometries(plugin).empty());
+    EXPECT_EQ("Waiting for description on /robot_model_source_test", Status(plugin));
+  }
+}
+
+TEST_F(RobotModelPluginTest, SwitchingToASourceWithNothingFilledInSaysSo)
+{
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.SetNode(*g_node);
+  SelectSource(plugin, "File");
+  EXPECT_EQ("No file selected", Status(plugin));
+  SelectSource(plugin, "Topic");
+  EXPECT_EQ("No topic", Status(plugin));
+  EXPECT_EQ("", SubscribedTopic(plugin));
+}
+
+TEST_F(RobotModelPluginTest, LoadingAConfigDoesNotLoadTheOldFile)
+{
+  // Switching the source loads what its field shows, so a config has to fill
+  // in the fields first.  Otherwise the old file's robot stays when the new
+  // file can't be opened.
+  const MeshFolder folder;
+  const std::string old_file = folder.Write("old.urdf", kBoxUrdf);
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.SetNode(*g_node);
+  plugin.LoadConfigPlugin(YAML::Load("source_type: 0\nfile_path: " + old_file), "");
+  EXPECT_TRUE(Geometries(plugin).empty());
+
+  const std::string new_file = folder.Path("missing.urdf");
+  plugin.LoadConfigPlugin(YAML::Load("source_type: 1\nfile_path: " + new_file), "");
+  EXPECT_TRUE(Geometries(plugin).empty());
+  EXPECT_EQ("Cannot open file: " + new_file, Status(plugin));
+
+  plugin.LoadConfigPlugin(YAML::Load("source_type: 0\nfile_path: " + old_file), "");
+  plugin.LoadConfigPlugin(YAML::Load("source_type: 1"), "");
+  EXPECT_EQ(1u, Geometries(plugin).size());
+}
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a
   // QApplication has to exist first.  The test runs headless; see the ENV set
   // on this target in CMakeLists.txt.
   QApplication app(argc, argv);
+  rclcpp::init(argc, argv);
+  g_node = std::make_shared<rclcpp::Node>("test_robot_model_plugin");
+
   testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
+  const int result = RUN_ALL_TESTS();
+
+  g_node.reset();
+  rclcpp::shutdown();
+  return result;
 }
