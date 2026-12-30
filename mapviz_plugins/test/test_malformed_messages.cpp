@@ -854,6 +854,160 @@ TEST_F(PointCloud2PluginTest, DecodesFieldsAtUnalignedOffsets)
   EXPECT_FLOAT_EQ(8.5f, scan.points[1].features[index]);
 }
 
+TEST_F(PointCloud2PluginTest, DecodesCoordinatesOfAnyType)
+{
+  // The coordinates were always read as FLOAT32 (#1231).
+  auto cloud = std::make_shared<PointCloud2>();
+  cloud->header.frame_id = "map";
+  cloud->height = 1;
+  cloud->width = 2;
+  cloud->fields = {Field("x", 0), Field("y", 8), Field("z", 16)};
+  cloud->fields[0].datatype = PointField::FLOAT64;
+  cloud->fields[1].datatype = PointField::FLOAT64;
+  cloud->fields[2].datatype = PointField::INT16;
+  cloud->point_step = 18;
+  cloud->row_step = cloud->point_step * cloud->width;
+  cloud->data.resize(cloud->row_step);
+  for (uint32_t i = 0; i < cloud->width; i++) {
+    uint8_t * point = &cloud->data[i * cloud->point_step];
+    // A float can only hold x to the nearest half meter.
+    const double xy[] = {4500000.125 + i, -500000.0625};
+    const int16_t z = -7;
+    std::memcpy(point, xy, sizeof(xy));
+    std::memcpy(point + 16, &z, sizeof(z));
+  }
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  ASSERT_FALSE(Dropped(scan));
+  ASSERT_EQ(2u, scan.points.size());
+  EXPECT_EQ(4500001.125, scan.points[1].point.x());
+  EXPECT_EQ(-500000.0625, scan.points[1].point.y());
+  EXPECT_EQ(-7.0, scan.points[1].point.z());
+}
+
+TEST_F(PointCloud2PluginTest, SkipsThePaddingAfterEachRow)
+{
+  // Padding was read as points, and moved the rows after it (#1231).
+  const auto packed = Cloud(6);
+  auto cloud = std::make_shared<PointCloud2>(*packed);
+  cloud->height = 3;
+  cloud->width = 2;
+  cloud->row_step = 2 * cloud->point_step + 20;
+  cloud->data.assign(cloud->height * cloud->row_step, 0xAB);
+  for (size_t row = 0; row < 3; row++) {
+    std::memcpy(&cloud->data[row * cloud->row_step], &packed->data[row * 32], 32);
+  }
+
+  // The last row's padding may be left out.
+  for (const size_t size : {cloud->data.size(), cloud->data.size() - 20}) {
+    SCOPED_TRACE(size);
+    cloud->data.resize(size);
+    const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+    ASSERT_FALSE(Dropped(scan));
+    ASSERT_EQ(6u, scan.points.size());
+    for (size_t i = 0; i < 6; i++) {
+      EXPECT_EQ(static_cast<double>(i), scan.points[i].point.x());
+      EXPECT_EQ(2.0 * static_cast<double>(i), scan.points[i].point.y());
+      EXPECT_EQ(3.0, scan.points[i].point.z());
+    }
+  }
+}
+
+TEST_F(PointCloud2PluginTest, DecodesRowsWithoutARowStep)
+{
+  // Some publishers leave row_step at 0.
+  auto cloud = Cloud(6);
+  cloud->height = 3;
+  cloud->width = 2;
+  cloud->row_step = 0;
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  ASSERT_FALSE(Dropped(scan));
+  ASSERT_EQ(6u, scan.points.size());
+  EXPECT_EQ(5.0, scan.points[5].point.x());
+}
+
+TEST_F(PointCloud2PluginTest, OnlyDecodesThePointsInTheData)
+{
+  const uint32_t max = std::numeric_limits<uint32_t>::max();
+  auto cloud = Cloud(3);
+  cloud->height = max;
+  cloud->width = max;
+  EXPECT_EQ(3u, Decode(cloud).points.size());
+
+  // The third point is only partly there.
+  cloud->width = 2;
+  cloud->row_step = 2 * cloud->point_step;
+  cloud->data.resize(cloud->data.size() - 1);
+  EXPECT_EQ(2u, Decode(cloud).points.size());
+
+  cloud->row_step = max;
+  EXPECT_EQ(2u, Decode(cloud).points.size());
+
+  cloud->width = 0;
+  cloud->row_step = 0;
+  EXPECT_TRUE(Decode(cloud).points.empty());
+}
+
+TEST_F(PointCloud2PluginTest, DecodesABigEndianCloud)
+{
+  // The byte order was ignored (#1231).
+  auto cloud = std::make_shared<PointCloud2>();
+  cloud->header.frame_id = "map";
+  cloud->height = 1;
+  cloud->width = 1;
+  cloud->is_bigendian = true;
+  // Features are ordered by name.
+  cloud->fields = {
+    Field("x", 0), Field("y", 4), Field("z", 12), Field("a", 14), Field("b", 18), Field("c", 19)};
+  cloud->fields[1].datatype = PointField::FLOAT64;
+  cloud->fields[2].datatype = PointField::INT16;
+  cloud->fields[3].datatype = PointField::UINT32;
+  cloud->fields[4].datatype = PointField::UINT8;
+  cloud->data = {
+    0x3F, 0xC0, 0x00, 0x00,  // 1.5
+    0xC0, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // -2.5
+    0xFF, 0xFE,  // -2
+    0x00, 0x01, 0x00, 0x02,  // 65538
+    0x07,  // 7
+    0x41, 0x20, 0x00, 0x00  // 10.0
+  };
+  cloud->point_step = static_cast<uint32_t>(cloud->data.size());
+  cloud->row_step = cloud->point_step;
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  ASSERT_FALSE(Dropped(scan));
+  ASSERT_EQ(1u, scan.points.size());
+  EXPECT_EQ(1.5, scan.points[0].point.x());
+  EXPECT_EQ(-2.5, scan.points[0].point.y());
+  EXPECT_EQ(-2.0, scan.points[0].point.z());
+  EXPECT_EQ((std::vector<float>{65538, 7, 10, 1.5, -2.5, -2}), scan.points[0].features);
+}
+
+TEST_F(PointCloud2PluginTest, KeepsTheBitsOfAPackedColor)
+{
+  // An opaque color packed into a float can be a signaling NaN, whose bits
+  // change if it is converted to double and back.
+  const uint32_t color = 0xFF8A2030;
+  auto cloud = Cloud(1);
+  cloud->fields[3].name = "rgb";
+  std::memcpy(&cloud->data[12], &color, sizeof(color));
+
+  const mapviz_plugins::PointCloud2Plugin::Scan scan = Decode(cloud);
+  ASSERT_EQ(1u, scan.points.size());
+  uint32_t decoded = 0;
+  std::memcpy(&decoded, &scan.points[0].features[0], sizeof(decoded));
+  EXPECT_EQ(color, decoded);
+}
+
+TEST_F(PointCloud2PluginTest, DropsACloudWithACoordinateOfUnknownType)
+{
+  auto cloud = Cloud(2);
+  cloud->fields[1].datatype = 0;
+
+  EXPECT_TRUE(Dropped(Decode(cloud)));
+}
+
 TEST_F(PointCloud2PluginTest, DecodesACloudWithANegativeStamp)
 {
   // Decoding runs on the ROS spin thread, where the exception from converting
