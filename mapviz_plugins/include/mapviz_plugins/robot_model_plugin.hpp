@@ -69,6 +69,8 @@ class RobotModelPlugin : public mapviz::MapvizPlugin
 public:
   // Holds a diffuse texture image plus its lazy-uploaded GL texture ID.
   // Shared via shared_ptr so the GL ID persists across Transform() rebuilds.
+  // The GL ID belongs to the bake thread while a bake is running, and to the
+  // GUI thread the rest of the time.
   struct TextureData
   {
     std::vector<uint8_t> rgb_data;  // RGB8, row-major, top-row first
@@ -186,12 +188,17 @@ private:
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDescription(const std_msgs::msg::String::ConstSharedPtr description);
   void parseUrdf(const std::string & xml);
-  /// Draws the model in 2.5D, with the canvas's lean.  Needs the GL context.
+  /// Draws the model in 2.5D, with the canvas's lean.  Needs the GL context,
+  /// and no bake running.
   void Draw25d(double x, double y, double scale);
-  /// Frees the top-down image, which 2.5D doesn't use.  Needs the GL context.
+  /// Frees the top-down image, which 2.5D doesn't use.  Needs the GL context,
+  /// and no bake running.
   void FreeBakedImage();
-  /// Frees the GL textures of URDF textures no longer used.  Needs the GL
-  /// context.
+  /// Has the GL textures of the current geometries freed on the next frame.
+  /// Call it, with geometry_mutex_ locked, before replacing the geometries.
+  void RetireTextures();
+  /// Frees the GL textures of URDF textures no longer used, unless a bake is
+  /// running.  Needs the GL context.
   void FreeRetiredTextures();
   void rebakeRaster(
     const std::vector<LinkGeometry> & geoms, double scale,
@@ -229,9 +236,9 @@ private:
   bool upload_25d_{false};
   QOpenGLBuffer buffer_25d_{QOpenGLBuffer::VertexBuffer};
 
-  // GL textures of URDF textures from a replaced description, freed on the
-  // next frame (geometry_mutex_).
-  std::vector<GLuint> retired_textures_;
+  // URDF textures from a replaced description, whose GL textures are freed on
+  // the next frame without a bake running (geometry_mutex_).
+  std::vector<std::shared_ptr<TextureData>> retired_textures_;
 
   // Background bake coordination:
   std::mutex bake_result_mutex_;
