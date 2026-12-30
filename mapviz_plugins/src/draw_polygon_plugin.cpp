@@ -342,7 +342,12 @@ void DrawPolygonPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   stu::Transform transform;
   std::string frame = ui_.frame->text().toStdString();
+  if (frame.empty()) {
+    PrintWarning("No frame selected");
+    return;
+  }
   if (!GetTransformWithoutWaiting(target_frame_, frame, transform)) {
+    PrintError("No transform between " + frame + " and " + target_frame_);
     return;
   }
 

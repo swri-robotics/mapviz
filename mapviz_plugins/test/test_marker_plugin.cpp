@@ -399,6 +399,41 @@ TEST_F(MarkerPluginTest, DrawsAnArrowAgainOnceItHasPoints)
   EXPECT_EQ(1u, Points(marker).size());
 }
 
+TEST_F(MarkerPluginTest, ReportsATransformThatIsLost)
+{
+  // Only a marker's arrival reported it (#1243).
+  Receive(MapMarker(Marker::CUBE));
+  TransformMarkers();
+  EXPECT_EQ("OK", Status());
+  plugin_.SetTargetFrame("nowhere");
+  TransformMarkers();
+  EXPECT_EQ("No transform between map and nowhere", Status());
+  plugin_.SetTargetFrame("map");
+  TransformMarkers();
+  EXPECT_EQ("OK", Status());
+}
+
+TEST_F(MarkerPluginTest, ReportsOneMissingTransformOfTheMarkersShown)
+{
+  // Reporting them all would switch the status on every frame.
+  Receive(MapMarker(Marker::CUBE, "a"));
+  Marker marker = MapMarker(Marker::CUBE, "b");
+  marker.header.frame_id = "first";
+  Receive(marker);
+  marker = MapMarker(Marker::CUBE, "c");
+  marker.header.frame_id = "second";
+  Receive(marker);
+  TransformMarkers();
+  EXPECT_EQ("No transform between first and map", Status());
+
+  SetNamespaceVisible("b", false);
+  TransformMarkers();
+  EXPECT_EQ("No transform between second and map", Status());
+  SetNamespaceVisible("c", false);
+  TransformMarkers();
+  EXPECT_EQ("OK", Status());
+}
+
 TEST_F(MarkerPluginTest, LogsAStatusThatAlternatesEveryFrameSparingly)
 {
   // One marker in a frame with a fuzzed ID of megabytes and another that

@@ -217,14 +217,18 @@ void GpsPlugin::handleGnssFix(const gps_msgs::msg::GNSSFix::ConstSharedPtr gnss)
 template<typename FixT>
 void GpsPlugin::AddFix(const FixT & fix, double yaw)
 {
+  last_fix_usable_ = false;
   if (!tf_manager_->LocalXyUtil()->Initialized()) {
+    PrintError("No origin initialized; dropping messages");
     return;
   }
   // Without a position there is nothing to draw, and 0,0 or NaN would pull
   // the track off to the other side of the world.
   if (!HasPosition(fix)) {
+    PrintWarning("The last fix has no position");
     return;
   }
+  last_fix_usable_ = true;
   if (!has_message_) {
     initialized_ = true;
     has_message_ = true;
@@ -285,7 +289,7 @@ bool GpsPlugin::Initialize(QOpenGLWidget * canvas)
 
 void GpsPlugin::Draw(double /*x*/, double /*y*/, double scale)
 {
-  if (DrawPoints(scale)) {
+  if (DrawPoints(scale) && last_fix_usable_) {
     PrintInfo("OK");
   }
 }

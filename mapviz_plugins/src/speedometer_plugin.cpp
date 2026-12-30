@@ -198,6 +198,7 @@ void SpeedometerPlugin::handleOdometry(
 
   has_message_ = true;
   initialized_ = true;
+  PrintInfo("OK");
 
   if (canvas_) {
     canvas_->update();
@@ -315,12 +316,6 @@ void SpeedometerPlugin::Paint(QPainter * painter, double, double, double)
   PaintDial(painter, placer_.rect());
 
   painter->restore();
-
-  if (has_message_) {
-    PrintInfo("OK");
-  } else {
-    PrintWarning("No messages received");
-  }
 }
 
 void SpeedometerPlugin::PrintError(const std::string & message)

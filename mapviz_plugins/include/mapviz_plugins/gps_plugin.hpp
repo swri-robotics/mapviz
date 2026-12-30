@@ -97,6 +97,8 @@ private:
   rclcpp::Subscription<gps_msgs::msg::GNSSFix>::SharedPtr gnss_sub_;
 #endif
   bool has_message_;
+  /// Whether the last fix could be drawn.  The status says why if it couldn't.
+  bool last_fix_usable_ = false;
 
   /// Message types the display can show, in order of preference.
   static std::vector<std::string> SupportedTypes();

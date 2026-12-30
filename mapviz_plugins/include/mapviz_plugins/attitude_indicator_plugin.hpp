@@ -59,6 +59,10 @@ class AttitudeIndicatorPlugin : public mapviz::MapvizPlugin,
 {
   Q_OBJECT
 
+  /// Messages and timers normally bring the data, so the unit test uses a
+  /// friend that can hand it over directly.
+  friend class DisplayStatusTest;
+
 public:
   AttitudeIndicatorPlugin();
   ~AttitudeIndicatorPlugin() override = default;

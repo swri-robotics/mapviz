@@ -91,6 +91,8 @@ private:
 
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr navsat_sub_;
   bool has_message_;
+  /// Whether the last fix could be drawn.  The status says why if it couldn't.
+  bool last_fix_usable_ = false;
 
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
 };

@@ -99,6 +99,8 @@ private:
 
   std::string filename_;
   QImage image_;
+  /// Why there is no image to draw, or an empty string if there is one.
+  std::string image_error_{"No image selected"};
   int dimension_;
   int texture_id_;
   bool texture_loaded_;
