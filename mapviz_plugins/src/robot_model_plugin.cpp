@@ -905,6 +905,13 @@ void RobotModelPlugin::SourceChanged(int index)
   topic_ = "";
   file_path_ = "";
   PrintWarning(index == 0 ? "No topic" : "No file selected");
+
+  // Load what the new source's field shows, if anything.
+  if (index == 0) {
+    TopicEdited();
+  } else {
+    FileEdited();
+  }
 }
 
 void RobotModelPlugin::BrowseFile()
@@ -1630,14 +1637,18 @@ void RobotModelPlugin::LoadConfig(
   // Subscribe with the saved QoS, and resubscribe when only the QoS differs.
   rmw_qos_profile_t qos = qos_;
   LoadQosConfig(node, qos);
-  const int source = ReadSetting<int>(node, "source_type").value_or(0);
-  ui_.source_combo->setCurrentIndex(source);  // fires SourceChanged
   // Both are saved, so load both, even though only one is used.
   if (const auto value = ReadSetting<std::string>(node, "topic")) {
     ui_.topic->setText(QString::fromStdString(*value));
   }
   if (const auto value = ReadSetting<std::string>(node, "file_path")) {
     ui_.filepath->setText(QString::fromStdString(*value));
+  }
+  // Only change the source now, since that loads what the fields show.
+  const int source = ReadSetting<int>(node, "source_type").value_or(0);
+  if (source != ui_.source_combo->currentIndex()) {
+    qos_ = qos;
+    ui_.source_combo->setCurrentIndex(source);  // fires SourceChanged
   }
   if (source == 0) {
     connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
