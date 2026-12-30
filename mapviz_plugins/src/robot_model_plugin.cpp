@@ -839,7 +839,9 @@ void RobotModelPlugin::Shutdown()
       std::lock_guard<std::mutex> lock(geometry_mutex_);
       CollectTextures(geometries_, retired_textures_);
       for (const auto & geom : geometries_) {
-        for (const auto & texture : geom.textures) {texture->gl_id = 0;}
+        for (const auto & texture : geom.textures) {
+          texture->gl_id = 0;
+        }
       }
     }
     FreeRetiredTextures();

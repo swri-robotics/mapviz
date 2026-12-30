@@ -28,11 +28,13 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QByteArray>
+#include <QChar>
 #include <QColor>
 #include <QDir>
 #include <QImage>
 #include <QString>
 #include <QTemporaryDir>
+#include <Qt>
 #include <QtGlobal>
 #include <yaml-cpp/yaml.h>
 
@@ -47,6 +49,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
