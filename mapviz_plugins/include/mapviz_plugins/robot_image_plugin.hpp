@@ -57,7 +57,7 @@ public:
   ~RobotImagePlugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -119,6 +119,8 @@ private:
   void UpdateShape();
   void LoadImage();
   void UploadTexture();
+  /// Frees the texture, if any.  Needs the GL context.
+  void DeleteTexture();
 };
 }   // namespace mapviz_plugins
 

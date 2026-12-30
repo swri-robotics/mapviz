@@ -51,6 +51,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz/widgets.hpp>
 #include <mapviz_plugins/topic_select.hpp>
@@ -360,6 +361,12 @@ bool OccupancyGridPlugin::Initialize(QOpenGLWidget * canvas)
   canvas->doneCurrent();
   DrawIcon();
   return true;
+}
+
+void OccupancyGridPlugin::Shutdown()
+{
+  const mapviz::CanvasContext context(canvas_);
+  texture_.reset();
 }
 
 void OccupancyGridPlugin::updateTexture()

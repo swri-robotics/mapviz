@@ -115,6 +115,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   tf2::tf2
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE
+  ${mapviz_TARGETS}
   ${swri_math_util_TARGETS}
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE

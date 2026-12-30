@@ -49,6 +49,7 @@
 #include <optional>
 
 // ROS libraries
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/status_label.hpp>
 #include <multires_image/multires_view.hpp>
 #include <multires_image/tile.hpp>
@@ -103,6 +104,22 @@ MultiresImagePlugin::~MultiresImagePlugin()
   delete tile_set_;
 }
 
+void MultiresImagePlugin::Shutdown()
+{
+  CloseImage();
+}
+
+void MultiresImagePlugin::CloseImage()
+{
+  const mapviz::CanvasContext context(canvas_);
+  loaded_ = false;
+  // The view's cache threads use the tile set until the view stops them.
+  delete tile_view_;
+  tile_view_ = nullptr;
+  delete tile_set_;
+  tile_set_ = nullptr;
+}
+
 void MultiresImagePlugin::PrintError(const std::string & message)
 {
   const std::string text = mapviz::StatusText(message);
@@ -145,12 +162,7 @@ void MultiresImagePlugin::AcceptConfiguration()
   if (tile_set_ != NULL && tile_set_->GeoReference().GeoPath() == ui_.path->text().toStdString()) {
     // Nothing to do.
   } else {
-    loaded_ = false;
-    // The view's cache threads use the tile set until the view stops them.
-    delete tile_view_;
-    tile_view_ = nullptr;
-    delete tile_set_;
-    tile_set_ = nullptr;
+    CloseImage();
     tile_set_ = new multires_image::TileSet(ui_.path->text().toStdString());
 
     if (tile_set_->Load()) {

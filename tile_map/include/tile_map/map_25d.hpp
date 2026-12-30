@@ -169,6 +169,10 @@ public:
   /// Draws what stands up out of the map: buildings and trees.
   void DrawRaised();
 
+  /// Frees the textures, which are made again if this is drawn again.  Needs
+  /// the canvas's GL context.
+  void ReleaseTextures();
+
   /// Credit lines for the data the enabled layers draw.
   QString Attribution(const ViewBounds & view) const;
 

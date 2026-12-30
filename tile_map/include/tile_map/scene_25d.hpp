@@ -273,6 +273,9 @@ public:
   /// Draws what was last uploaded.  Needs the GL context.
   void Draw(double lean);
 
+  /// Frees what was uploaded.  Needs the GL context.
+  void Release();
+
   bool Built() const {return built_;}
 
 private:

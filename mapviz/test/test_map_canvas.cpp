@@ -31,6 +31,7 @@
 #include <QEvent>
 #include <QMouseEvent>
 #include <QObject>
+#include <QOpenGLWidget>
 #include <QPointF>
 #include <Qt>
 
@@ -41,6 +42,7 @@
 #include <string>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.hpp>
@@ -162,6 +164,15 @@ TEST(MapCanvas, ShowsTheMousePositionAfterTheTargetFrameIsGone)
     canvas.UpdateTargetTransform();
     EXPECT_EQ(QPointF(30, 20), canvas.HoverAt(30, 20));
   }
+}
+
+TEST(CanvasContext, IsNotCurrentWithoutAContextToMakeCurrent)
+{
+  // Displays use it while starting up and shutting down, when the canvas may
+  // not have a context yet, or there may be no canvas.
+  EXPECT_FALSE(mapviz::CanvasContext(nullptr).Current());
+  QOpenGLWidget never_shown;
+  EXPECT_FALSE(mapviz::CanvasContext(&never_shown).Current());
 }
 
 int main(int argc, char ** argv)

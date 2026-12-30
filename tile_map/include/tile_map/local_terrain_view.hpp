@@ -83,6 +83,10 @@ public:
   /// Draws the shading.  Needs the canvas's GL context.
   void Draw();
 
+  /// Frees the textures, which Draw() makes again.  Needs the canvas's GL
+  /// context.
+  void ReleaseTextures();
+
 private:
   using TileKey = std::tuple<int32_t, int64_t, int64_t>;
 

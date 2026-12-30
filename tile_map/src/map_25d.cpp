@@ -297,6 +297,15 @@ void Map25d::DrawRaised()
   renderer_.Draw(lean_);
 }
 
+void Map25d::ReleaseTextures()
+{
+  terrain_view_.RefreshTextures();
+  local_terrain_.ReleaseTextures();
+  renderer_.Release();
+  // Have DrawRaised() build and upload everything again.
+  started_revision_.reset();
+}
+
 void Map25d::StartBuild(
   const std::vector<const ProjectedBuilding *> & buildings,
   const std::vector<const ProjectedCrown *> & crowns)

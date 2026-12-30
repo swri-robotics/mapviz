@@ -61,7 +61,7 @@ public:
   ~MultiresImagePlugin() override;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -85,6 +85,9 @@ protected Q_SLOTS:
   void SetYOffset(double latitude_offset);
 
 private:
+  /// Closes the image and frees its textures.
+  void CloseImage();
+
   bool loaded_;
   double center_x_;
   double center_y_;

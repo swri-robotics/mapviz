@@ -59,6 +59,7 @@
 #include <optional>
 #include <utility>
 
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/lean_25d.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/mapviz_plugin.hpp>
@@ -592,7 +593,12 @@ void TileMapPlugin::ElevationSettingsChanged()
 
   const int index = std::clamp(elevation_source_combo_->currentIndex(), 0, 2);
   const ElevationSource source = ELEVATION_SOURCE_VALUES[index];
-  map_25d_.SetElevationSource(source, elevation_library_);
+  {
+    // This can load other terrain tiles, which can push some out of the
+    // texture cache.
+    const mapviz::CanvasContext context(canvas_);
+    map_25d_.SetElevationSource(source, elevation_library_);
+  }
   contours_.SetElevationSource(source, elevation_library_);
   last_height_ = 0;
   if (canvas_) {
@@ -986,6 +992,7 @@ void TileMapPlugin::SaveCustomSource()
 
 void TileMapPlugin::ResetTileCache()
 {
+  const mapviz::CanvasContext context(canvas_);
   tile_map_.ResetCache();
 }
 
@@ -1039,6 +1046,13 @@ bool TileMapPlugin::Initialize(QOpenGLWidget * canvas)
   SelectSource(CARTO_NAME);
 
   return true;
+}
+
+void TileMapPlugin::Shutdown()
+{
+  const mapviz::CanvasContext context(canvas_);
+  tile_map_.RefreshTextures();
+  map_25d_.ReleaseTextures();
 }
 
 void TileMapPlugin::Draw(double x, double y, double scale)
@@ -1532,7 +1546,11 @@ void TileMapPlugin::SaveConfig(YAML::Emitter & emitter, const std::string &)
 void TileMapPlugin::selectTileSource(const std::shared_ptr<TileSource> & tile_source)
 {
   last_height_ = 0;   // This will force us to recalculate our view
-  tile_map_.SetTileSource(tile_source);
+  {
+    // The old source's tiles can push others out of the texture cache.
+    const mapviz::CanvasContext context(canvas_);
+    tile_map_.SetTileSource(tile_source);
+  }
   QObject::connect(
     tile_source.get(), &TileSource::MaxZoomChanged,
     this, &TileMapPlugin::SourceMaxZoomChanged, Qt::UniqueConnection);

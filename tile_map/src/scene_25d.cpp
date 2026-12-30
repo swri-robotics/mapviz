@@ -576,6 +576,15 @@ void Renderer25d::Upload(Mesh25d mesh)
   built_ = true;
 }
 
+void Renderer25d::Release()
+{
+  texture_.reset();
+  texture_atlas_.reset();
+  buffer_.destroy();
+  vertex_count_ = 0;
+  built_ = false;
+}
+
 void Renderer25d::Draw(double lean)
 {
   if (!built_ || vertex_count_ == 0) {

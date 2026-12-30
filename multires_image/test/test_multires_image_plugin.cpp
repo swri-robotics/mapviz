@@ -36,6 +36,7 @@
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Transform.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include "tile_set_on_disk.hpp"
 
 namespace mapviz_plugins
 {
@@ -58,6 +59,16 @@ protected:
   {
     plugin_.transform_ = swri_transform_util::Transform(transform);
     plugin_.inverse_transform_ = swri_transform_util::Transform(transform.inverse());
+  }
+
+  bool IsOpen() const
+  {
+    return plugin_.loaded_ && plugin_.tile_set_ != nullptr && plugin_.tile_view_ != nullptr;
+  }
+
+  bool IsClosed() const
+  {
+    return !plugin_.loaded_ && plugin_.tile_set_ == nullptr && plugin_.tile_view_ == nullptr;
   }
 
   tf2::Vector3 ToTileSet(const tf2::Vector3 & point) const
@@ -100,6 +111,22 @@ TEST_F(MultiresImagePluginTest, UsesTheOffsetsShown)
 {
   // Too small to change what the widget shows, so it signals no change.
   EXPECT_DOUBLE_EQ(0.0, SaveAfterLoading("offset_x: 0.004")["offset_x"].as<double>());
+}
+
+TEST_F(MultiresImagePluginTest, ShutdownClosesTheImage)
+{
+  // Its textures were only freed when the display was destroyed, which is too
+  // late to make the canvas's OpenGL context current (#1242).
+  const multires_image::test::TileSetOnDisk image(300, 300);
+  const std::string config = "path: " + image.GeoFile();
+  SaveAfterLoading(config);
+  EXPECT_TRUE(IsOpen());
+
+  plugin_.Shutdown();
+  EXPECT_TRUE(IsClosed());
+
+  SaveAfterLoading(config);
+  EXPECT_TRUE(IsOpen());
 }
 
 int main(int argc, char ** argv)
