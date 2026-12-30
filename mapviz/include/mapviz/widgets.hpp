@@ -65,10 +65,20 @@ public:
   : QListWidget(parent) {}
   PluginConfigList() = default;
 
-  void UpdateIndices()
+  /// Moves @p item to the place given as in an add_mapviz_display request: 1
+  /// is first and 2 is second, -1 is last and -2 is second to last, and 0
+  /// leaves it where it is.  A place past either end is that end.
+  void SetDrawOrder(const QListWidgetItem * item, int draw_order)
   {
-    for (int i = 0; i < count(); i++) {
-      item(i)->setData(Qt::UserRole, QVariant((static_cast<float>(i))));
+    const int from = row(item);
+    if (from < 0 || draw_order == 0) {
+      return;
+    }
+    const int to = std::clamp(
+      draw_order > 0 ? draw_order - 1 : count() + draw_order, 0, count() - 1);
+    if (to != from) {
+      // The model takes the row to put it before, while it is still in place.
+      model()->moveRow(QModelIndex(), from, QModelIndex(), to > from ? to + 1 : to);
     }
   }
 
@@ -110,7 +120,6 @@ protected:
 #else
     MoveDraggedRows(DropRow(event->pos()));
 #endif
-    UpdateIndices();
 
     event->setDropAction(Qt::MoveAction);
     event->accept();
@@ -159,18 +168,6 @@ private:
       }
       row = index.row() + 1;
     }
-  }
-};
-
-class PluginConfigListItem : public QListWidgetItem
-{
-public:
-  explicit PluginConfigListItem(QListWidget * parent = nullptr)
-  : QListWidgetItem(parent) {}
-
-  bool operator<(const QListWidgetItem & other) const override
-  {
-    return data(Qt::UserRole).toFloat() < other.data(Qt::UserRole).toFloat();
   }
 };
 
