@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QImage>
+#include <QOpenGLWidget>
 #include <QPainter>
 #include <QString>
 #include <QTemporaryDir>
@@ -54,8 +55,12 @@ namespace
 {
 rclcpp::Node::SharedPtr g_node;
 
-/// A display that records its status, and looks up transforms in a buffer of
-/// its own.  Mapviz provides that through Initialize(), which also needs an
+/// Stands in for the map canvas, which displays ask to repaint.  It is never
+/// shown, so no OpenGL context is needed.
+std::unique_ptr<QOpenGLWidget> g_canvas;
+
+/// A display that records its status, with a canvas and a transform buffer of
+/// its own.  Mapviz provides those through Initialize(), which also needs an
 /// OpenGL context.
 template<typename PluginT>
 class WithStatus : public PluginT
@@ -64,6 +69,8 @@ public:
   WithStatus()
   {
     this->SetNode(*g_node);
+    // Qualified, because some plugins declare a canvas_ of their own.
+    this->mapviz::MapvizPlugin::canvas_ = g_canvas.get();
     this->tf_buf_ = std::make_shared<tf2_ros::Buffer>(g_node->get_clock());
     this->tf_manager_ =
       std::make_shared<swri_transform_util::TransformManager>(g_node, this->tf_buf_);
@@ -254,10 +261,12 @@ int main(int argc, char ** argv)
   QApplication app(argc, argv);
   rclcpp::init(argc, argv);
   g_node = std::make_shared<rclcpp::Node>("test_display_status");
+  g_canvas = std::make_unique<QOpenGLWidget>();
 
   testing::InitGoogleTest(&argc, argv);
   const int result = RUN_ALL_TESTS();
 
+  g_canvas.reset();
   g_node.reset();
   rclcpp::shutdown();
   return result;

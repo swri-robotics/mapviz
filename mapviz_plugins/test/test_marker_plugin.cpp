@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QChar>
 #include <QColor>
 #include <QImage>
 #include <QLabel>

@@ -47,6 +47,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QTransform>
+#include <QVariant>
 #include <QWidget>
 #include <Qt>
 #include <QtGlobal>
@@ -806,8 +807,9 @@ std::vector<tf2::Vector3> MarkerPlugin::EllipseOutline(
 
 void MarkerPlugin::Transform()
 {
-  // Of the markers shown, only the first without a transform is reported, or
-  // the status would switch between them on every frame.
+  // Only one missing transform of the markers shown is reported, or the status
+  // would switch between them on every frame.  The markers aren't in order, so
+  // take the first frame by name.
   std::string missing_frame;
   bool all_transformed = true;
   for (auto & markerIter : markers_) {
@@ -829,7 +831,9 @@ void MarkerPlugin::Transform()
       }
     } else {
       marker.transformed = false;
-      if (all_transformed && NamespaceVisible(markerIter.first.first)) {
+      if (NamespaceVisible(markerIter.first.first) &&
+        (all_transformed || marker.source_frame < missing_frame))
+      {
         missing_frame = marker.source_frame;
         all_transformed = false;
       }

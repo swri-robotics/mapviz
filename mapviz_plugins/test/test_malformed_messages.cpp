@@ -75,6 +75,7 @@
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include "ui_laserscan_config.h"  // NOLINT(build/include_subdir)
+#include "ui_occupancy_grid_config.h"  // NOLINT(build/include_subdir)
 #include "ui_path_config.h"  // NOLINT(build/include_subdir)
 #include "ui_pointcloud2_config.h"  // NOLINT(build/include_subdir)
 

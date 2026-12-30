@@ -57,7 +57,6 @@
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <mapviz_plugins/default_colors.hpp>
 #include "swri_transform_util/transform.h"
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <mapviz/color_button.hpp>
 #include <mapviz/status_label.hpp>
