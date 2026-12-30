@@ -36,6 +36,9 @@ tile_map's terrain shading and contour lines read it when it covers the view.
     # Convert your own elevation models (any GeoTIFF GDAL can read):
     make_elevation_set dem USGS_1M_14_x55y327.tif --output ~/.map_tiles --name swri_1m
 
+--bounds takes SOUTH WEST NORTH EAST in degrees.  If WEST is greater than EAST,
+the area crosses 180 degrees longitude.
+
 Needs GDAL's Python bindings (apt install python3-gdal) and numpy.
 """
 
@@ -179,6 +182,8 @@ METERS_PER_DEGREE = EARTH_CIRCUMFERENCE / 360.0
 UTM_BANDS = 'CDEFGHJKLMNPQRSTUVWX'
 # Longitude and latitude, with longitudes from 0 to 360 degrees.
 WGS84_PAST_180 = '+proj=longlat +datum=WGS84 +lon_wrap=180'
+# Web mercator, with 180 degrees longitude in the middle.
+MERCATOR_AROUND_180 = '+proj=webmerc +datum=WGS84 +lon_0=180'
 
 # Meters in one unit of height, by the names GDAL reports.
 HEIGHT_UNITS = {
@@ -232,11 +237,22 @@ def tile_row(latitude, zoom):
     return min(n - 1, max(0, int(math.floor(y))))
 
 
+def crosses_180(bounds):
+    """Whether a (south, west, north, east) box crosses 180 degrees longitude."""
+    _, west, _, east = bounds
+    return west > east
+
+
 def terrarium_tiles(bounds, zoom):
-    """Return the tiles covering (south, west, north, east): first and last column and row."""
+    """
+    Return the tiles covering (south, west, north, east): first and last column and row.
+
+    For an area that crosses 180 degrees, the columns go on past the last one of
+    the map.
+    """
     south, west, north, east = bounds
-    return (tile_column(west, zoom), tile_column(east, zoom),
-            tile_row(north, zoom), tile_row(south, zoom))
+    last_column = tile_column(east, zoom) + (2 ** zoom if crosses_180(bounds) else 0)
+    return tile_column(west, zoom), last_column, tile_row(north, zoom), tile_row(south, zoom)
 
 
 def download_tile(zoom, x, y, attempts=3):
@@ -268,7 +284,8 @@ def mosaic_terrarium(bounds, zoom, fetch=download_tile, workers=8, progress=None
     """
     Download the Terrarium tiles covering an area and join them.
 
-    Returns the heights and a GDAL geotransform in web mercator (EPSG:3857).
+    Returns the heights, and their GDAL geotransform and coordinate system: web
+    mercator, centered on 180 degrees longitude if the area crosses that.
     """
     x0, x1, y0, y1 = terrarium_tiles(bounds, zoom)
     columns = x1 - x0 + 1
@@ -277,7 +294,7 @@ def mosaic_terrarium(bounds, zoom, fetch=download_tile, workers=8, progress=None
 
     def get(tile):
         x, y = tile
-        return tile, decode(fetch(zoom, x, y))
+        return tile, decode(fetch(zoom, x % 2 ** zoom, y))
 
     tiles = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
@@ -289,9 +306,14 @@ def mosaic_terrarium(bounds, zoom, fetch=download_tile, workers=8, progress=None
                 progress(done, len(tiles))
 
     tile_meters = EARTH_CIRCUMFERENCE / 2 ** zoom
-    transform = (-MERCATOR_HALF_WIDTH + x0 * tile_meters, tile_meters / 256.0, 0.0,
+    west = x0 * tile_meters - MERCATOR_HALF_WIDTH
+    srs = 'EPSG:3857'
+    if crosses_180(bounds):
+        west -= MERCATOR_HALF_WIDTH
+        srs = MERCATOR_AROUND_180
+    transform = (west, tile_meters / 256.0, 0.0,
                  MERCATOR_HALF_WIDTH - y0 * tile_meters, 0.0, -tile_meters / 256.0)
-    return heights, transform
+    return heights, transform, srs
 
 
 def utm_zone(latitude, longitude):
@@ -340,8 +362,13 @@ def warp(source, srs, resolution=None, bounds=None):
         options['xRes'], options['yRes'] = resolution
     if bounds is not None:
         south, west, north, east = bounds
-        options['outputBounds'] = (west, south, east, north)
         options['outputBoundsSRS'] = 'EPSG:4326'
+        # For a utm set, GDAL takes bounds that cross 180 degrees as they are, and
+        # prints an error for longitudes past it.
+        if srs == WGS84_PAST_180:
+            options['outputBoundsSRS'] = srs
+            east = longitude_near(east, west)
+        options['outputBounds'] = (west, south, east, north)
     result = gdal.Warp('', source, options=gdal.WarpOptions(**options))
     if result is None:
         raise RuntimeError('GDAL could not reproject the elevation data')
@@ -488,7 +515,15 @@ def write_attribution(output, name, credit, sources, processing):
 def overlaps(bounds, areas):
     """Whether a (south, west, north, east) box overlaps any of `areas`."""
     south, west, north, east = bounds
-    return any(south <= area[2] and north >= area[0] and west <= area[3] and east >= area[1]
+
+    def longitudes_overlap(area):
+        # An area across 180 degrees goes from `west` to 180 and from -180 to `east`.
+        starts_in_time, ends_in_time = west <= area[3], east >= area[1]
+        if crosses_180(bounds):
+            return starts_in_time or ends_in_time
+        return starts_in_time and ends_in_time
+
+    return any(south <= area[2] and north >= area[0] and longitudes_overlap(area)
                for area in areas)
 
 
@@ -598,7 +633,8 @@ def center_of(bounds=None, datasets=()):
     """
     if bounds is not None:
         south, west, north, east = bounds
-        return 0.5 * (south + north), 0.5 * (west + east)
+        middle = 0.5 * (west + east) + (180.0 if crosses_180(bounds) else 0.0)
+        return 0.5 * (south + north), longitude_near(middle, 0.0)
     longitude, latitude = locate(datasets[0], [(0.5, 0.5)])[0]
     return latitude, longitude_near(longitude, 0.0)
 
@@ -672,7 +708,8 @@ def parse_args(argv):
 
     terrarium = sub.add_parser('terrarium', help='download AWS Terrain Tiles for an area')
     terrarium.add_argument('--bounds', type=float, nargs=4, required=True,
-                           metavar=('SOUTH', 'WEST', 'NORTH', 'EAST'))
+                           metavar=('SOUTH', 'WEST', 'NORTH', 'EAST'),
+                           help='area in degrees; crosses 180 if WEST is greater than EAST')
     terrarium.add_argument('--zoom', type=int, default=TERRARIUM_MAX_ZOOM,
                            help=f'tile level to download, up to {TERRARIUM_MAX_ZOOM}')
     terrarium.add_argument('--max-tiles', type=int, default=2500,
@@ -682,7 +719,9 @@ def parse_args(argv):
     dem = sub.add_parser('dem', help='convert elevation GeoTIFFs (or anything GDAL reads)')
     dem.add_argument('files', nargs='+')
     dem.add_argument('--bounds', type=float, nargs=4,
-                     metavar=('SOUTH', 'WEST', 'NORTH', 'EAST'), help='crop to this area')
+                     metavar=('SOUTH', 'WEST', 'NORTH', 'EAST'),
+                     help='crop to this area in degrees; crosses 180 if WEST is greater than '
+                          'EAST')
     dem.add_argument('--units', choices=('auto', 'm', 'ft', 'us-ft'), default='auto',
                      help='height unit of the files (default: what they say, else meters)')
     common(dem)
@@ -763,8 +802,10 @@ def bounds_problem(bounds):
         return 'longitudes must be from -180 to 180'
     if not south < north:
         return 'SOUTH must be less than NORTH'
-    if not west < east:
-        return 'WEST must be less than EAST (areas across 180 degrees are not supported)'
+    # Going the shortest way from WEST to EAST has to cross 180 degrees if WEST is
+    # greater.  Otherwise, they have most likely been swapped.
+    if not (west < east or 180.0 < west - east < 360.0):
+        return 'WEST must be less than EAST, unless the area crosses 180 degrees longitude'
     return None
 
 
@@ -800,19 +841,22 @@ def main(argv=None):
                 print(f'  {done}/{total}')
 
         try:
-            heights, transform = mosaic_terrarium(args.bounds, args.zoom, progress=progress)
+            heights, transform, source_srs = mosaic_terrarium(
+                args.bounds, args.zoom, progress=progress)
         except OSError as error:
             print(f"Can't download the tiles: {error}", file=sys.stderr)
             return 1
         source = gdal.GetDriverByName('MEM').Create(
             '', heights.shape[1], heights.shape[0], 1, gdal.GDT_Float32)
         source.SetGeoTransform(transform)
-        source.SetProjection('EPSG:3857')
+        source.SetProjection(source_srs)
         source.GetRasterBand(1).WriteArray(heights)
         latitude, longitude = center_of(args.bounds)
         meters = args.resolution or (
             EARTH_CIRCUMFERENCE * math.cos(math.radians(latitude)) / 2 ** (args.zoom + 8))
         srs, keys = target_projection(args.projection, latitude, longitude)
+        if args.projection == 'wgs84' and crosses_180(args.bounds):
+            srs = WGS84_PAST_180
         heights, transform = warp(
             source, srs, pixel_size(args.projection, meters, latitude), args.bounds)
         attribution = (terrarium_attribution(args.bounds, args.zoom)
@@ -832,8 +876,8 @@ def main(argv=None):
             scale = height_scale(datasets, args.units)
             latitude, longitude = center_of(args.bounds, datasets)
             srs, keys = target_projection(args.projection, latitude, longitude)
-            if (args.projection == 'wgs84' and args.bounds is None and
-                    fits_better_past_180(datasets)):
+            if args.projection == 'wgs84' and (
+                    crosses_180(args.bounds) if args.bounds else fits_better_past_180(datasets)):
                 srs = WGS84_PAST_180
         except ValueError as error:
             print(error, file=sys.stderr)
