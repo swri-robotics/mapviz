@@ -136,6 +136,9 @@ private:
   int win_resize_timer_;
 
   State getNextState(const QPointF & pt) const;
+
+  /// Gives the mouse its normal cursor back, if this changed it.
+  void restoreCursor();
 };  // class PlaceableWindowProxy
 }  // namespace mapviz_plugins
 #endif  // MAPVIZ_PLUGINS__PLACEABLE_WINDOW_PROXY_HPP_

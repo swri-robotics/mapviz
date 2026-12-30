@@ -34,6 +34,7 @@
 #include <QWidget>
 #include <Qt>
 
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -55,6 +56,12 @@ void SendMouse(QWidget & widget, QEvent::Type type, const QPointF & position)
   const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ?
     Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
   QMouseEvent event(type, position, position, button, buttons, Qt::NoModifier);
+  QApplication::sendEvent(&widget, &event);
+}
+
+void Send(QWidget & widget, QEvent::Type type)
+{
+  QEvent event(type);
   QApplication::sendEvent(&widget, &event);
 }
 
@@ -98,6 +105,57 @@ TEST_F(PlaceableWindowCursorTest, HoveringSetsTheCursorAndLeavingRestoresIt)
   EXPECT_NE(QApplication::overrideCursor(), nullptr);
   SendMouse(container_, QEvent::MouseMove, QPointF(10, 10));
   EXPECT_EQ(QApplication::overrideCursor(), nullptr);
+}
+
+TEST_F(PlaceableWindowCursorTest, LeavingTheCanvasRestoresTheCursor)
+{
+  // The canvas gets no mouse move outside the window when the mouse goes
+  // straight from there to another widget (#1230).
+  for (const QEvent::Type type : {QEvent::Leave, QEvent::Hide}) {
+    SCOPED_TRACE(type);
+    SendMouse(container_, QEvent::MouseMove, QPointF(150, 150));
+    ASSERT_NE(QApplication::overrideCursor(), nullptr);
+    Send(container_, type);
+    EXPECT_EQ(QApplication::overrideCursor(), nullptr);
+  }
+
+  // Only its own cursor is restored.
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  Send(container_, QEvent::Leave);
+  EXPECT_NE(QApplication::overrideCursor(), nullptr);
+}
+
+TEST_F(PlaceableWindowCursorTest, DraggingOffTheCanvasKeepsTheCursorUntilTheRelease)
+{
+  SendMouse(container_, QEvent::MouseMove, QPointF(150, 150));
+  SendMouse(container_, QEvent::MouseButtonPress, QPointF(150, 150));
+  Send(container_, QEvent::Leave);
+  EXPECT_NE(QApplication::overrideCursor(), nullptr);
+  SendMouse(container_, QEvent::MouseMove, QPointF(450, 150));
+  EXPECT_EQ(QRect(400, 100, 100, 100), proxy_->rect());
+  EXPECT_NE(QApplication::overrideCursor(), nullptr);
+  SendMouse(container_, QEvent::MouseButtonRelease, QPointF(450, 150));
+  EXPECT_EQ(QApplication::overrideCursor(), nullptr);
+}
+
+TEST_F(PlaceableWindowCursorTest, DraggingWithinTheCanvasKeepsTheCursorAfterTheRelease)
+{
+  SendMouse(container_, QEvent::MouseMove, QPointF(150, 150));
+  SendMouse(container_, QEvent::MouseButtonPress, QPointF(150, 150));
+  SendMouse(container_, QEvent::MouseMove, QPointF(160, 160));
+  SendMouse(container_, QEvent::MouseButtonRelease, QPointF(160, 160));
+  // The mouse is still over the window.
+  EXPECT_NE(QApplication::overrideCursor(), nullptr);
+}
+
+TEST_F(PlaceableWindowCursorTest, HidingTheCanvasMidDragEndsTheDrag)
+{
+  SendMouse(container_, QEvent::MouseMove, QPointF(150, 150));
+  SendMouse(container_, QEvent::MouseButtonPress, QPointF(150, 150));
+  Send(container_, QEvent::Hide);
+  EXPECT_EQ(QApplication::overrideCursor(), nullptr);
+  SendMouse(container_, QEvent::MouseMove, QPointF(300, 250));
+  EXPECT_EQ(QRect(100, 100, 100, 100), proxy_->rect());
 }
 
 TEST_F(PlaceableWindowCursorTest, RemovingTheWindowWhileHoveringRestoresTheCursor)

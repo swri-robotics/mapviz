@@ -61,9 +61,7 @@ PlaceableWindowProxy::~PlaceableWindowProxy()
   }
   // A display removed mid-drag, or with the mouse over its window, would
   // otherwise leave the cursor changed for the rest of the session.
-  if (has_cursor_) {
-    QApplication::restoreOverrideCursor();
-  }
+  restoreCursor();
 }
 
 void PlaceableWindowProxy::setContainer(QWidget * target)
@@ -109,11 +107,16 @@ void PlaceableWindowProxy::setVisible(bool visible)
 
   if (!visible_) {
     // The cursor is also set while merely hovering over the window.
-    if (has_cursor_) {
-      QApplication::restoreOverrideCursor();
-      has_cursor_ = false;
-    }
+    restoreCursor();
     state_ = INACTIVE;
+  }
+}
+
+void PlaceableWindowProxy::restoreCursor()
+{
+  if (has_cursor_) {
+    QApplication::restoreOverrideCursor();
+    has_cursor_ = false;
   }
 }
 
@@ -137,6 +140,17 @@ bool PlaceableWindowProxy::eventFilter(QObject *, QEvent * event)
       return handleMouseMove(dynamic_cast<QMouseEvent *>(event));
     case QEvent::Resize:
       return handleResize(dynamic_cast<QResizeEvent *>(event));
+    case QEvent::Leave:
+      // No mouse move outside the window follows.  A drag goes on past the
+      // edge of the canvas, though, until the button is released.
+      if (state_ == INACTIVE) {
+        restoreCursor();
+      }
+      return false;
+    case QEvent::Hide:
+      restoreCursor();
+      state_ = INACTIVE;
+      return false;
     default:
       return false;
   }
@@ -185,6 +199,10 @@ bool PlaceableWindowProxy::handleMouseRelease(QMouseEvent * event)
 
   if (event->button() == Qt::LeftButton) {
     state_ = INACTIVE;
+    // The mouse may have left the canvas during the drag.
+    if (!target_->rect().contains(mapviz::MouseEventPosition(event).toPoint())) {
+      restoreCursor();
+    }
     return true;
   }
 
@@ -200,10 +218,7 @@ bool PlaceableWindowProxy::handleMouseMove(QMouseEvent * event)
   if (state_ == INACTIVE) {
     const QPointF mouse_position = mapviz::MouseEventPosition(event);
     if (!rect_.contains(mouse_position)) {
-      if (has_cursor_) {
-        QApplication::restoreOverrideCursor();
-        has_cursor_ = false;
-      }
+      restoreCursor();
       return false;
     }
 
