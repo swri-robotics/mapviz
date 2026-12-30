@@ -63,6 +63,9 @@ namespace
 {
 /// Marks the logo request, so ReplyFinished() can tell it from the metadata.
 const char LOGO_REQUEST[] = "logo";
+/// The value of BingSource::generation_ when a request was made.
+constexpr auto GENERATION_ATTRIBUTE =
+  static_cast<QNetworkRequest::Attribute>(QNetworkRequest::User + 1);
 }  // namespace
 
 BingSource::BingSource(const QString & name)
@@ -143,19 +146,23 @@ void BingSource::SetApiKey(const QString & api_key)
     api_key_ = trimmed;
     TileUrlsChanged();
   }
+  // Changing the API key will result in the tile URL changing; go ahead
+  // and blank it out so we don't make requests using the old one, or with no
+  // key at all.  Replies still on their way are for the old one too.
+  ++generation_;
+  tile_url_ = "";
+  subdomains_.clear();
+  providers_.clear();
+  logo_ = QImage();
+  // Until the new metadata arrives there is no tile URL to make tiles
+  // from, and tiles made without one would be kept.
+  is_ready_ = false;
   if (!api_key_.isEmpty()) {
     QString url(base_url_);
     url.replace(QString::fromStdString("{api_key}"), api_key_);
-    // Changing the API key will result in the tile URL changing; go ahead
-    // and blank it out so we don't make requests using the old one.
-    tile_url_ = "";
-    subdomains_.clear();
-    providers_.clear();
-    logo_ = QImage();
-    // Until the new metadata arrives there is no tile URL to make tiles
-    // from, and tiles made without one would be kept.
-    is_ready_ = false;
-    network_manager_.get(QNetworkRequest(QUrl(url)));
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(GENERATION_ATTRIBUTE, generation_);
+    network_manager_.get(request);
   }
 }
 
@@ -180,6 +187,10 @@ QString BingSource::GenerateQuadKey(int32_t level, int64_t x, int64_t y) const
 void BingSource::ReplyFinished(QNetworkReply * reply)
 {
   reply->deleteLater();
+
+  if (reply->request().attribute(GENERATION_ATTRIBUTE).toInt() != generation_) {
+    return;
+  }
 
   if (reply->request().attribute(QNetworkRequest::User).toString() == LOGO_REQUEST) {
     QImage logo;
@@ -292,6 +303,7 @@ void BingSource::HandleMetadata(const QByteArray & reply)
     if (!logo_uri.empty()) {
       QNetworkRequest request{QUrl(QString::fromStdString(logo_uri))};
       request.setAttribute(QNetworkRequest::User, QString(LOGO_REQUEST));
+      request.setAttribute(GENERATION_ATTRIBUTE, generation_);
       network_manager_.get(request);
     }
 

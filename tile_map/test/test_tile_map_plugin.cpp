@@ -446,6 +446,19 @@ TEST(TileMapSources, CartoStopsAtTheDeepestServedLevel)
   EXPECT_EQ(18, plugin.CurrentMaxZoom());
 }
 
+TEST(TileMapStatus, AsksForABingKey)
+{
+  // Without one the map is blank, which isn't "OK".
+  TestTileMapPlugin plugin;
+  plugin.SetNode(*g_node);
+  auto * status = plugin.GetConfigWidget(nullptr)->findChild<QLabel *>(QString("status"));
+  ASSERT_NE(nullptr, status);
+  plugin.LoadConfigPlugin(YAML::Load("source: Bing Maps (terrain)"), "");
+  EXPECT_EQ("Enter a Bing API key and click Save", status->text().toStdString());
+  plugin.LoadConfigPlugin(YAML::Load("source: Carto"), "");
+  EXPECT_EQ("OK", status->text().toStdString());
+}
+
 TEST(TileMapStatus, DoesNotShowApiKeys)
 {
   // Status messages are logged too, and end up in screenshots and bug reports.
