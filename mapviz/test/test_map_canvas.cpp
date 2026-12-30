@@ -44,6 +44,7 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/canvas_context.hpp>
 #include <mapviz/map_canvas.hpp>
+#include <mapviz/mapviz_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.hpp>
 
@@ -99,6 +100,31 @@ public:
     QObject::disconnect(connection);
     return shown;
   }
+};
+
+/// A display that doesn't keep the canvas itself.
+class TestPlugin : public mapviz::MapvizPlugin
+{
+public:
+  using MapvizPlugin::Initialize;
+
+  bool Initialize(QOpenGLWidget *) override
+  {
+    canvas_when_initialized = canvas_;
+    return true;
+  }
+  void Shutdown() override {}
+  void PrintError(const std::string &) override {}
+  void PrintInfo(const std::string &) override {}
+  void PrintWarning(const std::string &) override {}
+
+  QOpenGLWidget * canvas_when_initialized = nullptr;
+
+protected:
+  void Draw(double, double, double) override {}
+  void Transform() override {}
+  void LoadConfig(const YAML::Node &, const std::string &) override {}
+  void SaveConfig(YAML::Emitter &, const std::string &) override {}
 };
 }  // namespace
 
@@ -164,6 +190,16 @@ TEST(MapCanvas, ShowsTheMousePositionAfterTheTargetFrameIsGone)
     canvas.UpdateTargetTransform();
     EXPECT_EQ(QPointF(30, 20), canvas.HoverAt(30, 20));
   }
+}
+
+TEST(MapvizPlugin, GetsTheCanvasBeforeItIsInitialized)
+{
+  // Displays had to keep it themselves.  Five didn't, and drew their lines and
+  // points too thin on HiDPI screens, whose scale is the canvas's (#1332).
+  TestCanvas canvas;
+  TestPlugin plugin;
+  EXPECT_TRUE(plugin.Initialize(nullptr, nullptr, nullptr, &canvas));
+  EXPECT_EQ(&canvas, plugin.canvas_when_initialized);
 }
 
 TEST(CanvasContext, IsNotCurrentWithoutAContextToMakeCurrent)
