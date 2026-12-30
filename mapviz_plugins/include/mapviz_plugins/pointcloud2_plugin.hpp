@@ -145,7 +145,6 @@ private:
   // function pointer) so it cannot touch plugin state.  Returns an empty
   // (feature-less) Scan for malformed clouds.
   static Scan DecodeScan(const sensor_msgs::msg::PointCloud2::ConstSharedPtr & msg);
-  static float PointFeature(const uint8_t *, const FieldInfo &);
   // Runs on the GUI thread via Subscribe(); owns scans_ and everything
   // configuration-dependent.
   void handleScan(std::shared_ptr<mapviz_plugins::PointCloud2Plugin::Scan> scan);

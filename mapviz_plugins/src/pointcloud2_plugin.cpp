@@ -55,6 +55,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -83,15 +84,54 @@ namespace mapviz_plugins
 {
 namespace
 {
-/// The value of type @p T stored at @p data.  A PointCloud2 may put a field
-/// at any offset, so @p data need not be aligned for @p T, and reading it
-/// through a T pointer would be undefined behavior.
+/// The value of type @p T stored at @p data, with its bytes in the opposite
+/// order from this computer's if @p swap_bytes is true.  A PointCloud2 may put
+/// a field at any offset, so @p data need not be aligned for @p T, and reading
+/// it through a T pointer would be undefined behavior.
 template<typename T>
-T ReadField(const uint8_t * data)
+T ReadField(const uint8_t * data, bool swap_bytes)
 {
+  uint8_t bytes[sizeof(T)];
+  if (swap_bytes) {
+    std::reverse_copy(data, data + sizeof(T), bytes);
+  } else {
+    std::copy(data, data + sizeof(T), bytes);
+  }
   T value;
-  std::memcpy(&value, data, sizeof(T));
+  std::memcpy(&value, bytes, sizeof(T));
   return value;
+}
+
+/// The value of the field of PointField type @p datatype stored at @p data, as
+/// a @p Number, or 0 if the type is unknown.
+///
+/// A float read as a float keeps its exact bits.  Packed colors are stored as
+/// floats and can look like NaNs, which converting to double and back changes.
+template<typename Number>
+Number ReadNumber(const uint8_t * data, uint8_t datatype, bool swap_bytes)
+{
+  using sensor_msgs::msg::PointField;
+  switch (datatype) {
+    case PointField::INT8:
+      return static_cast<Number>(ReadField<int8_t>(data, swap_bytes));
+    case PointField::UINT8:
+      return static_cast<Number>(ReadField<uint8_t>(data, swap_bytes));
+    case PointField::INT16:
+      return static_cast<Number>(ReadField<int16_t>(data, swap_bytes));
+    case PointField::UINT16:
+      return static_cast<Number>(ReadField<uint16_t>(data, swap_bytes));
+    case PointField::INT32:
+      return static_cast<Number>(ReadField<int32_t>(data, swap_bytes));
+    case PointField::UINT32:
+      return static_cast<Number>(ReadField<uint32_t>(data, swap_bytes));
+    case PointField::FLOAT32:
+      return static_cast<Number>(ReadField<float>(data, swap_bytes));
+    case PointField::FLOAT64:
+      return static_cast<Number>(ReadField<double>(data, swap_bytes));
+    default:
+      // DecodeScan() warns about the field once, not for each point.
+      return 0;
+  }
 }
 }  // namespace
 
@@ -393,7 +433,7 @@ inline int32_t findChannelIndex(
   return -1;
 }
 
-/// How many bytes PointFeature() reads for a field of @p datatype.
+/// How many bytes ReadNumber() reads for a field of @p datatype.
 inline uint32_t fieldSize(uint8_t datatype)
 {
   switch (datatype) {
@@ -523,15 +563,18 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
   }
 
   // Every field has to fit inside a point, or reading it from the last point
-  // runs past the end of the data.  The coordinates are always read as floats.
-  for (size_t i = 0; i < msg->fields.size(); i++) {
-    const bool coordinate =
-      static_cast<int32_t>(i) == xi || static_cast<int32_t>(i) == yi ||
-      static_cast<int32_t>(i) == zi;
-    const uint64_t size = coordinate ?
-      std::max<uint32_t>(fieldSize(msg->fields[i].datatype), sizeof(float)) :
-      fieldSize(msg->fields[i].datatype);
-    if (msg->fields[i].offset + size > msg->point_step) {
+  // runs past the end of the data.
+  for (const auto & field : msg->fields) {
+    const uint64_t size = fieldSize(field.datatype);
+    if (field.offset + size > msg->point_step) {
+      return scan;
+    }
+  }
+
+  // Without knowing the type of a coordinate, there is nowhere to draw the
+  // points.
+  for (const int32_t i : {xi, yi, zi}) {
+    if (fieldSize(msg->fields[i].datatype) == 0) {
       return scan;
     }
   }
@@ -559,13 +602,26 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
     scan.new_features.insert(std::pair<std::string, FieldInfo>(field.name, input));
   }
 
-  if (!msg->data.empty()) {
-    const uint8_t * ptr = &msg->data.front();
-    const uint32_t point_step = msg->point_step;
-    const uint32_t xoff = msg->fields[xi].offset;
-    const uint32_t yoff = msg->fields[yi].offset;
-    const uint32_t zoff = msg->fields[zi].offset;
-    const size_t num_points = msg->data.size() / point_step;
+  if (!msg->data.empty() && msg->width > 0) {
+    const auto & x_field = msg->fields[xi];
+    const auto & y_field = msg->fields[yi];
+    const auto & z_field = msg->fields[zi];
+    const bool swap_bytes = msg->is_bigendian != (Q_BYTE_ORDER == Q_BIG_ENDIAN);
+
+    // Rows can have padding after their last point.  Some publishers don't set
+    // row_step, so rows that would overlap are taken to have no padding.
+    const uint64_t width = msg->width;
+    const uint64_t point_step = msg->point_step;
+    const uint64_t row_step = std::max<uint64_t>(msg->row_step, width * point_step);
+
+    // Only the points that are really in the data are read, whatever size the
+    // cloud claims to have.
+    const uint64_t full_rows = std::min<uint64_t>(msg->height, msg->data.size() / row_step);
+    uint64_t num_points = full_rows * width;
+    if (full_rows < msg->height) {
+      num_points += std::min(width, msg->data.size() % row_step / point_step);
+    }
+
     const size_t num_features = scan.new_features.size();
     scan.points.resize(num_points);
 
@@ -575,18 +631,21 @@ PointCloud2Plugin::Scan PointCloud2Plugin::DecodeScan(
       field_infos.push_back(new_feature.second);
     }
 
-    for (size_t i = 0; i < num_points; i++, ptr += point_step) {
-      float x = ReadField<float>(ptr + xoff);
-      float y = ReadField<float>(ptr + yoff);
-      float z = ReadField<float>(ptr + zoff);
+    for (uint64_t i = 0; i < num_points; i++) {
+      const uint8_t * ptr = msg->data.data() + i / width * row_step + i % width * point_step;
 
       StampedPoint & point = scan.points[i];
-      point.point = tf2::Vector3(x, y, z);
+      point.point = tf2::Vector3(
+        ReadNumber<double>(ptr + x_field.offset, x_field.datatype, swap_bytes),
+        ReadNumber<double>(ptr + y_field.offset, y_field.datatype, swap_bytes),
+        ReadNumber<double>(ptr + z_field.offset, z_field.datatype, swap_bytes));
 
       point.features.resize(num_features);
 
       for (size_t count = 0; count < field_infos.size(); count++) {
-        point.features[count] = PointFeature(ptr, field_infos[count]);
+        const FieldInfo & field = field_infos[count];
+        point.features[count] =
+          ReadNumber<float>(ptr + field.offset, field.datatype, swap_bytes);
       }
     }
   }
@@ -665,33 +724,6 @@ void PointCloud2Plugin::TransformScan(
     scan.gl_point.push_back(transformed_point.getY());
   }
   scan.transformed = true;
-}
-
-float PointCloud2Plugin::PointFeature(const uint8_t * data, const FieldInfo & feature_info)
-{
-  // Static: runs on the ROS spin thread as part of DecodeScan(); must not
-  // touch plugin state.
-  switch (feature_info.datatype) {
-    case 1:
-      return ReadField<int8_t>(data + feature_info.offset);
-    case 2:
-      return *(data + feature_info.offset);
-    case 3:
-      return ReadField<int16_t>(data + feature_info.offset);
-    case 4:
-      return ReadField<uint16_t>(data + feature_info.offset);
-    case 5:
-      return ReadField<int32_t>(data + feature_info.offset);
-    case 6:
-      return ReadField<uint32_t>(data + feature_info.offset);
-    case 7:
-      return ReadField<float>(data + feature_info.offset);
-    case 8:
-      return static_cast<float>(ReadField<double>(data + feature_info.offset));
-    default:
-      // DecodeScan() warns about the field once, not for each point.
-      return 0.0;
-  }
 }
 
 void PointCloud2Plugin::PrintError(const std::string & message)
