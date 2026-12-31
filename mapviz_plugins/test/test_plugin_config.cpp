@@ -29,11 +29,15 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QChar>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFont>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QList>
 #include <QLocale>
 #include <QMetaObject>
@@ -1418,6 +1422,52 @@ TEST(OccupancyGridTopics, UpdatesUseTheDisplaysQos)
   // (#1018).
   plugin.LoadConfigPlugin(YAML::Load("update: true\n"), "");
   EXPECT_TRUE(SubscribedWith(updates, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT));
+}
+
+TEST(OccupancyGridTopics, SubscribesToATypedTopicOnceItIsFinished)
+{
+  const std::string first = "/test_occupancy_grid_topics/typed_map";
+  const std::string partial = "/test_occupancy_grid_topics/atyped_map";
+  const std::string second = "/test_occupancy_grid_topics/abtyped_map";
+
+  mapviz_plugins::OccupancyGridPlugin plugin;
+  plugin.SetNode(*g_node);
+  LoadTopic(plugin, "topic", first);
+  EXPECT_TRUE(HasSubscribers(first));
+
+  auto * field = plugin.GetConfigWidget(nullptr)->findChild<QLineEdit *>(QString("topic_grid"));
+  ASSERT_NE(nullptr, field);
+  const auto press = [field](Qt::Key key, const QString & text) {
+      QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, text);
+      QCoreApplication::sendEvent(field, &event);
+    };
+
+  // Each letter used to subscribe to the name so far, and to move the cursor
+  // to the end, so the next letter landed there (#1261).
+  field->setCursorPosition(static_cast<int>(first.find("typed")));
+  press(Qt::Key_A, "a");
+  EXPECT_EQ(partial, field->text().toStdString());
+
+  // Turning on updates before the name is finished doesn't subscribe to it
+  // either.
+  auto * updates =
+    plugin.GetConfigWidget(nullptr)->findChild<QCheckBox *>(QString("checkbox_update"));
+  ASSERT_NE(nullptr, updates);
+  updates->setChecked(true);
+  EXPECT_TRUE(HasSubscribers(first + "_updates"));
+  EXPECT_TRUE(HasNoSubscribers(partial + "_updates"));
+
+  press(Qt::Key_B, "b");
+  EXPECT_EQ(second, field->text().toStdString());
+  EXPECT_TRUE(HasSubscribers(first));
+  EXPECT_TRUE(HasNoSubscribers(partial));
+  EXPECT_TRUE(HasNoSubscribers(second));
+
+  press(Qt::Key_Return, "\r");
+  EXPECT_TRUE(HasSubscribers(second));
+  EXPECT_TRUE(HasSubscribers(second + "_updates"));
+  EXPECT_TRUE(HasNoSubscribers(first));
+  EXPECT_TRUE(HasNoSubscribers(first + "_updates"));
 }
 
 TEST(OccupancyGridTopics, DoesNotSubscribeToUpdatesWithoutAGridTopic)

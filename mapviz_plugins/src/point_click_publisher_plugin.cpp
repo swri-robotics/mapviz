@@ -71,8 +71,8 @@ PointClickPublisherPlugin::PointClickPublisherPlugin()
     &click_filter_, SIGNAL(pointClicked(const QPointF&)),
     this, SLOT(pointClicked(const QPointF&)));
   connect(
-    ui_.topic, SIGNAL(textEdited(const QString&)),
-    this, SLOT(topicChanged(const QString&)));
+    ui_.topic, SIGNAL(editingFinished()),
+    this, SLOT(topicEdited()));
 
   frame_timer_.start(1000);
   connect(&frame_timer_, SIGNAL(timeout()), this, SLOT(updateFrames()));
@@ -103,7 +103,7 @@ void PointClickPublisherPlugin::LoadConfig(const YAML::Node & node, const std::s
 {
   if (const auto topic = ReadSetting<std::string>(node, "topic")) {
     ui_.topic->setText(QString::fromStdString(*topic));
-    topicChanged(ui_.topic->text());
+    topicEdited();
   }
 
   if (const auto output_frame = ReadSetting<std::string>(node, "output_frame")) {
@@ -202,8 +202,20 @@ void PointClickPublisherPlugin::PrintWarning(const std::string & message)
   PrintWarningHelper(ui_.status, message);
 }
 
+void PointClickPublisherPlugin::topicEdited()
+{
+  const QString topic = ui_.topic->text().trimmed();
+  ui_.topic->setText(topic);
+  // The field also says it was edited when it only loses the focus.
+  if (topic != topic_) {
+    topicChanged(topic);
+  }
+}
+
 void PointClickPublisherPlugin::topicChanged(const QString & topic)
 {
+  topic_ = topic;
+
   std::stringstream ss;
   ss << "Publishing points to topic: " << topic.toStdString().c_str();
   PrintInfo(ss.str());

@@ -83,10 +83,13 @@ protected:
 
 protected Q_SLOTS:
   void pointClicked(const QPointF & point);
-  void topicChanged(const QString & topic);
+  void topicEdited();
   void updateFrames();
 
 private:
+  /// Publishes to @p topic from now on, or to nothing if it's empty.
+  void topicChanged(const QString & topic);
+
   /// The frame list is filled from a timer, so the unit tests use a friend
   /// that can call updateFrames() directly and read back the list.
   friend class PointClickPublisherPluginTest;
@@ -98,6 +101,9 @@ private:
   mapviz::MapCanvas * canvas_;
 
   QTimer frame_timer_;
+  /// The topic last given to topicChanged().  The field may already have
+  /// another, which isn't used until its edit is finished.
+  QString topic_;
   rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr point_publisher_;
 };
 }   // namespace mapviz_plugins

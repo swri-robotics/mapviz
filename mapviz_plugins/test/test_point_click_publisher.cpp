@@ -30,8 +30,15 @@
 #include <QAbstractItemModel>
 #include <QApplication>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QFocusEvent>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
 #include <QObject>
 #include <QString>
+#include <Qt>
 
 #include <algorithm>
 #include <memory>
@@ -86,6 +93,38 @@ protected:
   }
 
   void UpdateFrames() {plugin_.updateFrames();}
+
+  void LoadTopic(const std::string & topic)
+  {
+    YAML::Node config;
+    config["topic"] = topic;
+    plugin_.LoadConfig(config, "");
+  }
+
+  /// Presses a key in the topic field, as typing does.
+  void PressInTopicField(Qt::Key key, const QString & text)
+  {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QCoreApplication::sendEvent(TopicField(), &event);
+  }
+
+  void LeaveTopicField()
+  {
+    QFocusEvent event(QEvent::FocusOut, Qt::MouseFocusReason);
+    QCoreApplication::sendEvent(TopicField(), &event);
+  }
+
+  QLineEdit * TopicField() {return plugin_.ui_.topic;}
+
+  rclcpp::PublisherBase::SharedPtr Publisher() {return plugin_.point_publisher_;}
+
+  /// The topic points are published to, or "" without one.
+  std::string PublishedTopic()
+  {
+    return Publisher() ? Publisher()->get_topic_name() : "";
+  }
+
+  std::string Status() {return plugin_.ui_.status->text().toStdString();}
 
   QComboBox * OutputFrame() {return plugin_.ui_.outputframe;}
 
@@ -193,6 +232,49 @@ TEST_F(PointClickPublisherPluginTest, IgnoresAnEmptyFrame)
   ChooseOutputFrame("");
   EXPECT_EQ("odom", OutputFrame()->currentText());
   EXPECT_EQ(std::vector<std::string>({"odom"}), Items());
+}
+
+TEST_F(PointClickPublisherPluginTest, PublishesToATypedTopicOnceItIsFinished)
+{
+  // Each letter used to create a publisher (#1261).
+  LoadTopic("/clicked");
+  ASSERT_EQ("/clicked", PublishedTopic());
+  PressInTopicField(Qt::Key_Slash, "/");
+  PressInTopicField(Qt::Key_A, "a");
+  EXPECT_EQ("/clicked/a", TopicField()->text());
+  EXPECT_EQ("/clicked", PublishedTopic());
+
+  PressInTopicField(Qt::Key_Return, "\r");
+  EXPECT_EQ("/clicked/a", PublishedTopic());
+
+  // Clicking elsewhere, such as on the map, finishes an edit too.
+  PressInTopicField(Qt::Key_B, "b");
+  PressInTopicField(Qt::Key_Space, " ");
+  LeaveTopicField();
+  EXPECT_EQ("/clicked/ab", PublishedTopic());
+  EXPECT_EQ("/clicked/ab", TopicField()->text());
+}
+
+TEST_F(PointClickPublisherPluginTest, KeepsItsPublisherWhenTheTopicIsNotChanged)
+{
+  LoadTopic("/clicked");
+  const auto publisher = Publisher();
+  ASSERT_TRUE(publisher);
+  plugin_.PrintInfo("Point in map: 1,2");
+
+  LeaveTopicField();
+  PressInTopicField(Qt::Key_Return, "\r");
+
+  EXPECT_EQ(publisher, Publisher());
+  EXPECT_EQ("Point in map: 1,2", Status());
+}
+
+TEST_F(PointClickPublisherPluginTest, StopsPublishingWhenTheTopicIsCleared)
+{
+  LoadTopic("/clicked");
+  TopicField()->clear();
+  PressInTopicField(Qt::Key_Return, "\r");
+  EXPECT_FALSE(Publisher());
 }
 
 int main(int argc, char ** argv)
