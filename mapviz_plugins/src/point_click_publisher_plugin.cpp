@@ -30,6 +30,7 @@
 
 #include <QComboBox>
 #include <QLineEdit>
+#include <QList>
 #include <QOpenGLWidget>
 #include <QString>
 #include <QStringList>
@@ -106,7 +107,14 @@ void PointClickPublisherPlugin::LoadConfig(const YAML::Node & node, const std::s
   }
 
   if (const auto output_frame = ReadSetting<std::string>(node, "output_frame")) {
-    ui_.outputframe->addItem(QString::fromStdString(*output_frame));
+    // Saved empty if there were no frames to choose from.
+    if (!output_frame->empty()) {
+      const QString frame = QString::fromStdString(*output_frame);
+      if (ui_.outputframe->findText(frame) < 0) {
+        ui_.outputframe->addItem(frame);
+      }
+      ui_.outputframe->setCurrentIndex(ui_.outputframe->findText(frame));
+    }
   }
 }
 

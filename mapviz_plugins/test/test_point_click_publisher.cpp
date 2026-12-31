@@ -163,6 +163,38 @@ TEST_F(PointClickPublisherPluginTest, AddsNewFramesAndKeepsTheChoice)
   EXPECT_EQ("odom", OutputFrame()->currentText());
 }
 
+TEST_F(PointClickPublisherPluginTest, SelectsAFrameLoadedLater)
+{
+  // As when add_mapviz_display updates a display.  The frame was added to the
+  // list, a second time if it was there, but not selected (#1260).
+  ChooseOutputFrame("odom");
+  UpdateFrames();
+
+  ChooseOutputFrame("base_link");
+  EXPECT_EQ("base_link", OutputFrame()->currentText());
+  EXPECT_EQ(std::vector<std::string>({"base_link", "map", "odom"}), SortedItems());
+
+  ChooseOutputFrame("not_in_tf");
+  EXPECT_EQ("not_in_tf", OutputFrame()->currentText());
+
+  UpdateFrames();
+  EXPECT_EQ("not_in_tf", OutputFrame()->currentText());
+  EXPECT_EQ(
+    std::vector<std::string>({"base_link", "map", "not_in_tf", "odom"}), SortedItems());
+}
+
+TEST_F(PointClickPublisherPluginTest, IgnoresAnEmptyFrame)
+{
+  // Saved by a display that had no frames to choose from yet.
+  ChooseOutputFrame("");
+  EXPECT_EQ(0, OutputFrame()->count());
+
+  ChooseOutputFrame("odom");
+  ChooseOutputFrame("");
+  EXPECT_EQ("odom", OutputFrame()->currentText());
+  EXPECT_EQ(std::vector<std::string>({"odom"}), Items());
+}
+
 int main(int argc, char ** argv)
 {
   // The plugins build QWidget based config panels in their constructors, so a
