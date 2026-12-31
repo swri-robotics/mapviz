@@ -418,6 +418,7 @@ INSTANTIATE_TEST_SUITE_P(
           "color: '#123456'\n",
           "poscolor: '#654321'\n",
           "draw_style: points\n",
+          "icon_size: 17\n",
           Qos("route"),
           Qos("position"));
       }),

@@ -400,6 +400,9 @@ void RoutePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   if (const auto poscolor = ReadSetting<std::string>(node, "poscolor")) {
     ui_.positioncolor->setColor(QColor(poscolor->c_str()));
   }
+  if (const auto icon_size = ReadSetting<int>(node, "icon_size")) {
+    ui_.iconsize->setValue(*icon_size);
+  }
 
   if (const auto draw_style = ReadSetting<std::string>(node, "draw_style")) {
     if (*draw_style == "lines") {
@@ -428,6 +431,8 @@ void RoutePlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path
 
   std::string pos_color = ui_.positioncolor->color().name().toStdString();
   emitter << YAML::Key << "poscolor" << YAML::Value << pos_color;
+
+  emitter << YAML::Key << "icon_size" << YAML::Value << ui_.iconsize->value();
 
   std::string draw_style = ui_.drawstyle->currentText().toStdString();
   emitter << YAML::Key << "draw_style" << YAML::Value << draw_style;
