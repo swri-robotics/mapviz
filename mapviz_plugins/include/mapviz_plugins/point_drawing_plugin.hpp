@@ -36,6 +36,7 @@
 #include <QString>
 
 // C++ standard libraries
+#include <array>
 #include <deque>
 #include <string>
 #include <vector>
@@ -68,6 +69,10 @@ public:
     bool transformed{false};
     rclcpp::Time stamp;
 
+    /// The covariance of x and y: xx, xy, yx and yy.  All zeros if unknown.
+    std::array<double, 4> covariance{};
+    /// The outline drawn for the covariance.  Empty until covariances are
+    /// shown, and if there is no valid one.
     std::vector<tf2::Vector3> cov_points;
     std::vector<tf2::Vector3> transformed_cov_points;
   };
@@ -105,6 +110,9 @@ public:
   /// hue kept in the 0 to 359 range QColor::setHsv() accepts.
   static QColor LapColor(const QColor & base, int lap);
   virtual void DrawCovariance();
+  /// The ellipse three standard deviations around @p point, or nothing if its
+  /// covariance is unknown, invalid or huge.
+  static std::vector<tf2::Vector3> CovarianceOutline(const StampedPoint & point);
 
 protected Q_SLOTS:
   virtual void BufferSizeChanged(int value);

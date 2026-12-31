@@ -27,21 +27,30 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <deque>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include <mapviz_plugins/odometry_plugin.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 #include <mapviz_plugins/pose_plugin.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include "swri_transform_util/transform_manager.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tf2_ros/buffer.hpp>
+#include "yaml-cpp/yaml.h"
+#include "ui_odometry_config.h"  // NOLINT(build/include_subdir)
 
 namespace
 {
@@ -227,6 +236,148 @@ TEST(PointDrawingLaps, LapColorsStayValid)
   const QColor gray = mapviz_plugins::PointDrawingPlugin::LapColor(QColor(128, 128, 128), 3);
   EXPECT_TRUE(gray.isValid());
   EXPECT_EQ(0, gray.saturation());
+}
+
+namespace mapviz_plugins
+{
+class OdometryPluginTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    const auto node = std::make_shared<rclcpp::Node>("test_odometry_plugin");
+    plugin_.SetNode(*node);
+    plugin_.tf_buf_ = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    plugin_.tf_manager_ =
+      std::make_shared<swri_transform_util::TransformManager>(node, plugin_.tf_buf_);
+    plugin_.SetTargetFrame("map");
+  }
+
+  /// The first three rows and columns of a pose's covariance.
+  using Covariance = std::array<double, 9>;
+
+  void Receive(double x, double y, const Covariance & covariance)
+  {
+    auto odometry = std::make_shared<nav_msgs::msg::Odometry>();
+    odometry->header.frame_id = "map";
+    odometry->pose.pose.position.x = x;
+    odometry->pose.pose.position.y = y;
+    odometry->pose.pose.position.z = 7.0;
+    for (size_t row = 0; row < 3; row++) {
+      for (size_t col = 0; col < 3; col++) {
+        odometry->pose.covariance[6 * row + col] = covariance[3 * row + col];
+      }
+    }
+    plugin_.handleOdometry(odometry);
+  }
+
+  void ShowCovariance(bool show) {plugin_.ui_.show_covariance->setChecked(show);}
+
+  /// The covariance outline of the @p i th buffered point, placed on the map as
+  /// is done before each frame drawn.
+  std::vector<tf2::Vector3> Outline(size_t i = 0)
+  {
+    plugin_.Transform();
+    return plugin_.points().at(i).transformed_cov_points;
+  }
+
+  /// Checks that @p outline reaches @p dx and @p dy from (@p x, @p y).
+  static void ExpectReach(
+    const std::vector<tf2::Vector3> & outline, double x, double y, double dx, double dy)
+  {
+    ASSERT_FALSE(outline.empty());
+    double reach_x = 0.0;
+    double reach_y = 0.0;
+    for (const tf2::Vector3 & point : outline) {
+      reach_x = std::max(reach_x, std::abs(point.x() - x));
+      reach_y = std::max(reach_y, std::abs(point.y() - y));
+      EXPECT_DOUBLE_EQ(7.0, point.z());
+    }
+    EXPECT_NEAR(dx, reach_x, 1e-5);
+    EXPECT_NEAR(dy, reach_y, 1e-5);
+  }
+
+  /// The timestamp interval saved after loading @p interval.
+  std::string IntervalAfterLoading(const std::string & interval)
+  {
+    plugin_.LoadConfigPlugin(YAML::Load("show_timestamps: " + interval), "");
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    plugin_.SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    return YAML::Load(emitter.c_str())["show_timestamps"].as<std::string>();
+  }
+
+  OdometryPlugin plugin_;
+};
+}  // namespace mapviz_plugins
+
+using mapviz_plugins::OdometryPluginTest;
+
+TEST_F(OdometryPluginTest, ShowsCovariancesOfPointsReceivedBeforeTheyWereTurnedOn)
+{
+  Receive(10.0, 20.0, {4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
+  Receive(30.0, 20.0, {1.0, 0.0, 0.0, 0.0, 9.0, 0.0, 0.0, 0.0, 1.0});
+  EXPECT_TRUE(Outline().empty());
+
+  // Only messages that arrived later got an outline (#1264).
+  ShowCovariance(true);
+  ExpectReach(Outline(0), 10.0, 20.0, 6.0, 3.0);
+  ExpectReach(Outline(1), 30.0, 20.0, 3.0, 9.0);
+
+  ShowCovariance(false);
+  Receive(50.0, 20.0, {4.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 1.0});
+  ShowCovariance(true);
+  ExpectReach(Outline(2), 50.0, 20.0, 6.0, 6.0);
+}
+
+TEST_F(OdometryPluginTest, OnlyUsesTheCovarianceOfXAndY)
+{
+  ShowCovariance(true);
+  // A planar robot's z has no variance.  This was an error, and showed
+  // nothing.
+  Receive(0.0, 0.0, {4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0});
+  ExpectReach(Outline(0), 0.0, 0.0, 6.0, 3.0);
+
+  // The outline seen from above is as wide as x varies, however that relates
+  // to z.  It used to be the width at the z received, 3.6.
+  Receive(100.0, 0.0, {4.0, 0.0, 1.6, 0.0, 1.0, 0.0, 1.6, 0.0, 1.0});
+  ExpectReach(Outline(1), 100.0, 0.0, 6.0, 3.0);
+}
+
+TEST_F(OdometryPluginTest, ShowsNothingForAnInvalidCovariance)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  ShowCovariance(true);
+  double x = 0.0;
+  size_t i = 0;
+  for (const Covariance & covariance : std::vector<Covariance>{
+    {},
+    {-1.0},
+    {-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0},
+    {nan, nan, nan, nan, nan, nan, nan, nan, nan},
+    {1.0, nan, 0.0, nan, 1.0, 0.0, 0.0, 0.0, 1.0},
+    {1.0, 2.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0},
+    {1e6, 0.0, 0.0, 0.0, 1e6, 0.0, 0.0, 0.0, 1e6},
+    {inf, 0.0, 0.0, 0.0, inf, 0.0, 0.0, 0.0, inf}})
+  {
+    SCOPED_TRACE(i);
+    Receive(x += 10.0, 0.0, covariance);
+    EXPECT_TRUE(Outline(i++).empty());
+  }
+}
+
+TEST_F(OdometryPluginTest, RoundsDownATimestampIntervalWithDecimals)
+{
+  // It is a number of points.  The widget took decimals, so configs may have
+  // them, and 0.5 turned timestamps off (#1264).
+  EXPECT_EQ("5", IntervalAfterLoading("5"));
+  EXPECT_EQ("2", IntervalAfterLoading("2.75"));
+  EXPECT_EQ("0", IntervalAfterLoading("0.5"));
+  EXPECT_EQ("99", IntervalAfterLoading("1e30"));
+  EXPECT_EQ("0", IntervalAfterLoading("-3"));
+  EXPECT_EQ("0", IntervalAfterLoading(".nan"));
 }
 
 int main(int argc, char ** argv)

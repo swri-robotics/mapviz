@@ -12,9 +12,9 @@ parameters:
   - name: "Static Arrow Sizes"
     description: "When checked, draws arrows at a fixed pixel size controlled by the slider instead of scaling with zoom."
   - name: "Show Covariance"
-    description: "Draws the covariance ellipse around the latest pose."
+    description: "Draws an ellipse three standard deviations around the latest position, from the x and y part of the pose's covariance. Nothing is drawn if the covariance isn't set."
   - name: "All Covariances"
-    description: "Draws covariance ellipses for every buffered pose instead of only the latest."
+    description: "With *Show Covariance*, draws an ellipse for every buffered pose instead of only the latest."
   - name: "Position Tolerance"
     description: "Distance threshold in meters for adding new odometry points to the buffer. 0 adds one for every message."
   - name: "Buffer Size"
@@ -22,5 +22,5 @@ parameters:
   - name: "Show Laps"
     description: "Uses different colors to distinguish multiple laps."
   - name: "Timestamp Interval"
-    description: "Interval in seconds between timestamp labels drawn along the path (0 disables labels)."
+    description: "Draws a timestamp label at every this many points along the path (0 disables labels)."
 ---
