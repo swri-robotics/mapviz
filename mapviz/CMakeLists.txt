@@ -171,6 +171,7 @@ set(SRC_FILES
   src/map_canvas.cpp
   src/select_frame_dialog.cpp
   src/select_service_dialog.cpp
+  src/texture.cpp
   src/theme.cpp
   src/video_writer.cpp
   src/resources/icons.qrc
@@ -399,6 +400,11 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_qt_font_compat)
     target_link_libraries(test_qt_font_compat ${PROJECT_NAME}_core)
+  endif()
+
+  ament_add_gtest(test_texture test/test_texture.cpp)
+  if(TARGET test_texture)
+    target_link_libraries(test_texture ${PROJECT_NAME}_core)
   endif()
 
   ament_add_gtest(test_theme test/test_theme.cpp

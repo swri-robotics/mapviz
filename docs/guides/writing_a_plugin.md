@@ -94,6 +94,13 @@ Optionally override `Paint()` (and return `true` from `SupportsPainting()`)
 to draw with a `QPainter` on top of the GL scene, `DrawIcon()` to render the
 display-list icon, and `ClearHistory()` to drop buffered data.
 
+Override `ReleaseGl()` if your display keeps OpenGL objects, such as textures or
+vertex buffers. Mapviz calls it before the canvas's GL context goes away, which
+happens when its panel is dragged out of an rqt window. Free the objects there,
+and have `Draw()` make them again; using them in the new context can crash
+Mapviz. For images, `mapviz::Texture` (see `mapviz/texture.hpp`) keeps track of
+when to upload.
+
 Use the base class `GetTransform(...)` to look up transforms, and the
 `LoadQosConfig`/`SaveQosConfig` helpers to persist subscription QoS.
 

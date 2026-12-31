@@ -47,6 +47,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -167,7 +168,6 @@ OccupancyGridPlugin::OccupancyGridPlugin()
   transformed_(false),
   topic_(""),
   qos_(rmw_qos_profile_default),
-  texture_(nullptr),
   texture_x_(0.0),
   texture_y_(0.0),
   texture_width_(0),
@@ -324,7 +324,7 @@ void OccupancyGridPlugin::colorSchemeUpdated(const QString &)
         memcpy(&color_buffer_[index * CHANNELS], &palette[color * CHANNELS], CHANNELS);
       }
     }
-    updateTexture();
+    texture_.Invalidate();
   }
 }
 
@@ -368,33 +368,12 @@ bool OccupancyGridPlugin::Initialize(QOpenGLWidget * canvas)
 void OccupancyGridPlugin::Shutdown()
 {
   const mapviz::CanvasContext context(canvas_);
-  texture_.reset();
+  ReleaseGl();
 }
 
-void OccupancyGridPlugin::updateTexture()
+void OccupancyGridPlugin::ReleaseGl()
 {
-  if (canvas_ == nullptr) {
-    return;
-  }
-
-  canvas_->makeCurrent();
-
-  texture_.reset();
-
-  texture_ = std::make_unique<QOpenGLTexture>(QOpenGLTexture::Target2D);
-  texture_->setFormat(QOpenGLTexture::RGBA8_UNorm);
-  texture_->setSize(static_cast<int>(texture_width_), static_cast<int>(texture_height_));
-  texture_->allocateStorage(QOpenGLTexture::RGBA, QOpenGLTexture::UInt8);
-  texture_->setMinificationFilter(QOpenGLTexture::Nearest);
-  texture_->setMagnificationFilter(QOpenGLTexture::Nearest);
-  texture_->setWrapMode(QOpenGLTexture::ClampToEdge);
-  texture_->setData(
-    QOpenGLTexture::RGBA,
-    QOpenGLTexture::UInt8,
-    static_cast<const void *>(color_buffer_.data()));
-
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  canvas_->doneCurrent();
+  texture_.Release();
 }
 
 void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
@@ -461,7 +440,7 @@ void OccupancyGridPlugin::handleGrid(const nav_msgs::msg::OccupancyGrid::ConstSh
   texture_x_ = static_cast<float>(width) / static_cast<float>(texture_width_);
   texture_y_ = static_cast<float>(height) / static_cast<float>(texture_height_);
 
-  updateTexture();
+  texture_.Invalidate();
   showing_transform_error_ = !transformed_;
   if (transformed_) {
     PrintInfo("Map received");
@@ -507,7 +486,7 @@ void OccupancyGridPlugin::handleGridUpdate(
         memcpy(&color_buffer_[index_dst * CHANNELS], &palette[color * CHANNELS], CHANNELS);
       }
     }
-    updateTexture();
+    texture_.Invalidate();
     if (transformed_) {
       PrintInfo("Update Received");
     }
@@ -569,9 +548,12 @@ void OccupancyGridPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
     float height = static_cast<float>(grid_->info.height);
 
     glEnable(GL_TEXTURE_2D);
-    if (texture_) {
-      texture_->bind();
+    if (texture_.NeedsUpload()) {
+      texture_.Upload(
+        GL_RGBA, static_cast<int>(texture_width_), static_cast<int>(texture_height_),
+        color_buffer_.data());
     }
+    texture_.Bind();
     glBegin(GL_TRIANGLES);
 
     glColor4f(1.0f, 1.0f, 1.0f, ui_.alpha->value() );
@@ -592,9 +574,7 @@ void OccupancyGridPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 
     glEnd();
 
-    if (texture_) {
-      texture_->release();
-    }
+    glBindTexture(GL_TEXTURE_2D, 0);
     glDisable(GL_TEXTURE_2D);
   }
   glPopMatrix();

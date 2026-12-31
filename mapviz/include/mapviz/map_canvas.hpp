@@ -71,7 +71,7 @@ class MapCanvas : public QOpenGLWidget, protected QOpenGLFunctions_1_5
 
 public:
   explicit MapCanvas(QWidget * parent = nullptr);
-  ~MapCanvas() override = default;
+  ~MapCanvas() override;
 
   void InitializeTf(std::shared_ptr<tf2_ros::Buffer> tf);
 
@@ -164,6 +164,9 @@ public Q_SLOTS:
 
 protected:
   void initializeGL() override;
+  /// Has every display free what it made in the canvas's OpenGL context, which
+  /// is about to go away.
+  void ReleaseDisplaysGl();
   void initGlBlending();
   void applyAntialiasingState();
   void pushGlMatrices();

@@ -355,6 +355,11 @@ bool DisparityPlugin::Initialize(QOpenGLWidget * canvas)
 void DisparityPlugin::Shutdown()
 {
   const mapviz::CanvasContext context(canvas_);
+  ReleaseGl();
+}
+
+void DisparityPlugin::ReleaseGl()
+{
   overlay_.Release();
 }
 

@@ -132,6 +132,19 @@ TEST_F(MultiresImagePluginTest, ShutdownClosesTheImage)
   EXPECT_TRUE(IsOpen());
 }
 
+TEST_F(MultiresImagePluginTest, StaysOpenAfterReleasingItsTextures)
+{
+  // It kept using them in the canvas's next OpenGL context, which crashed
+  // Mapviz (#1336).
+  plugin_.ReleaseGl();
+  EXPECT_TRUE(IsClosed());
+
+  const multires_image::test::TileSetOnDisk image(300, 300);
+  SaveAfterLoading("path: " + image.GeoFile());
+  plugin_.ReleaseGl();
+  EXPECT_TRUE(IsOpen());
+}
+
 TEST(MultiresView, PicksTheSameLayerHoweverTheImageIsRotated)
 {
   // The pixels of rotated images seemed larger, so tiles with too much detail were

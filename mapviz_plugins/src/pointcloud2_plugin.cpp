@@ -68,6 +68,7 @@
 #include <mapviz_plugins/topic_select.hpp>
 
 // ROS libraries
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/color_button.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz/widgets.hpp>
@@ -759,6 +760,18 @@ bool PointCloud2Plugin::Initialize(QOpenGLWidget * canvas)
   DrawIcon();
 
   return true;
+}
+
+void PointCloud2Plugin::Shutdown()
+{
+  const mapviz::CanvasContext context(canvas_);
+  ReleaseGl();
+}
+
+void PointCloud2Plugin::ReleaseGl()
+{
+  point_buffer_.destroy();
+  color_buffer_.destroy();
 }
 
 void PointCloud2Plugin::Draw(double /*x*/, double /*y*/, double /*scale*/)

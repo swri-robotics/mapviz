@@ -64,8 +64,6 @@
 #endif
 
 // C++ standard libraries
-#include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -92,10 +90,6 @@ RobotImagePlugin::RobotImagePlugin()
   , offset_x_(0.0)
   , offset_y_(0.0)
   , image_ratio_(1.0)
-  , dimension_(0)
-  , texture_id_(0)
-  , texture_loaded_(false)
-  , texture_pending_(false)
   , transformed_(false)
 {
   ui_.setupUi(config_widget_);
@@ -275,23 +269,26 @@ bool RobotImagePlugin::Initialize(QOpenGLWidget * canvas)
 void RobotImagePlugin::Shutdown()
 {
   const mapviz::CanvasContext context(canvas_);
-  if (context.Current()) {
-    DeleteTexture();
-  }
+  ReleaseGl();
+}
+
+void RobotImagePlugin::ReleaseGl()
+{
+  texture_.Release();
 }
 
 void RobotImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   // LoadImage() runs from config loading and UI slots, where the canvas's GL
   // context is not current; the texture is uploaded here, where it is.
-  if (texture_pending_) {
-    UploadTexture();
+  if (!image_.isNull() && texture_.NeedsUpload()) {
+    texture_.Upload(GL_RGBA, image_.width(), image_.height(), image_.constBits());
   }
 
-  if (texture_loaded_ && transformed_) {
+  if (texture_.Exists() && transformed_) {
     glColor3f(1.0f, 1.0f, 1.0f);
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture_id_));
+    texture_.Bind();
 
     glBegin(GL_QUADS);
 
@@ -339,7 +336,6 @@ void RobotImagePlugin::LoadImage()
   try {
     QImage nullImage;
     image_ = nullImage;
-    texture_pending_ = false;
 
     const std::string prefix = "$(find ";
     std::string real_filename;
@@ -370,17 +366,6 @@ void RobotImagePlugin::LoadImage()
       int height = image_.height();
       image_ratio_ = static_cast<double>(height) / static_cast<double>(width);
 
-      float max_dim = std::max(width, height);
-      dimension_ = static_cast<int>(std::pow(2, std::ceil(std::log(max_dim) / std::log(2.0f))));
-
-      if (width != dimension_ || height != dimension_) {
-        image_ = image_.scaled(
-          dimension_,
-          dimension_,
-          Qt::IgnoreAspectRatio,
-          Qt::FastTransformation);
-      }
-
       // QImage::flipped() replaced mirrored() in Qt 6; Qt 5 only has mirrored().
 #if QT_VERSION >= 0x060000
       image_ = image_.convertToFormat(QImage::Format_RGBA8888).flipped(Qt::Vertical);
@@ -388,7 +373,7 @@ void RobotImagePlugin::LoadImage()
       image_ = image_.convertToFormat(QImage::Format_RGBA8888).mirrored(false, true);
 #endif
 
-      texture_pending_ = true;
+      texture_.Invalidate();
       image_error_.clear();
       if (ui_.ratio_original->isChecked() ) {
         RatioOriginalToggled(true);
@@ -400,51 +385,6 @@ void RobotImagePlugin::LoadImage()
   if (!image_error_.empty()) {
     PrintError(image_error_);
   }
-}
-
-void RobotImagePlugin::DeleteTexture()
-{
-  if (texture_loaded_) {
-    GLuint ids[1];
-    ids[0] = static_cast<GLuint>(texture_id_);
-    glDeleteTextures(1, &ids[0]);
-    texture_loaded_ = false;
-  }
-}
-
-void RobotImagePlugin::UploadTexture()
-{
-  texture_pending_ = false;
-
-  DeleteTexture();
-
-  if (image_.isNull()) {
-    return;
-  }
-
-  GLuint ids[1];
-  glGenTextures(1, &ids[0]);
-  texture_id_ = ids[0];
-
-  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture_id_));
-  glTexImage2D(
-    GL_TEXTURE_2D,
-    0,
-    GL_RGBA,
-    dimension_,
-    dimension_,
-    0,
-    GL_RGBA,
-    GL_UNSIGNED_BYTE,
-    image_.bits());
-
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-  texture_loaded_ = true;
 }
 
 void RobotImagePlugin::LoadConfig(const YAML::Node & node, const std::string & /*path*/)

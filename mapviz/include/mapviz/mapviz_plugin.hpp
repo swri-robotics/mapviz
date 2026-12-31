@@ -211,6 +211,20 @@ public:
 
   virtual void Shutdown() = 0;
 
+  /**
+   * Frees the textures, buffers and other OpenGL objects that this display has
+   * made, and has Draw() make them again.
+   *
+   * The canvas calls this just before its OpenGL context goes away, with that
+   * context current.  That happens when the canvas moves to another window, such
+   * as when Mapviz's panel in rqt is dragged out.  What was made in the old
+   * context can't be used in the new one, and trying to can crash Mapviz.
+   *
+   * It can be called for a display that hasn't been drawn, and isn't called when
+   * a display is removed, which only gets Shutdown().
+   */
+  virtual void ReleaseGl() {}
+
   virtual void ClearHistory() {}
 
   void SetUseLatestTransforms(bool value)

@@ -109,6 +109,16 @@ void MultiresImagePlugin::Shutdown()
   CloseImage();
 }
 
+void MultiresImagePlugin::ReleaseGl()
+{
+  if (tile_view_ != nullptr) {
+    // A new view loads the tiles it draws again.  Keeping the images of the ones
+    // that are loaded would take as much memory as their textures.
+    delete tile_view_;
+    tile_view_ = new MultiresView(tile_set_, canvas_);
+  }
+}
+
 void MultiresImagePlugin::CloseImage()
 {
   const mapviz::CanvasContext context(canvas_);
