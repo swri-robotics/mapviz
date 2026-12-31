@@ -453,6 +453,15 @@ TEST(StringText, DoesNotSplitACharacterWhenCutting)
   EXPECT_EQ(QString(4095, QChar('x')) + QChar(0x2026), plugin.Shown());
 }
 
+TEST(StringText, CutsALongMessageBetweenItsLines)
+{
+  // A Windows line break counts as one character and isn't split.
+  TextShowingStringPlugin plugin;
+  plugin.SetText(QString(4095, QChar('x')) + "\r\ntail");
+  EXPECT_EQ(
+    QString(4095, QChar('x')) + QChar(QChar::LineSeparator) + QChar(0x2026), plugin.Shown());
+}
+
 TEST(StringPaint, PaintsTextAtItsOffset)
 {
   mapviz_plugins::StringPlugin plugin;
@@ -568,6 +577,38 @@ TEST(StringPaint, ShowsHtmlTagsAsText)
   plugin.SetText("<i>xxx</i>");
   const int with_tags = DrawnArea(PaintOntoImage(plugin)).width();
   EXPECT_GT(with_tags, 2 * without_tags);
+}
+
+TEST(StringPaint, StartsANewLineAtALineBreak)
+{
+  const auto canvas = ImageSizedCanvas();
+  mapviz_plugins::StringPlugin plugin;
+  plugin.SetNode(*g_node);
+  ASSERT_TRUE(plugin.Initialize(canvas.get()));
+  plugin.LoadConfigPlugin(YAML::Load("anchor: bottom left\noffset_x: 10\noffset_y: 10\n"), "");
+
+  plugin.SetText("xxx");
+  const QRect one_line = DrawnArea(PaintOntoImage(plugin));
+  ASSERT_FALSE(one_line.isEmpty()) << "no text was drawn";
+
+  // The lines used to be drawn one after the other (#1344).
+  for (const QString text : {"xxx\nxxx", "xxx\r\nxxx"}) {
+    SCOPED_TRACE(text.toStdString());
+    plugin.SetText(text);
+    const QRect two_lines = DrawnArea(PaintOntoImage(plugin));
+    EXPECT_EQ(one_line.left(), two_lines.left());
+    EXPECT_EQ(one_line.width(), two_lines.width());
+    EXPECT_EQ(one_line.bottom(), two_lines.bottom());
+    EXPECT_GT(two_lines.height(), 2 * one_line.height());
+  }
+
+  // One at the end only ends the last line.  An empty line below it would move
+  // the text up from the bottom.
+  for (const QString text : {"xxx\n", "xxx\r\n"}) {
+    SCOPED_TRACE(text.toStdString());
+    plugin.SetText(text);
+    EXPECT_EQ(one_line, DrawnArea(PaintOntoImage(plugin)));
+  }
 }
 
 TEST(FloatPaint, PaintsTheValueAtItsOffset)

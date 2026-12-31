@@ -397,8 +397,17 @@ void StringPlugin::SubscribeWithType(const std::string & type)
   RCLCPP_INFO(Logger(), "Subscribing to %s (%s)", topic_.c_str(), type.c_str());
 }
 
-void StringPlugin::SetText(const QString & text)
+void StringPlugin::SetText(const QString & message)
 {
+  // QStaticText only starts a new line of plain text at this separator.
+  QString text = message;
+  text.replace("\r\n", "\n");
+  if (text.endsWith('\n')) {
+    // It ends the last line, rather than adding an empty one.
+    text.chop(1);
+  }
+  text.replace('\n', QChar(QChar::LineSeparator));
+
   if (text.size() > MAX_SHOWN_CHARACTERS) {
     qsizetype end = MAX_SHOWN_CHARACTERS;
     // Don't split a character that takes two UTF-16 units.
