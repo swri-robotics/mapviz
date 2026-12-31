@@ -120,6 +120,8 @@ private:
 
   /// Magnitude of the most recent twist, in meters per second.
   double speed_;
+  /// Whether speed_ is known: a message was received, and the last one's
+  /// velocity was valid.
   bool has_message_;
 
   /// Speed at the top of the dial, from the config widget.

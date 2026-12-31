@@ -194,11 +194,17 @@ void SpeedometerPlugin::handleOdometry(
   const double vx = odometry->twist.twist.linear.x;
   const double vy = odometry->twist.twist.linear.y;
   const double vz = odometry->twist.twist.linear.z;
-  speed_ = std::sqrt(vx * vx + vy * vy + vz * vz);
+  const double speed = std::sqrt(vx * vx + vy * vy + vz * vz);
 
-  has_message_ = true;
+  // Without a valid speed, show none: the last one would look current.
+  has_message_ = std::isfinite(speed);
+  speed_ = has_message_ ? speed : 0.0;
   initialized_ = true;
-  PrintInfo("OK");
+  if (has_message_) {
+    PrintInfo("OK");
+  } else {
+    PrintWarning("Ignored an invalid velocity");
+  }
 
   if (canvas_) {
     canvas_->update();

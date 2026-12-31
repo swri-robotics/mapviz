@@ -225,6 +225,13 @@ void AttitudeIndicatorPlugin::handleOdometry(
 
 void AttitudeIndicatorPlugin::handleImu(const sensor_msgs::msg::Imu::ConstSharedPtr imu)
 {
+  // The message's definition says to disregard the orientation if this is -1.
+  // NaN means the same.
+  const double covariance = imu->orientation_covariance[0];
+  if (covariance == -1.0 || std::isnan(covariance)) {
+    PrintWarning("The IMU doesn't provide an orientation");
+    return;
+  }
   applyAttitudeOrientation(imu->orientation);
 }
 
@@ -236,14 +243,20 @@ void AttitudeIndicatorPlugin::handlePose(const geometry_msgs::msg::Pose::ConstSh
 void AttitudeIndicatorPlugin::applyAttitudeOrientation(
   const geometry_msgs::msg::Quaternion & orientation)
 {
-  PrintInfo("OK!");
-
   tf2::Quaternion attitude_orientation(
     orientation.x,
     orientation.y,
-    orientation.z
-    ,
+    orientation.z,
     orientation.w);
+
+  // An orientation that was never set is all zeros.  Its angles, like those of
+  // one with a NaN, would be NaN.
+  const double length2 = attitude_orientation.length2();
+  if (!std::isfinite(length2) || length2 < 1.0e-6) {
+    PrintWarning("Ignored an invalid orientation");
+    return;
+  }
+  PrintInfo("OK!");
 
   tf2::Matrix3x3 m(attitude_orientation);
   m.getRPY(roll_, pitch_, yaw_);
