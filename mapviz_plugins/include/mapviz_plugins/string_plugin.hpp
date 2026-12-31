@@ -91,7 +91,8 @@ public:
     return true;
   }
 
-  void SetText(const QString & text);
+  /// Shows @p message, with each of its line breaks starting a new line.
+  void SetText(const QString & message);
 
 protected:
   void Draw(double x, double y, double scale) override;
