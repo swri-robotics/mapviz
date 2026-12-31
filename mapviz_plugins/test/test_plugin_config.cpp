@@ -467,20 +467,14 @@ TEST(StringPaint, PaintsTextAtItsOffset)
   ExpectTextAtPlacement(DrawnArea(PaintOntoImage(plugin)));
 }
 
-TEST(FloatPaint, PaintsTheValueAtItsOffset)
+namespace
 {
-  const std::string topic = "/test_float_paint/value";
+/// Publishes @p value on @p topic until @p plugin, which has to show it, draws
+/// something.  Returns where.
+QRect DrawnAfterReceiving(
+  mapviz_plugins::FloatPlugin & plugin, const std::string & topic, double value)
+{
   auto pub = g_node->create_publisher<std_msgs::msg::Float64>(topic, 1);
-
-  mapviz_plugins::FloatPlugin plugin;
-  plugin.SetNode(*g_node);
-  SaveAfterLoading(plugin, "topic: " + topic + "\n" + kTextPlacement);
-  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
-  ASSERT_TRUE(HasSubscribers(topic));
-
-  EXPECT_TRUE(DrawnArea(PaintOntoImage(plugin)).isEmpty())
-    << "drew a value before any was received";
-
   // Nothing else spins the node in this test.  Spinning it here runs the
   // subscription, which hands the value to the GUI thread for
   // processEvents() to deliver.  Publish until the value shows up, since the
@@ -488,9 +482,9 @@ TEST(FloatPaint, PaintsTheValueAtItsOffset)
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(g_node);
   std_msgs::msg::Float64 msg;
-  msg.data = 1.5;
+  msg.data = value;
   QRect area;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
   while (area.isEmpty() && std::chrono::steady_clock::now() < deadline) {
     pub->publish(msg);
     executor.spin_some();
@@ -499,7 +493,137 @@ TEST(FloatPaint, PaintsTheValueAtItsOffset)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   executor.remove_node(g_node);
-  ExpectTextAtPlacement(area);
+  return area;
+}
+
+/// Checks that each anchor's text moves by the offsets: away from the edges it
+/// is anchored to, and right and down from the center, as an image does.
+/// @p plugin has to have text to draw.
+void ExpectOffsetsToMoveText(mapviz::MapvizPlugin & plugin)
+{
+  struct AnchorCase
+  {
+    std::string name;
+    int x;
+    int y;
+  };
+  // Offsets from the center were ignored (#1262).
+  for (const AnchorCase & anchor : std::vector<AnchorCase>{
+      {"top left", 20, 30}, {"top center", 20, 30}, {"top right", -20, 30},
+      {"center left", 20, 30}, {"center", 20, 30}, {"center right", -20, 30},
+      {"bottom left", 20, -30}, {"bottom center", 20, -30}, {"bottom right", -20, -30}})
+  {
+    SCOPED_TRACE(anchor.name);
+    const std::string config = "anchor: " + anchor.name + "\nunits: pixels\n";
+    // Start away from the edges of the image, so that no glyph is cut off.
+    plugin.LoadConfigPlugin(YAML::Load(config + "offset_x: 10\noffset_y: 10\n"), "");
+    const QRect before = DrawnArea(PaintOntoImage(plugin));
+    plugin.LoadConfigPlugin(YAML::Load(config + "offset_x: 30\noffset_y: 40\n"), "");
+    const QRect after = DrawnArea(PaintOntoImage(plugin));
+
+    ASSERT_FALSE(before.isEmpty()) << "no text was drawn";
+    EXPECT_EQ(anchor.x, after.left() - before.left());
+    EXPECT_EQ(anchor.y, after.top() - before.top());
+    EXPECT_EQ(before.size(), after.size());
+  }
+}
+
+/// Stands in for a map canvas the size of the image PaintOntoImage() uses.
+std::unique_ptr<QOpenGLWidget> ImageSizedCanvas()
+{
+  auto canvas = std::make_unique<QOpenGLWidget>();
+  canvas->resize(300, 300);
+  return canvas;
+}
+}  // namespace
+
+TEST(StringPaint, MovesTextByItsOffsetsFromEveryAnchor)
+{
+  const auto canvas = ImageSizedCanvas();
+  mapviz_plugins::StringPlugin plugin;
+  plugin.SetNode(*g_node);
+  ASSERT_TRUE(plugin.Initialize(canvas.get()));
+  plugin.SetText("Mapviz");
+  ExpectOffsetsToMoveText(plugin);
+
+  // Percentages of the canvas's size, from the center too.
+  plugin.LoadConfigPlugin(
+    YAML::Load("anchor: center\nunits: percent\noffset_x: 0\noffset_y: 0\n"), "");
+  const QRect before = DrawnArea(PaintOntoImage(plugin));
+  plugin.LoadConfigPlugin(YAML::Load("offset_x: 10\noffset_y: 20\n"), "");
+  const QRect after = DrawnArea(PaintOntoImage(plugin));
+  EXPECT_EQ(before.translated(30, 60), after);
+}
+
+TEST(StringPaint, ShowsHtmlTagsAsText)
+{
+  // Text with a real HTML tag was formatted, without the tag (#1262).
+  const auto canvas = ImageSizedCanvas();
+  mapviz_plugins::StringPlugin plugin;
+  plugin.SetNode(*g_node);
+  ASSERT_TRUE(plugin.Initialize(canvas.get()));
+
+  plugin.SetText("xxx");
+  const int without_tags = DrawnArea(PaintOntoImage(plugin)).width();
+  plugin.SetText("<i>xxx</i>");
+  const int with_tags = DrawnArea(PaintOntoImage(plugin)).width();
+  EXPECT_GT(with_tags, 2 * without_tags);
+}
+
+TEST(FloatPaint, PaintsTheValueAtItsOffset)
+{
+  const std::string topic = "/test_float_paint/value";
+  mapviz_plugins::FloatPlugin plugin;
+  plugin.SetNode(*g_node);
+  SaveAfterLoading(plugin, "topic: " + topic + "\n" + kTextPlacement);
+  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
+
+  EXPECT_TRUE(DrawnArea(PaintOntoImage(plugin)).isEmpty())
+    << "drew a value before any was received";
+
+  ExpectTextAtPlacement(DrawnAfterReceiving(plugin, topic, 1.5));
+}
+
+TEST(FloatPaint, MovesTheValueByItsOffsetsFromEveryAnchor)
+{
+  const std::string topic = "/test_float_paint/anchors";
+  const auto canvas = ImageSizedCanvas();
+  mapviz_plugins::FloatPlugin plugin;
+  plugin.SetNode(*g_node);
+  LoadTopic(plugin, "topic", topic);
+  ASSERT_TRUE(plugin.Initialize(canvas.get()));
+  ASSERT_FALSE(DrawnAfterReceiving(plugin, topic, 1.5).isEmpty());
+
+  ExpectOffsetsToMoveText(plugin);
+}
+
+TEST(FloatPaint, AppliesANewPostfixToTheLastValue)
+{
+  // A new postfix only showed up with the next message (#1262).
+  const std::string topic = "/test_float_paint/postfix";
+  const auto canvas = ImageSizedCanvas();
+  mapviz_plugins::FloatPlugin plugin;
+  plugin.SetNode(*g_node);
+  LoadTopic(plugin, "topic", topic);
+  ASSERT_TRUE(plugin.Initialize(canvas.get()));
+
+  // Without a value there is nothing to add it to.
+  plugin.LoadConfigPlugin(YAML::Load("postfix_text: x\n"), "");
+  EXPECT_TRUE(DrawnArea(PaintOntoImage(plugin)).isEmpty());
+
+  const int one_letter = DrawnAfterReceiving(plugin, topic, 1.5).width();
+  ASSERT_GT(one_letter, 0);
+
+  plugin.LoadConfigPlugin(YAML::Load("postfix_text: xxx\n"), "");
+  const int three_letters = DrawnArea(PaintOntoImage(plugin)).width();
+  EXPECT_GT(three_letters, one_letter);
+
+  auto * field = plugin.GetConfigWidget(nullptr)->findChild<QLineEdit *>(QString("postfix"));
+  ASSERT_NE(nullptr, field);
+  field->setText("<i>xxx</i>");
+  QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r");
+  QCoreApplication::sendEvent(field, &enter);
+  EXPECT_GT(DrawnArea(PaintOntoImage(plugin)).width(), three_letters + 3);
 }
 
 TEST(SpeedometerConfig, UsesDefaultMaxSpeedWhenUnset)

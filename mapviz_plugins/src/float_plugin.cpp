@@ -101,6 +101,9 @@ FloatPlugin::FloatPlugin()
   ui_.font_button->setText(font_.family());
 
   ui_.color->setColor(color_);
+
+  // Otherwise a postfix with an HTML tag in it is shown as formatted text.
+  message_.setTextFormat(Qt::PlainText);
 }
 
 bool FloatPlugin::Initialize(QOpenGLWidget * canvas)
@@ -160,9 +163,9 @@ void FloatPlugin::PaintText(QPainter * painter)
   int bottom = static_cast<int>(static_cast<float>(canvas_->height()) - message_.size().height()) -
     y_offset;
   int yCenter = static_cast<int>(static_cast<float>(canvas_->height()) / 2.0 -
-    message_.size().height() / 2.0);
+    message_.size().height() / 2.0) + y_offset;
   int xCenter = static_cast<int>(static_cast<float>(canvas_->width()) / 2.0 -
-    message_.size().width() / 2.0);
+    message_.size().width() / 2.0) + x_offset;
 
   QPoint ulPoint;
 
@@ -253,6 +256,7 @@ void FloatPlugin::LoadConfig(const YAML::Node & node, const std::string & /*path
   if (const auto value = ReadSetting<std::string>(node, POSTFIX_KEY)) {
     postfix_ = *value;
     ui_.postfix->setText(QString(postfix_.c_str()));
+    UpdateText();
   }
 }
 
@@ -298,6 +302,7 @@ void FloatPlugin::SelectColor()
 void FloatPlugin::PostfixEdited()
 {
   postfix_ = ui_.postfix->text().toStdString();
+  UpdateText();
 }
 
 void FloatPlugin::SelectFont()
@@ -445,15 +450,21 @@ void FloatPlugin::SetOffsetY(int offset)
 
 void FloatPlugin::handleFloat(double value)
 {
-  std::string str = std::to_string(value);
-  str += postfix_;
-  message_.setText(QString(str.c_str()));
-
-  message_.prepare(QTransform(), font_);
-
+  value_ = value;
   has_message_ = true;
-  has_painted_ = false;
   initialized_ = true;
+  UpdateText();
+}
+
+void FloatPlugin::UpdateText()
+{
+  if (!has_message_) {
+    return;
+  }
+  const std::string text = std::to_string(value_) + postfix_;
+  message_.setText(QString::fromStdString(text));
+  message_.prepare(QTransform(), font_);
+  has_painted_ = false;
 }
 
 std::string FloatPlugin::AnchorToString(FloatPlugin::Anchor anchor)

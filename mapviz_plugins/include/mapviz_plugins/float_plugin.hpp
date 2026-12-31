@@ -141,6 +141,8 @@ private:
   rclcpp::Subscription<marti_common_msgs::msg::Float64Stamped>::SharedPtr float64_stamped_sub_;
   rclcpp::Subscription<marti_sensor_msgs::msg::Velocity>::SharedPtr velocity_sub_;
   TopicTypeWatcher type_watcher_;
+  /// The last value received, if has_message_.
+  double value_ = 0.0;
   bool has_message_;
   bool has_painted_;
 
@@ -150,6 +152,8 @@ private:
 
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleFloat(double value);
+  /// Shows the last value, if there is one, with the current postfix.
+  void UpdateText();
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
 
   std::string AnchorToString(Anchor anchor);

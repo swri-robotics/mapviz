@@ -102,6 +102,9 @@ StringPlugin::StringPlugin()
   ui_.font_button->setText(font_.family());
 
   ui_.color->setColor(color_);
+
+  // Otherwise a message with an HTML tag in it is shown as formatted text.
+  message_.setTextFormat(Qt::PlainText);
 }
 
 bool StringPlugin::Initialize(QOpenGLWidget * canvas)
@@ -167,9 +170,9 @@ void StringPlugin::PaintText(QPainter * painter)
   int bottom = static_cast<int>(
     static_cast<float>(canvas_->height()) - message_.size().height()) - y_offset;
   int yCenter = static_cast<int>(
-    static_cast<float>(canvas_->height()) / 2.0 - message_.size().height() / 2.0);
+    static_cast<float>(canvas_->height()) / 2.0 - message_.size().height() / 2.0) + y_offset;
   int xCenter = static_cast<int>(
-    static_cast<float>(canvas_->width()) / 2.0 - message_.size().width() / 2.0);
+    static_cast<float>(canvas_->width()) / 2.0 - message_.size().width() / 2.0) + x_offset;
 
   QPoint ulPoint;
 
