@@ -60,6 +60,7 @@
 #include <utility>
 #include <vector>
 
+#include <mapviz/texture.hpp>
 #include <mapviz_plugins/ply_header.hpp>
 #include <mapviz_plugins/robot_model_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -134,6 +135,10 @@ protected:
   {
     plugin.bake_in_progress_ = baking;
   }
+
+  static bool NeedsBake(const RobotModelPlugin & plugin) {return plugin.urdf_dirty_;}
+
+  static void ClearNeedsBake(RobotModelPlugin & plugin) {plugin.urdf_dirty_ = false;}
 
   /// Starts a bake thread that is still running when the test continues.
   static void StartBake(RobotModelPlugin & plugin, std::atomic_bool & finished)
@@ -853,6 +858,21 @@ TEST_F(RobotModelPluginTest, FreesTexturesThatABakeUploadsAfterTheyAreReplaced)
   EXPECT_EQ((std::vector<TexturePtr>{texture}), RetiredTextures(plugin));
 }
 
+namespace
+{
+/// A texture that has the latest image, without needing OpenGL to make one.
+class UploadedTexture : public mapviz::Texture
+{
+public:
+  UploadedTexture()
+  : Texture(Scaling::Mipmapped)
+  {
+    id_ = 7;
+    current_ = true;
+  }
+};
+}  // namespace
+
 TEST_F(RobotModelPluginTest, OnlyKeepsReplacedTexturesThatNeedFreeing)
 {
   // Without a bake running, a texture that was never uploaded has nothing to
@@ -866,9 +886,32 @@ TEST_F(RobotModelPluginTest, OnlyKeepsReplacedTexturesThatNeedFreeing)
   EXPECT_TRUE(RetiredTextures(plugin).empty());
 
   const TexturePtr texture = Geometries(plugin).at(0).textures.at(0);
-  texture->gl_id = 7;
+  texture->gl_texture = UploadedTexture();
   ParseUrdf(plugin, kBoxUrdf);
   EXPECT_EQ((std::vector<TexturePtr>{texture}), RetiredTextures(plugin));
+}
+
+TEST_F(RobotModelPluginTest, UploadsAndBakesAgainAfterReleasingItsTextures)
+{
+  // In a new OpenGL context, textured robots were white, and a bake still
+  // running shared textures with the old one (#1336).
+  const MeshFolder folder;
+  folder.WriteImage("meshes/skin.png", Qt::red);
+  const std::string mesh = folder.WriteParts({"Kd 1 1 1\nmap_Kd skin.png"});
+  mapviz_plugins::RobotModelPlugin plugin;
+  ParseUrdf(plugin, MeshUrdf(mesh));
+  const TexturePtr texture = Geometries(plugin).at(0).textures.at(0);
+  texture->gl_texture = UploadedTexture();
+  std::atomic_bool finished{false};
+  StartBake(plugin, finished);
+  ClearNeedsBake(plugin);
+
+  plugin.ReleaseGl();
+  EXPECT_TRUE(finished);
+  EXPECT_TRUE(NeedsBake(plugin));
+  EXPECT_TRUE(texture->gl_texture.NeedsUpload());
+  EXPECT_EQ(texture, Geometries(plugin).at(0).textures.at(0));
+  EXPECT_TRUE(RetiredTextures(plugin).empty());
 }
 
 namespace

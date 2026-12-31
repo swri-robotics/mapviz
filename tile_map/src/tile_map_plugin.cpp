@@ -1093,6 +1093,11 @@ bool TileMapPlugin::Initialize(QOpenGLWidget * canvas)
 void TileMapPlugin::Shutdown()
 {
   const mapviz::CanvasContext context(canvas_);
+  ReleaseGl();
+}
+
+void TileMapPlugin::ReleaseGl()
+{
   tile_map_.RefreshTextures();
   map_25d_.ReleaseTextures();
 }

@@ -30,6 +30,7 @@
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QPainter>
 #include <QPoint>
@@ -164,6 +165,15 @@ MapCanvas::MapCanvas(QWidget * parent)
   setFocusPolicy(Qt::StrongFocus);
 }
 
+MapCanvas::~MapCanvas()
+{
+  // ~QOpenGLWidget() destroys the context, when there is no MapCanvas left to
+  // handle it.
+  if (context() != nullptr) {
+    QObject::disconnect(context(), nullptr, this, nullptr);
+  }
+}
+
 void MapCanvas::InitializeTf(std::shared_ptr<tf2_ros::Buffer> tf)
 {
   tf_buf_ = tf;
@@ -177,7 +187,21 @@ void MapCanvas::initializeGL()
   applyAntialiasingState();
   initGlBlending();
 
+  // This runs again for each new context, such as when the canvas moves to
+  // another window.
+  QObject::connect(
+    context(), &QOpenGLContext::aboutToBeDestroyed, this, &MapCanvas::ReleaseDisplaysGl);
+
   initialized_ = true;
+}
+
+void MapCanvas::ReleaseDisplaysGl()
+{
+  makeCurrent();
+  for (const MapvizPluginPtr & plugin : plugins_) {
+    plugin->ReleaseGl();
+  }
+  doneCurrent();
 }
 
 void MapCanvas::applyAntialiasingState()

@@ -82,6 +82,8 @@ class TestCanvas : public mapviz::MapCanvas
 public:
   // TransformTarget(), which calls these every frame, needs OpenGL.
   using mapviz::MapCanvas::LookUpTargetTransform;
+  // Losing the OpenGL context, which calls this, needs OpenGL.
+  using mapviz::MapCanvas::ReleaseDisplaysGl;
   using mapviz::MapCanvas::UpdateTargetTransform;
 
   /// The position shown for the mouse, @p right and @p up pixels from the
@@ -114,11 +116,13 @@ public:
     return true;
   }
   void Shutdown() override {}
+  void ReleaseGl() override {++releases;}
   void PrintError(const std::string &) override {}
   void PrintInfo(const std::string &) override {}
   void PrintWarning(const std::string &) override {}
 
   QOpenGLWidget * canvas_when_initialized = nullptr;
+  int releases = 0;
 
 protected:
   void Draw(double, double, double) override {}
@@ -209,6 +213,25 @@ TEST(CanvasContext, IsNotCurrentWithoutAContextToMakeCurrent)
   EXPECT_FALSE(mapviz::CanvasContext(nullptr).Current());
   QOpenGLWidget never_shown;
   EXPECT_FALSE(mapviz::CanvasContext(&never_shown).Current());
+}
+
+TEST(MapCanvas, HasEveryDisplayReleaseItsOpenGlObjects)
+{
+  // Displays kept using their textures and buffers from the old context when the
+  // canvas got another one, which crashed some of them (#1336).
+  TestCanvas canvas;
+  const auto first = std::make_shared<TestPlugin>();
+  const auto second = std::make_shared<TestPlugin>();
+  canvas.AddPlugin(first, 0);
+  canvas.AddPlugin(second, 1);
+  canvas.ReleaseDisplaysGl();
+  EXPECT_EQ(1, first->releases);
+  EXPECT_EQ(1, second->releases);
+
+  canvas.RemovePlugin(first);
+  canvas.ReleaseDisplaysGl();
+  EXPECT_EQ(1, first->releases);
+  EXPECT_EQ(2, second->releases);
 }
 
 int main(int argc, char ** argv)

@@ -29,12 +29,10 @@
 #ifndef MAPVIZ_PLUGINS__IMAGE_OVERLAY_HPP_
 #define MAPVIZ_PLUGINS__IMAGE_OVERLAY_HPP_
 
-#include <QOpenGLContext>
-#include <QOpenGLFunctions>
 #include <QOpenGLWidget>
-#include <QPointer>
 #include <QRect>
 
+#include <mapviz/texture.hpp>
 #include <opencv2/core.hpp>
 
 namespace mapviz_plugins
@@ -69,11 +67,7 @@ private:
   void Upload();
 
   cv::Mat image_;
-  bool changed_ = false;
-  GLuint texture_ = 0;
-  /// The context the texture is in.  A canvas gets another one when it is moved to
-  /// another window.
-  QPointer<QOpenGLContext> context_;
+  mapviz::Texture texture_{mapviz::Texture::Scaling::Smooth};
 };
 }  // namespace mapviz_plugins
 

@@ -104,7 +104,8 @@ public:
   ~PointCloud2Plugin() override = default;
 
   bool Initialize(QOpenGLWidget * canvas) override;
-  void Shutdown() override {}
+  void Shutdown() override;
+  void ReleaseGl() override;
 
   void ClearHistory() override;
 

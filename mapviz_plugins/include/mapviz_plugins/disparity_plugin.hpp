@@ -84,6 +84,7 @@ public:
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
+  void ReleaseGl() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 

@@ -31,7 +31,6 @@
 
 // QT libraries
 #include <QOpenGLFunctions_1_1>
-#include <QOpenGLTexture>
 #include <QObject>
 #include <QPointF>
 #include <QString>
@@ -40,12 +39,12 @@
 // C++ standard libraries
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <string>
 #include <vector>
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/texture.hpp>
 
 // ROS libraries
 #include <rclcpp/rclcpp.hpp>
@@ -75,6 +74,7 @@ public:
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
+  void ReleaseGl() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -123,7 +123,7 @@ private:
   rmw_qos_profile_t qos_;
   swri_transform_util::Transform transform_;
 
-  std::unique_ptr<QOpenGLTexture> texture_;
+  mapviz::Texture texture_{mapviz::Texture::Scaling::Sharp};
 
   QPointF map_origin_;
   float texture_x_, texture_y_;
@@ -140,7 +140,6 @@ private:
   Palette costmap_palette_;
 
   void connectCallback(const std::string & topic, const rmw_qos_profile_t & qos);
-  void updateTexture();
 };
 }   // namespace mapviz_plugins
 

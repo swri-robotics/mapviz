@@ -28,7 +28,6 @@
 
 #include <mapviz_plugins/image_overlay.hpp>
 
-#include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QRect>
@@ -46,7 +45,7 @@ void ImageOverlay::SetImage(const cv::Mat & image)
 {
   CV_Assert(image.type() == CV_8UC3);
   image_ = image;
-  changed_ = true;
+  texture_.Invalidate();
 }
 
 QRect ImageOverlay::DevicePixels(
@@ -60,16 +59,6 @@ QRect ImageOverlay::DevicePixels(
 
 void ImageOverlay::Upload()
 {
-  if (texture_ == 0) {
-    glGenTextures(1, &texture_);
-    context_ = QOpenGLContext::currentContext();
-  }
-  glBindTexture(GL_TEXTURE_2D, texture_);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
   cv::Mat image = image_;
   GLint max_side = 0;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
@@ -78,15 +67,8 @@ void ImageOverlay::Upload()
       image, image, cv::Size(std::min(image.cols, max_side), std::min(image.rows, max_side)),
       0, 0, cv::INTER_AREA);
   }
-  // OpenGL otherwise expects each row to start on a 4 byte boundary, which a BGR
-  // row only does when its width is a multiple of 4.
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(image.step / image.elemSize()));
-  glTexImage2D(
-    GL_TEXTURE_2D, 0, GL_RGB8, image.cols, image.rows, 0, GL_BGR, GL_UNSIGNED_BYTE, image.ptr());
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  changed_ = false;
+  texture_.Upload(
+    GL_BGR, image.cols, image.rows, image.ptr(), static_cast<int>(image.step / image.elemSize()));
 }
 
 void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
@@ -94,13 +76,9 @@ void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
   if (image_.empty()) {
     return;
   }
-  if (texture_ != 0 && context_ != QOpenGLContext::currentContext()) {
-    // It went away with its context.
-    texture_ = 0;
-  }
 
   glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT);
-  if (texture_ == 0 || changed_) {
+  if (texture_.NeedsUpload()) {
     Upload();
   }
 
@@ -118,7 +96,7 @@ void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
   glDisable(GL_BLEND);
   glDisable(GL_POLYGON_SMOOTH);
   glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-  glBindTexture(GL_TEXTURE_2D, texture_);
+  texture_.Bind();
   const int right = place.x() + place.width();
   const int bottom = place.y() + place.height();
   glBegin(GL_QUADS);
@@ -140,9 +118,6 @@ void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
 
 void ImageOverlay::Release()
 {
-  if (texture_ != 0 && context_ && context_ == QOpenGLContext::currentContext()) {
-    glDeleteTextures(1, &texture_);
-  }
-  texture_ = 0;
+  texture_.Release();
 }
 }  // namespace mapviz_plugins

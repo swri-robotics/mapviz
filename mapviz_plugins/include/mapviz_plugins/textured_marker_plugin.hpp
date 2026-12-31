@@ -30,7 +30,6 @@
 #define MAPVIZ_PLUGINS__TEXTURED_MARKER_PLUGIN_HPP_
 
 // QT libraries
-#include <QOpenGLFunctions>
 #include <QOpenGLFunctions_1_1>
 #include <QObject>
 
@@ -43,6 +42,7 @@
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/texture.hpp>
 #include <mapviz_plugins/topic_type_watcher.hpp>
 
 // ROS libraries
@@ -70,6 +70,7 @@ public:
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
+  void ReleaseGl() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -111,17 +112,12 @@ private:
     /// The marker's own alpha, from 0 to 1.
     float alpha_{1.0f};
 
-    std::vector<uint8_t> texture_;
-    /// The OpenGL texture, or -1 before Draw() makes one.
-    int32_t texture_id_{-1};
-    /// The texture's sides, each the power of two that holds that side of
-    /// the image.
-    int32_t texture_width_{0};
-    int32_t texture_height_{0};
-    float texture_x_{0.0f};
-    float texture_y_{0.0f};
-    /// texture_ has pixels Draw() hasn't uploaded yet.
-    bool texture_dirty_{false};
+    /// The image, without anything between its rows, or empty if there is nothing
+    /// to draw.
+    std::vector<uint8_t> pixels_;
+    int32_t width_{0};
+    int32_t height_{0};
+    mapviz::Texture texture_{mapviz::Texture::Scaling::Sharp};
 
     std::string encoding_;
 
@@ -137,8 +133,8 @@ private:
   };
 
   /// The largest image side drawn.  OpenGL implementations draw at least
-  /// this, and the power of two texture for an image this big on both sides
-  /// takes up to 256 MiB.
+  /// this, and the texture for an image this big on both sides takes up to
+  /// 256 MiB.
   static constexpr size_t MAX_TEXTURE_SIZE = 8192;
 
   /// Works out where to draw @p marker, or reports that it has no transform.
@@ -151,7 +147,7 @@ private:
   void RemoveExpiredMarkers(const rclcpp::Time & now);
   /// These need the canvas's OpenGL context to be current.
   void DeleteReleasedTextures();
-  void UploadTexture(MarkerData & marker);
+  static void UploadTexture(MarkerData & marker);
 
   /// The alpha to draw @p marker with.
   float DrawnAlpha(const MarkerData & marker) const;
@@ -159,7 +155,7 @@ private:
   void ReportDrawnMarkers();
 
   /// Textures whose markers are gone, for Draw() to delete.
-  std::vector<GLuint> textures_to_delete_;
+  std::vector<mapviz::Texture> textures_to_delete_;
 
   Ui::textured_marker_config ui_{};
   mapviz::ConfigWidgetHolder config_widget_;

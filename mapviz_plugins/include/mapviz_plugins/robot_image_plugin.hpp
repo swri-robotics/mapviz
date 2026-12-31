@@ -39,6 +39,7 @@
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/texture.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 
 // ROS libraries
@@ -58,6 +59,7 @@ public:
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
+  void ReleaseGl() override;
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
@@ -101,10 +103,7 @@ private:
   QImage image_;
   /// Why there is no image to draw, or an empty string if there is one.
   std::string image_error_{"No image selected"};
-  int dimension_;
-  int texture_id_;
-  bool texture_loaded_;
-  bool texture_pending_;
+  mapviz::Texture texture_{mapviz::Texture::Scaling::Smooth};
 
   bool transformed_;
 
@@ -120,9 +119,6 @@ private:
 
   void UpdateShape();
   void LoadImage();
-  void UploadTexture();
-  /// Frees the texture, if any.  Needs the GL context.
-  void DeleteTexture();
 };
 }   // namespace mapviz_plugins
 

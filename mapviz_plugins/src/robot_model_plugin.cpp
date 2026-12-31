@@ -58,6 +58,7 @@
 #include "assimp/mesh.h"
 #include "assimp/types.h"
 #include "assimp/vector3.h"
+#include <mapviz/canvas_context.hpp>
 #include <mapviz/lean_25d.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz/status_label.hpp>
@@ -716,24 +717,9 @@ std::string JointCycle(const tinyxml2::XMLElement & robot)
 /// Uploads a URDF texture into the current context's share group, once.
 void UploadTexture(const RobotModelPlugin::TextureData & texture)
 {
-  if (texture.gl_id != 0) {
-    return;
+  if (texture.gl_texture.NeedsUpload()) {
+    texture.gl_texture.Upload(GL_RGB, texture.width, texture.height, texture.rgb_data.data());
   }
-  GLuint tid = 0;
-  glGenTextures(1, &tid);
-  glBindTexture(GL_TEXTURE_2D, tid);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(
-    GL_TEXTURE_2D, 0, GL_RGB, texture.width, texture.height,
-    0, GL_RGB, GL_UNSIGNED_BYTE, texture.rgb_data.data());
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  texture.gl_id = static_cast<uint32_t>(tid);
 }
 
 uint8_t ColorByte(double value)
@@ -855,29 +841,24 @@ void RobotModelPlugin::Shutdown()
   if (bake_thread_.joinable()) {bake_thread_.join();}
   // Removing a display shuts it down outside of drawing, so make the
   // canvas's context current, or nothing GL is freed.
-  if (canvas_ && main_gl_context_) {
-    canvas_->makeCurrent();
-    if (display_texture_) {
-      glDeleteTextures(1, &display_texture_);
-      display_texture_ = 0;
-    }
-    {
-      std::lock_guard<std::mutex> lk(bake_result_mutex_);
-      if (pending_bake_.texture) {
-        glDeleteTextures(1, &pending_bake_.texture);
-        pending_bake_.texture = 0;
-      }
-    }
-    {
-      std::lock_guard<std::mutex> lock(geometry_mutex_);
-      RetireTextures();
-    }
-    FreeRetiredTextures();
-    buffer_25d_.destroy();
-    canvas_->doneCurrent();
+  const mapviz::CanvasContext context(canvas_);
+  if (context.Current()) {
+    ReleaseGl();
   }
   delete offscreen_surface_;
   offscreen_surface_ = nullptr;
+}
+
+void RobotModelPlugin::ReleaseGl()
+{
+  // This waits for a bake, which shares textures with the canvas's context.
+  FreeBakedImage();
+  {
+    std::lock_guard<std::mutex> lock(geometry_mutex_);
+    RetireTextures();
+  }
+  FreeRetiredTextures();
+  buffer_25d_.destroy();
 }
 
 QWidget * RobotModelPlugin::GetConfigWidget(QWidget * parent)
@@ -1221,6 +1202,8 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
         const int canvas_max_dim = off_screen ?
           kOffScreenMaxDim :
           std::max(canvas_->width(), canvas_->height());
+        // It isn't always the one that Initialize() saw; see ReleaseGl().
+        main_gl_context_ = canvas_->context();
         auto geoms_copy = geometries_;
         bake_thread_ = std::thread(
           [this, geoms = std::move(geoms_copy), scale, canvas_max_dim, off_screen]() {
@@ -1265,7 +1248,7 @@ void RobotModelPlugin::RetireTextures()
   const bool baking = bake_in_progress_;
   for (const auto & geom : geometries_) {
     for (const auto & texture : geom.textures) {
-      if (baking || texture->gl_id != 0) {
+      if (baking || texture->gl_texture.Exists()) {
         retired_textures_.push_back(texture);
       }
     }
@@ -1284,10 +1267,7 @@ void RobotModelPlugin::FreeRetiredTextures()
     textures.swap(retired_textures_);
   }
   for (const auto & texture : textures) {
-    if (texture->gl_id != 0) {
-      glDeleteTextures(1, &texture->gl_id);
-      texture->gl_id = 0;
-    }
+    texture->gl_texture.Release();
   }
 }
 
@@ -1426,7 +1406,7 @@ void RobotModelPlugin::Draw25d(double x, double y, double scale)
     if (batch.texture) {
       glEnable(GL_TEXTURE_2D);
       glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-      glBindTexture(GL_TEXTURE_2D, batch.texture->gl_id);
+      batch.texture->gl_texture.Bind();
       glEnableClientState(GL_TEXTURE_COORD_ARRAY);
     } else {
       glDisable(GL_TEXTURE_2D);
@@ -1580,7 +1560,7 @@ void RobotModelPlugin::rebakeRaster(
   {
     const LinkGeometry::MeshFace * mf;
     QColor fill;
-    GLuint tex_id;
+    const TextureData * texture;  // null for a flat color
     QColor tint;
     double avg_z;
   };
@@ -1591,8 +1571,8 @@ void RobotModelPlugin::rebakeRaster(
     for (const auto & mf : geom.mesh_faces) {
       if (!mf.faces_up) {continue;}
       const double avg_z = (mf.verts[0].z() + mf.verts[1].z() + mf.verts[2].z()) / 3.0;
-      const GLuint tex_id = mf.texture ? geom.textures[*mf.texture]->gl_id : 0u;
-      all_faces.push_back({&mf, fill, tex_id, tint, avg_z});
+      const TextureData * texture = mf.texture ? geom.textures[*mf.texture].get() : nullptr;
+      all_faces.push_back({&mf, fill, texture, tint, avg_z});
     }
   }
   std::sort(
@@ -1601,15 +1581,15 @@ void RobotModelPlugin::rebakeRaster(
 
   // Render sorted faces; batch consecutive solid-color faces for efficiency.
   bool in_solid_batch = false;
-  GLuint current_tex = 0;
+  const TextureData * current_tex = nullptr;
   for (const auto & af : all_faces) {
-    if (af.tex_id != 0) {
+    if (af.texture) {
       if (in_solid_batch) {glEnd(); in_solid_batch = false;}
-      if (af.tex_id != current_tex) {
-        current_tex = af.tex_id;
+      if (af.texture != current_tex) {
+        current_tex = af.texture;
         glEnable(GL_TEXTURE_2D);
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        glBindTexture(GL_TEXTURE_2D, current_tex);
+        current_tex->gl_texture.Bind();
       }
       glBegin(GL_TRIANGLES);
       for (int i = 0; i < 3; ++i) {
@@ -1620,10 +1600,10 @@ void RobotModelPlugin::rebakeRaster(
       }
       glEnd();
     } else {
-      if (current_tex != 0) {
+      if (current_tex) {
         if (in_solid_batch) {glEnd(); in_solid_batch = false;}
         glDisable(GL_TEXTURE_2D);
-        current_tex = 0;
+        current_tex = nullptr;
       }
       if (!in_solid_batch) {glBegin(GL_TRIANGLES); in_solid_batch = true;}
       const QColor fc = af.mf->color.isValid() ? af.mf->color : af.fill;
@@ -1635,7 +1615,7 @@ void RobotModelPlugin::rebakeRaster(
     }
   }
   if (in_solid_batch) {glEnd();}
-  if (current_tex != 0) {glDisable(GL_TEXTURE_2D);}
+  if (current_tex) {glDisable(GL_TEXTURE_2D);}
 
   // Ensure all GPU work is visible to the main context before handing off.
   glFinish();

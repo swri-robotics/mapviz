@@ -50,6 +50,7 @@
 
 #include <mapviz/config_widget_holder.hpp>
 #include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/texture.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <tf2/LinearMath/Transform.hpp>
@@ -67,16 +68,17 @@ class RobotModelPlugin : public mapviz::MapvizPlugin
   friend class RobotModelPluginTest;
 
 public:
-  // Holds a diffuse texture image plus its lazy-uploaded GL texture ID.
-  // Shared via shared_ptr so the GL ID persists across Transform() rebuilds.
-  // The GL ID belongs to the bake thread while a bake is running, and to the
-  // GUI thread the rest of the time.
+  // Holds a diffuse texture image plus its lazy-uploaded GL texture.
+  // Shared via shared_ptr so the GL texture persists across Transform()
+  // rebuilds.  It belongs to the bake thread while a bake is running, and to
+  // the GUI thread the rest of the time.
   struct TextureData
   {
     std::vector<uint8_t> rgb_data;  // RGB8, row-major, top-row first
     int width{0};
     int height{0};
-    mutable uint32_t gl_id{0};  // 0 = not yet uploaded
+    mutable mapviz::Texture gl_texture{
+      mapviz::Texture::Scaling::Mipmapped, mapviz::Texture::Edges::Repeat};
   };
 
   struct LinkGeometry
@@ -144,6 +146,7 @@ public:
 
   bool Initialize(QOpenGLWidget * canvas) override;
   void Shutdown() override;
+  void ReleaseGl() override;
   QWidget * GetConfigWidget(QWidget * parent) override;
 
 protected:
@@ -247,6 +250,7 @@ private:
   std::atomic<bool> urdf_dirty_{true};
   std::thread bake_thread_;
 
+  /// The canvas's context, for the bake thread to share textures with.
   QOpenGLContext * main_gl_context_{nullptr};
   QOffscreenSurface * offscreen_surface_{nullptr};
 };

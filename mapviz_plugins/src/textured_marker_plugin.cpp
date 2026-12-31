@@ -265,17 +265,10 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       bpp = 1;
     } else {
       // There is nothing to draw, so drop the marker's texture, along with
-      // any pixels still waiting for Draw() to upload.  This image used to
-      // empty the buffer and resize the texture while leaving an earlier
-      // image's pixels flagged for upload, and the upload then read the new
-      // size's worth of pixels from the empty buffer.
+      // any pixels still waiting for Draw() to upload.
       RCLCPP_WARN(Logger(), "Unsupported encoding: %s", marker.image.encoding.c_str());
       ReleaseTexture(markerData);
-      markerData.texture_.clear();
-      markerData.texture_width_ = 0;
-      markerData.texture_height_ = 0;
-      markerData.encoding_.clear();
-      markerData.texture_dirty_ = false;
+      markerData.pixels_.clear();
       return;
     }
 
@@ -293,7 +286,7 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
     }
     const size_t row_bytes = width * bpp;
     const size_t step = marker.image.step;
-    if (bpp != 0 && height > 0 && (step < row_bytes || marker.image.data.size() < step * height)) {
+    if (height > 0 && (step < row_bytes || marker.image.data.size() < step * height)) {
       RCLCPP_ERROR(
         Logger(),
         "TexturedMarker image of %zu by %zu needs a step of at least %zu and %zu bytes of "
@@ -303,50 +296,19 @@ void TexturedMarkerPlugin::ProcessMarker(const marti_visualization_msgs::msg::Te
       return;
     }
 
-    // Each side of the texture is a power of two on its own.  A square
-    // texture on the longer side made a long, thin image of a few kilobytes
-    // take hundreds of megabytes.
-    const auto power_of_two = [](size_t side) {
-        int32_t size = 1;
-        while (static_cast<size_t>(size) < side) {
-          size = size << 1;
-        }
-        return size;
-      };
-    const int32_t new_width = power_of_two(width);
-    const int32_t new_height = power_of_two(height);
-
-    if (new_width != markerData.texture_width_ || new_height != markerData.texture_height_ ||
-      markerData.encoding_ != marker.image.encoding)
-    {
-      // Draw() makes a new texture of the new size.
-      ReleaseTexture(markerData);
-      markerData.texture_width_ = new_width;
-      markerData.texture_height_ = new_height;
-      markerData.encoding_ = marker.image.encoding;
-      markerData.texture_.assign(
-        static_cast<size_t>(markerData.texture_width_) *
-        static_cast<size_t>(markerData.texture_height_) * bpp, 0);
-    }
-
-    // Copy the image into the top left of the power of two texture.
     // OpenGL needs the canvas's context, which only Draw() has, so this only
-    // fills in the pixels and leaves uploading them to Draw().
-    if (bpp != 0) {
-      for (size_t row = 0; row < height; row++) {
-        std::copy_n(
-          marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * step),
-          row_bytes,
-          markerData.texture_.begin() +
-          static_cast<std::ptrdiff_t>(row * static_cast<size_t>(markerData.texture_width_) * bpp));
-      }
-      markerData.texture_dirty_ = true;
+    // keeps the pixels and leaves uploading them to Draw().
+    markerData.pixels_.resize(row_bytes * height);
+    for (size_t row = 0; row < height; row++) {
+      std::copy_n(
+        marker.image.data.begin() + static_cast<std::ptrdiff_t>(row * step),
+        row_bytes,
+        markerData.pixels_.begin() + static_cast<std::ptrdiff_t>(row * row_bytes));
     }
-
-    markerData.texture_x_ = static_cast<float>(marker.image.width) /
-      static_cast<float>(markerData.texture_width_);
-    markerData.texture_y_ = static_cast<float>(marker.image.height) /
-      static_cast<float>(markerData.texture_height_);
+    markerData.width_ = static_cast<int32_t>(width);
+    markerData.height_ = static_cast<int32_t>(height);
+    markerData.encoding_ = marker.image.encoding;
+    markerData.texture_.Invalidate();
   } else {
     auto ns = markers_.find(marker.ns);
     if (ns != markers_.end()) {
@@ -387,9 +349,8 @@ void TexturedMarkerPlugin::TransformMarker(MarkerData & marker)
 
 void TexturedMarkerPlugin::ReleaseTexture(MarkerData & marker)
 {
-  if (marker.texture_id_ != -1) {
-    textures_to_delete_.push_back(static_cast<GLuint>(marker.texture_id_));
-    marker.texture_id_ = -1;
+  if (marker.texture_.Exists()) {
+    textures_to_delete_.push_back(std::move(marker.texture_));
   }
 }
 
@@ -419,53 +380,31 @@ void TexturedMarkerPlugin::RemoveExpiredMarkers(const rclcpp::Time & now)
 
 void TexturedMarkerPlugin::DeleteReleasedTextures()
 {
-  if (!textures_to_delete_.empty()) {
-    glDeleteTextures(static_cast<GLsizei>(textures_to_delete_.size()), textures_to_delete_.data());
-    textures_to_delete_.clear();
+  for (mapviz::Texture & texture : textures_to_delete_) {
+    texture.Release();
   }
+  textures_to_delete_.clear();
 }
 
 void TexturedMarkerPlugin::UploadTexture(MarkerData & marker)
 {
   GLenum format = GL_LUMINANCE;
-  GLint internal_format = GL_LUMINANCE;
   if (marker.encoding_ == sensor_msgs::image_encodings::BGRA8) {
     format = GL_BGRA;
-    internal_format = GL_RGBA;
   } else if (marker.encoding_ == sensor_msgs::image_encodings::BGR8) {
     format = GL_BGR;
-    internal_format = GL_RGB;
   }
+  marker.texture_.Upload(format, marker.width_, marker.height_, marker.pixels_.data());
+}
 
-  if (marker.texture_id_ == -1) {
-    GLuint id = 0;
-    glGenTextures(1, &id);
-    marker.texture_id_ = static_cast<int32_t>(id);
+void TexturedMarkerPlugin::ReleaseGl()
+{
+  for (auto & ns : markers_) {
+    for (auto & marker : ns.second) {
+      marker.second.texture_.Release();
+    }
   }
-
-  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(marker.texture_id_));
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-
-  glTexImage2D(
-    GL_TEXTURE_2D,
-    0,
-    internal_format,
-    marker.texture_width_,
-    marker.texture_height_,
-    0,
-    format,
-    GL_UNSIGNED_BYTE,
-    marker.texture_.data());
-
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  marker.texture_dirty_ = false;
+  DeleteReleasedTextures();
 }
 
 void TexturedMarkerPlugin::Shutdown()
@@ -524,34 +463,34 @@ void TexturedMarkerPlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
     std::map<int, MarkerData>::iterator markerIter;
     for (markerIter = nsIter->second.begin(); markerIter != nsIter->second.end(); ++markerIter) {
       MarkerData & marker = markerIter->second;
-      if (marker.texture_dirty_) {
+      if (marker.pixels_.empty()) {
+        continue;
+      }
+      if (marker.texture_.NeedsUpload()) {
         UploadTexture(marker);
       }
 
-      if (marker.transformed && marker.texture_id_ != -1) {
+      if (marker.transformed) {
         glEnable(GL_TEXTURE_2D);
 
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(marker.texture_id_));
+        marker.texture_.Bind();
 
         glBegin(GL_TRIANGLES);
 
         glColor4f(1.0f, 1.0f, 1.0f, DrawnAlpha(marker));
 
-        double marker_x = marker.texture_x_;
-        double marker_y = marker.texture_y_;
-
         glTexCoord2d(0, 0); glVertex2d(
           marker.transformed_quad_[0].x(), marker.transformed_quad_[0].y());
-        glTexCoord2d(marker_x, 0); glVertex2d(
+        glTexCoord2d(1, 0); glVertex2d(
           marker.transformed_quad_[1].x(), marker.transformed_quad_[1].y());
-        glTexCoord2d(marker_x, marker_y); glVertex2d(
+        glTexCoord2d(1, 1); glVertex2d(
           marker.transformed_quad_[2].x(), marker.transformed_quad_[2].y());
 
         glTexCoord2d(0, 0); glVertex2d(
           marker.transformed_quad_[3].x(), marker.transformed_quad_[3].y());
-        glTexCoord2d(marker_x, marker_y); glVertex2d(
+        glTexCoord2d(1, 1); glVertex2d(
           marker.transformed_quad_[4].x(), marker.transformed_quad_[4].y());
-        glTexCoord2d(0, marker_y); glVertex2d(
+        glTexCoord2d(0, 1); glVertex2d(
           marker.transformed_quad_[5].x(), marker.transformed_quad_[5].y());
 
         glEnd();
@@ -581,7 +520,7 @@ void TexturedMarkerPlugin::ReportDrawnMarkers()
         // TransformMarker() has reported it.
         return;
       }
-      if (marker.texture_id_ == -1) {
+      if (marker.pixels_.empty()) {
         continue;
       }
       drawn = true;

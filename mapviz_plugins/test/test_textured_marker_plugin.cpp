@@ -28,12 +28,12 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QLabel>
-#include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QSlider>
 #include <QString>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
@@ -45,6 +45,7 @@
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <marti_visualization_msgs/msg/textured_marker.hpp>
+#include <mapviz/texture.hpp>
 #include <mapviz_plugins/textured_marker_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -80,6 +81,18 @@ TexturedMarker Marker(int32_t id = 1, int32_t lifetime_seconds = 0)
   marker.image.data = {1, 2, 3, 4, 5, 6};
   return marker;
 }
+
+/// A texture that has the latest image, without needing OpenGL to make one.
+class UploadedTexture : public mapviz::Texture
+{
+public:
+  UploadedTexture()
+  : Texture(Scaling::Sharp)
+  {
+    id_ = 7;
+    current_ = true;
+  }
+};
 }  // namespace
 
 namespace mapviz_plugins
@@ -113,10 +126,12 @@ protected:
   TexturedMarkerPlugin::MarkerData & Data(int32_t id) {return plugin_.markers_.at("test").at(id);}
 
   /// Stands in for Draw() making the marker's texture.
-  void GiveTexture(int32_t id, int32_t texture)
+  void GiveTexture(int32_t id) {Data(id).texture_ = UploadedTexture();}
+
+  /// Whether Draw() has an image to upload for the marker.
+  bool WaitsForUpload(int32_t id)
   {
-    Data(id).texture_id_ = texture;
-    Data(id).texture_dirty_ = false;
+    return !Data(id).pixels_.empty() && Data(id).texture_.NeedsUpload();
   }
 
   /// Puts the origin of "odom" at (@p x, 0) in "map", at @p time, or always if
@@ -151,7 +166,10 @@ protected:
   /// Shows the status that Draw() ends with.
   void Report() {plugin_.ReportDrawnMarkers();}
 
-  std::vector<GLuint> Released() const {return plugin_.textures_to_delete_;}
+  /// The number of textures that Draw() has yet to delete.
+  size_t Released() const {return plugin_.textures_to_delete_.size();}
+
+  void ReleaseGl() {plugin_.ReleaseGl();}
 
   rclcpp::Time Now() {return plugin_.Now();}
 
@@ -173,14 +191,11 @@ TEST_F(TexturedMarkerPluginTest, KeepsTheImageForDrawToUpload)
   Receive(Marker());
 
   auto & data = Data(1);
-  EXPECT_EQ(-1, data.texture_id_);
-  EXPECT_TRUE(data.texture_dirty_);
-  // The 2 by 1 image fills a 2 by 1 texture.
-  EXPECT_EQ(2, data.texture_width_);
-  EXPECT_EQ(1, data.texture_height_);
-  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), data.texture_);
-  EXPECT_FLOAT_EQ(1.0f, data.texture_x_);
-  EXPECT_FLOAT_EQ(1.0f, data.texture_y_);
+  EXPECT_FALSE(data.texture_.Exists());
+  EXPECT_TRUE(WaitsForUpload(1));
+  EXPECT_EQ(2, data.width_);
+  EXPECT_EQ(1, data.height_);
+  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), data.pixels_);
 }
 
 TEST_F(TexturedMarkerPluginTest, MarkerWithALifetimeExpires)
@@ -224,20 +239,20 @@ TEST_F(TexturedMarkerPluginTest, ReleasesTexturesOfMarkersThatGo)
   Receive(Marker(1, 1));
   Receive(Marker(2));
   Receive(Marker(3));
-  GiveTexture(1, 11);
-  GiveTexture(2, 12);
-  GiveTexture(3, 13);
+  GiveTexture(1);
+  GiveTexture(2);
+  GiveTexture(3);
 
   RemoveExpired(Now() + rclcpp::Duration::from_seconds(60.0));
-  EXPECT_EQ((std::vector<GLuint>{11}), Released());
+  EXPECT_EQ(1u, Released());
 
   TexturedMarker remove = Marker(2);
   remove.action = TexturedMarker::DELETE;
   Receive(remove);
-  EXPECT_EQ((std::vector<GLuint>{11, 12}), Released());
+  EXPECT_EQ(2u, Released());
 
   ClearHistory();
-  EXPECT_EQ((std::vector<GLuint>{11, 12, 13}), Released());
+  EXPECT_EQ(3u, Released());
   EXPECT_FALSE(Has(3));
 }
 
@@ -245,32 +260,36 @@ TEST_F(TexturedMarkerPluginTest, ReleasesTexturesWhenTheTopicChanges)
 {
   ChangeTopic("/textured_markers");
   Receive(Marker());
-  GiveTexture(1, 21);
+  GiveTexture(1);
 
   ChangeTopic("/other_textured_markers");
-  EXPECT_EQ((std::vector<GLuint>{21}), Released());
+  EXPECT_EQ(1u, Released());
   EXPECT_FALSE(Has(1));
 }
 
-TEST_F(TexturedMarkerPluginTest, LargerImageGetsANewTexture)
+TEST_F(TexturedMarkerPluginTest, UploadsAnImageOfAnotherSize)
 {
   Receive(Marker());
-  GiveTexture(1, 31);
+  GiveTexture(1);
+  EXPECT_FALSE(WaitsForUpload(1));
 
-  TexturedMarker larger = Marker();
-  larger.image.width = 3;
-  larger.image.step = 9;
-  larger.image.data = std::vector<uint8_t>(9, 7);
-  Receive(larger);
+  TexturedMarker other = Marker();
+  other.image.width = 1;
+  other.image.height = 3;
+  other.image.step = 3;
+  other.image.data = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+  Receive(other);
 
-  EXPECT_EQ((std::vector<GLuint>{31}), Released());
-  EXPECT_EQ(-1, Data(1).texture_id_);
-  EXPECT_TRUE(Data(1).texture_dirty_);
-  EXPECT_EQ(4, Data(1).texture_width_);
-  EXPECT_EQ(1, Data(1).texture_height_);
+  EXPECT_TRUE(WaitsForUpload(1));
+  EXPECT_EQ(1, Data(1).width_);
+  EXPECT_EQ(3, Data(1).height_);
+  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9}), Data(1).pixels_);
+  // It goes in the texture that the marker has.
+  EXPECT_TRUE(Data(1).texture_.Exists());
+  EXPECT_EQ(0u, Released());
 }
 
-TEST_F(TexturedMarkerPluginTest, FitsTheTextureToEachSideOfTheImage)
+TEST_F(TexturedMarkerPluginTest, KeepsOnlyThePixelsOfTheImage)
 {
   // The texture was square, a power of two on the image's longer side, so
   // this 12 KiB image took a 192 MiB texture.
@@ -280,28 +299,29 @@ TEST_F(TexturedMarkerPluginTest, FitsTheTextureToEachSideOfTheImage)
   marker.image.data = std::vector<uint8_t>(marker.image.step, 7);
   Receive(marker);
 
-  ASSERT_TRUE(Data(1).texture_dirty_);
-  EXPECT_EQ(8192, Data(1).texture_width_);
-  EXPECT_EQ(1, Data(1).texture_height_);
-  EXPECT_EQ(8192u * 3u, Data(1).texture_.size());
-  EXPECT_FLOAT_EQ(4097.0f / 8192.0f, Data(1).texture_x_);
-  EXPECT_FLOAT_EQ(1.0f, Data(1).texture_y_);
+  ASSERT_TRUE(WaitsForUpload(1));
+  EXPECT_EQ(4097, Data(1).width_);
+  EXPECT_EQ(1, Data(1).height_);
+  EXPECT_EQ(4097u * 3u, Data(1).pixels_.size());
 }
 
-TEST_F(TexturedMarkerPluginTest, TallerImageGetsANewTexture)
+TEST_F(TexturedMarkerPluginTest, UploadsAgainAfterReleasingItsTextures)
 {
-  Receive(Marker());
-  GiveTexture(1, 31);
+  // In a new OpenGL context, the markers were white until they were sent
+  // again (#1336).
+  Receive(Marker(1));
+  Receive(Marker(2));
+  GiveTexture(1);
+  GiveTexture(2);
+  ClearHistory();
+  Receive(Marker(1));
+  GiveTexture(1);
+  ASSERT_FALSE(WaitsForUpload(1));
 
-  TexturedMarker taller = Marker();
-  taller.image.height = 3;
-  taller.image.data = std::vector<uint8_t>(18, 7);
-  Receive(taller);
-
-  EXPECT_EQ((std::vector<GLuint>{31}), Released());
-  EXPECT_EQ(2, Data(1).texture_width_);
-  EXPECT_EQ(4, Data(1).texture_height_);
-  EXPECT_FLOAT_EQ(0.75f, Data(1).texture_y_);
+  ReleaseGl();
+  EXPECT_TRUE(WaitsForUpload(1));
+  EXPECT_FALSE(Data(1).texture_.Exists());
+  EXPECT_EQ(0u, Released());
 }
 
 TEST_F(TexturedMarkerPluginTest, DropsAnImageWithTooLittleData)
@@ -309,7 +329,7 @@ TEST_F(TexturedMarkerPluginTest, DropsAnImageWithTooLittleData)
   TexturedMarker marker = Marker();
   marker.image.data.resize(3);
   Receive(marker);
-  EXPECT_FALSE(Data(1).texture_dirty_);
+  EXPECT_FALSE(WaitsForUpload(1));
 }
 
 TEST_F(TexturedMarkerPluginTest, DropsAnImageWhoseSizeOverflows)
@@ -323,8 +343,7 @@ TEST_F(TexturedMarkerPluginTest, DropsAnImageWhoseSizeOverflows)
   marker.image.step = 0;
   marker.image.data.clear();
   Receive(marker);
-  EXPECT_FALSE(Data(1).texture_dirty_);
-  EXPECT_TRUE(Data(1).texture_.empty());
+  EXPECT_TRUE(Data(1).pixels_.empty());
 }
 
 TEST_F(TexturedMarkerPluginTest, DropsAnImageWithAStepShorterThanARow)
@@ -333,7 +352,7 @@ TEST_F(TexturedMarkerPluginTest, DropsAnImageWithAStepShorterThanARow)
   marker.image.step = 2;
   marker.image.data.resize(2);
   Receive(marker);
-  EXPECT_FALSE(Data(1).texture_dirty_);
+  EXPECT_FALSE(WaitsForUpload(1));
 }
 
 TEST_F(TexturedMarkerPluginTest, ReadsRowsAtTheImageStep)
@@ -345,20 +364,20 @@ TEST_F(TexturedMarkerPluginTest, ReadsRowsAtTheImageStep)
   marker.image.data = {1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0};
   Receive(marker);
 
-  ASSERT_TRUE(Data(1).texture_dirty_);
-  ASSERT_EQ(2, Data(1).texture_width_);
-  ASSERT_EQ(2, Data(1).texture_height_);
+  ASSERT_TRUE(WaitsForUpload(1));
+  ASSERT_EQ(2, Data(1).width_);
+  ASSERT_EQ(2, Data(1).height_);
   EXPECT_EQ(
-    (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), Data(1).texture_);
+    (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}), Data(1).pixels_);
 }
 
 TEST_F(TexturedMarkerPluginTest, DropsTheTextureForAnUnsupportedEncoding)
 {
   // The first image waits for Draw() to upload it when the second arrives.
   Receive(Marker());
-  GiveTexture(1, 31);
+  GiveTexture(1);
   Receive(Marker());
-  ASSERT_TRUE(Data(1).texture_dirty_);
+  ASSERT_TRUE(WaitsForUpload(1));
 
   TexturedMarker unsupported = Marker();
   unsupported.image.encoding = "rgb8";
@@ -370,15 +389,14 @@ TEST_F(TexturedMarkerPluginTest, DropsTheTextureForAnUnsupportedEncoding)
 
   // Nothing is left for Draw() to upload, so it can't read 16 by 32 pixels
   // from an empty buffer.
-  EXPECT_FALSE(Data(1).texture_dirty_);
-  EXPECT_TRUE(Data(1).texture_.empty());
-  EXPECT_EQ(-1, Data(1).texture_id_);
-  EXPECT_EQ((std::vector<GLuint>{31}), Released());
+  EXPECT_TRUE(Data(1).pixels_.empty());
+  EXPECT_FALSE(Data(1).texture_.Exists());
+  EXPECT_EQ(1u, Released());
 
   // A drawable image afterwards gets a texture again.
   Receive(Marker());
-  EXPECT_TRUE(Data(1).texture_dirty_);
-  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), Data(1).texture_);
+  EXPECT_TRUE(WaitsForUpload(1));
+  EXPECT_EQ((std::vector<uint8_t>{1, 2, 3, 4, 5, 6}), Data(1).pixels_);
 }
 
 TEST_F(TexturedMarkerPluginTest, DrawsAMarkerThatArrivedBeforeItsTransform)
@@ -481,19 +499,19 @@ TEST_F(TexturedMarkerPluginTest, SaysWhenAMarkerIsInvisible)
 {
   // A publisher that doesn't set the alpha sends 0.
   Receive(Marker(1));
-  GiveTexture(1, 11);
+  GiveTexture(1);
   Report();
   EXPECT_EQ("OK", Status());
 
   TexturedMarker unset = Marker(2);
   unset.alpha = 0.0f;
   Receive(unset);
-  GiveTexture(2, 12);
+  GiveTexture(2);
   Report();
   EXPECT_EQ("Marker test/2 can't be seen, because its alpha is 0", Status());
 
   Receive(Marker(2));
-  GiveTexture(2, 12);
+  GiveTexture(2);
   Report();
   EXPECT_EQ("OK", Status());
 

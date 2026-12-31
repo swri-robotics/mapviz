@@ -486,6 +486,11 @@ bool ImagePlugin::Initialize(QOpenGLWidget * canvas)
 void ImagePlugin::Shutdown()
 {
   const mapviz::CanvasContext context(canvas_);
+  ReleaseGl();
+}
+
+void ImagePlugin::ReleaseGl()
+{
   overlay_.Release();
 }
 
