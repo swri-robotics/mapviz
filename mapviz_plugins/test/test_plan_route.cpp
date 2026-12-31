@@ -30,10 +30,14 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QObject>
+#include <QPointF>
 #include <QString>
+#include <Qt>
 
 #include <algorithm>
 #include <atomic>
@@ -51,6 +55,7 @@
 #include <marti_nav_msgs/msg/route.hpp>
 #include <marti_nav_msgs/srv/plan_route.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <mapviz/map_canvas.hpp>
 #include <mapviz_plugins/plan_route_plugin.hpp>
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
@@ -138,6 +143,17 @@ bool WaitFor(const std::function<bool()> & condition)
   return true;
 }
 
+/// Two waypoints far enough apart to press on either.
+std::vector<geometry_msgs::msg::Pose> WaypointsOnCanvas()
+{
+  std::vector<geometry_msgs::msg::Pose> waypoints(2);
+  waypoints[0].position.x = 20;
+  waypoints[0].position.y = 20;
+  waypoints[1].position.x = 80;
+  waypoints[1].position.y = 20;
+  return waypoints;
+}
+
 void AddTransform(tf2_ros::Buffer & buffer, const std::string & parent, const std::string & child)
 {
   geometry_msgs::msg::TransformStamped transform;
@@ -218,6 +234,47 @@ protected:
 
   void Draw() {plugin_.Draw(0.0, 0.0, 1.0);}
 
+  /// Sends the canvas's mouse events to the plugin, as Initialize() does.  The
+  /// map frame is wgs84 and the canvas is never shown, so a waypoint's
+  /// longitude and latitude are also its pixel.
+  void UseCanvas()
+  {
+    UseTf(std::make_shared<tf2_ros::Buffer>(g_node->get_clock()));
+    plugin_.target_frame_ = "wgs84";
+    plugin_.map_canvas_ = &canvas_;
+    canvas_.installEventFilter(&plugin_);
+  }
+
+  /// Sends a mouse event to the plugin and returns whether it used the event.
+  bool Mouse(QEvent::Type type, const QPointF & position, Qt::MouseButton button = Qt::LeftButton)
+  {
+    const bool moved = type == QEvent::MouseMove;
+    QMouseEvent event(
+      type, position, position, moved ? Qt::NoButton : button,
+      type == QEvent::MouseButtonRelease ? Qt::NoButton : button, Qt::NoModifier);
+    return plugin_.eventFilter(&canvas_, &event);
+  }
+
+  /// Presses the left button at @p from and moves to @p to in ten steps.
+  void Drag(const QPointF & from, const QPointF & to)
+  {
+    EXPECT_TRUE(Mouse(QEvent::MouseButtonPress, from));
+    for (int i = 1; i <= 10; i++) {
+      EXPECT_TRUE(Mouse(QEvent::MouseMove, from + (to - from) * (i / 10.0)));
+    }
+  }
+
+  /// Hides or shows the display the way its check box does.
+  void ToggleVisible(bool visible) {plugin_.SetVisible(visible);}
+
+  /// Has every transform fail, as when the map frame goes away.
+  void LoseTransforms() {plugin_.target_frame_ = "gone";}
+
+  QPointF WaypointAt(size_t i) const
+  {
+    return {plugin_.waypoints_[i].position.x, plugin_.waypoints_[i].position.y};
+  }
+
   /// Waits until the plugin has handled @p count service responses.
   ::testing::AssertionResult WaitForResponses(int count)
   {
@@ -242,6 +299,8 @@ protected:
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::atomic<bool> spinning_{false};
   std::thread spin_thread_;
+  // Outlives the plugin, which removes its event filter from it.
+  mapviz::MapCanvas canvas_;
   PlanRoutePlugin plugin_;
   int responses_ = 0;
 };
@@ -500,6 +559,99 @@ TEST_F(PlanRoutePluginTest, DoesNotWaitForAWgs84FrameTfCannotConnect)
     Draw();
   }
   EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+}
+
+TEST_F(PlanRoutePluginTest, PlansOnceForADraggedWaypoint)
+{
+  MockPlanner planner("/test_plan_route/dragged", true);
+  SetService("/test_plan_route/dragged");
+  UseCanvas();
+  ASSERT_TRUE(PlanAndWait(WaypointsOnCanvas()));
+
+  // Each move used to drop the preview and send another request (#1259).
+  Drag(QPointF(80, 20), QPointF(80, 70));
+  EXPECT_EQ(QPointF(80, 70), WaypointAt(1));
+  EXPECT_TRUE(HasPreview());
+
+  EXPECT_TRUE(Mouse(QEvent::MouseButtonRelease, QPointF(80, 75)));
+  EXPECT_FALSE(HasPreview());
+  ASSERT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+
+  // The service answers in order, so any requests from the moves are here too.
+  const std::vector<PlanRoute::Request> requests = planner.Requests();
+  ASSERT_EQ(2u, requests.size());
+  EXPECT_DOUBLE_EQ(80, requests[1].waypoints[1].position.x);
+  EXPECT_DOUBLE_EQ(75, requests[1].waypoints[1].position.y);
+
+  // Without the button held, moving the mouse moves nothing.
+  EXPECT_FALSE(Mouse(QEvent::MouseMove, QPointF(80, 90), Qt::NoButton));
+  EXPECT_EQ(QPointF(80, 75), WaypointAt(1));
+}
+
+TEST_F(PlanRoutePluginTest, PlansAfterADragThatHidingTheDisplayEnds)
+{
+  MockPlanner planner("/test_plan_route/drag_hidden", true);
+  SetService("/test_plan_route/drag_hidden");
+  UseCanvas();
+  ASSERT_TRUE(PlanAndWait(WaypointsOnCanvas()));
+
+  // The display doesn't see the mouse released, so the route to where the
+  // waypoint was must not stay.
+  Drag(QPointF(80, 20), QPointF(80, 70));
+  ToggleVisible(false);
+  EXPECT_FALSE(HasPreview());
+
+  ToggleVisible(true);
+  EXPECT_FALSE(Mouse(QEvent::MouseMove, QPointF(80, 90), Qt::NoButton));
+  EXPECT_EQ(QPointF(80, 70), WaypointAt(1));
+  Retry();
+  ASSERT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+  EXPECT_DOUBLE_EQ(70, planner.Requests().back().waypoints[1].position.y);
+}
+
+TEST_F(PlanRoutePluginTest, PlansAfterADragThatAnotherButtonEnds)
+{
+  MockPlanner planner("/test_plan_route/drag_interrupted", true);
+  SetService("/test_plan_route/drag_interrupted");
+  UseCanvas();
+  ASSERT_TRUE(PlanAndWait(WaypointsOnCanvas()));
+
+  Drag(QPointF(80, 20), QPointF(80, 70));
+  Mouse(QEvent::MouseButtonPress, QPointF(80, 70), Qt::MiddleButton);
+  EXPECT_FALSE(HasPreview());
+  ASSERT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+  EXPECT_DOUBLE_EQ(70, planner.Requests().back().waypoints[1].position.y);
+}
+
+TEST_F(PlanRoutePluginTest, PlansAfterADragThatLosesItsTransform)
+{
+  MockPlanner planner("/test_plan_route/drag_no_transform", true);
+  SetService("/test_plan_route/drag_no_transform");
+  UseCanvas();
+  ASSERT_TRUE(PlanAndWait(WaypointsOnCanvas()));
+
+  // The waypoint stays where it was last dragged to.
+  Drag(QPointF(80, 20), QPointF(80, 70));
+  LoseTransforms();
+  EXPECT_TRUE(Mouse(QEvent::MouseButtonRelease, QPointF(80, 75)));
+  EXPECT_FALSE(HasPreview());
+  ASSERT_TRUE(WaitFor([this]() {return HasPreview();})) << "status: " << Status();
+  EXPECT_DOUBLE_EQ(70, planner.Requests().back().waypoints[1].position.y);
+}
+
+TEST_F(PlanRoutePluginTest, ClearingEndsADrag)
+{
+  MockPlanner planner("/test_plan_route/drag_cleared", true);
+  SetService("/test_plan_route/drag_cleared");
+  UseCanvas();
+  ASSERT_TRUE(PlanAndWait(WaypointsOnCanvas()));
+
+  Drag(QPointF(80, 20), QPointF(80, 70));
+  Clear();
+  EXPECT_FALSE(Mouse(QEvent::MouseMove, QPointF(80, 75)));
+  EXPECT_FALSE(Mouse(QEvent::MouseButtonRelease, QPointF(80, 75)));
+  EXPECT_FALSE(HasPreview());
+  EXPECT_EQ(1u, planner.Requests().size());
 }
 
 int main(int argc, char ** argv)

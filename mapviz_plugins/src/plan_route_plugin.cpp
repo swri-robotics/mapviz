@@ -71,7 +71,6 @@
 #include "swri_route_util/route_point.h"
 #include "swri_route_util/route_point_inline.h"
 #include "swri_transform_util/transform.h"
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <mapviz/color_button.hpp>
 #include <mapviz/status_label.hpp>
@@ -98,6 +97,7 @@ PlanRoutePlugin::PlanRoutePlugin()
   , failed_service_(false)
   , plan_request_(0)
   , selected_point_(-1)
+  , waypoint_moved_(false)
   , is_mouse_down_(false)
   , mouse_down_time_(0)
   , max_ms_(Q_INT64_C(500))
@@ -148,6 +148,8 @@ void PlanRoutePlugin::VisibilityChanged(bool visible)
     map_canvas_->installEventFilter(this);
   } else {
     map_canvas_->removeEventFilter(this);
+    // The mouse's release won't be seen.
+    FinishDrag();
   }
 }
 
@@ -286,6 +288,8 @@ void PlanRoutePlugin::Clear()
 {
   ++plan_request_;
   failed_service_ = false;
+  selected_point_ = -1;
+  waypoint_moved_ = false;
   waypoints_.clear();
   route_preview_ = sru::RoutePtr();
 }
@@ -345,9 +349,31 @@ bool PlanRoutePlugin::eventFilter(QObject */*object*/, QEvent * event)
   }
 }
 
-bool PlanRoutePlugin::handleMousePress(QMouseEvent * event)
+void PlanRoutePlugin::DragWaypoint(const QPointF & point)
+{
+  stu::Transform transform;
+  if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
+    QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
+    tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
+    position = transform * position;
+    waypoints_[selected_point_].position.x = position.x();
+    waypoints_[selected_point_].position.y = position.y();
+    waypoint_moved_ = true;
+  }
+}
+
+void PlanRoutePlugin::FinishDrag()
 {
   selected_point_ = -1;
+  if (waypoint_moved_) {
+    waypoint_moved_ = false;
+    PlanRoute();
+  }
+}
+
+bool PlanRoutePlugin::handleMousePress(QMouseEvent * event)
+{
+  FinishDrag();
   int closest_point = 0;
   double closest_distance = std::numeric_limits<double>::max();
 
@@ -398,17 +424,8 @@ bool PlanRoutePlugin::handleMouseRelease(QMouseEvent * event)
 {
   QPointF point = mapviz::MouseEventPosition(event);
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < waypoints_.size()) {
-    stu::Transform transform;
-    if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
-      QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
-      tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-      position = transform * position;
-      waypoints_[selected_point_].position.x = position.x();
-      waypoints_[selected_point_].position.y = position.y();
-      PlanRoute();
-    }
-
-    selected_point_ = -1;
+    DragWaypoint(point);
+    FinishDrag();
     return true;
   } else if (is_mouse_down_) {
     qreal distance = QLineF(mouse_down_pos_, point).length();
@@ -442,17 +459,9 @@ bool PlanRoutePlugin::handleMouseRelease(QMouseEvent * event)
 bool PlanRoutePlugin::handleMouseMove(QMouseEvent * event)
 {
   if (selected_point_ >= 0 && static_cast<size_t>(selected_point_) < waypoints_.size()) {
-    QPointF point = mapviz::MouseEventPosition(event);
-    stu::Transform transform;
-    if (GetTransformWithoutWaiting(stu::_wgs84_frame, target_frame_, transform)) {
-      QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
-      tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
-      position = transform * position;
-      waypoints_[selected_point_].position.y = position.y();
-      waypoints_[selected_point_].position.x = position.x();
-      PlanRoute();
-    }
-
+    // The route is planned once, when the drag ends: a planner may take longer
+    // than the mouse does to move again.
+    DragWaypoint(mapviz::MouseEventPosition(event));
     return true;
   }
   return false;
