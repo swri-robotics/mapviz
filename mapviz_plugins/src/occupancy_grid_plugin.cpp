@@ -183,7 +183,7 @@ OccupancyGridPlugin::OccupancyGridPlugin()
 
   QObject::connect(
     ui_.topic_grid,
-    SIGNAL(textEdited(const QString&)),
+    SIGNAL(editingFinished()),
     this,
     SLOT(TopicGridEdited()));
 
@@ -293,16 +293,16 @@ void OccupancyGridPlugin::connectCallback(const std::string & topic, const rmw_q
 
 void OccupancyGridPlugin::upgradeCheckBoxToggled([[maybe_unused]] bool checked)
 {
-  const std::string topic = ui_.topic_grid->text().trimmed().toStdString();
   update_sub_.reset();
 
   // Only subscribe while the box is actually checked; testing the widget
   // pointer here is always true, so unchecking it used to re-subscribe
   // immediately.  Subscribe() also rejects an empty topic name.
-  if (ui_.checkbox_update->isChecked() && !topic.empty()) {
-    // The same QoS as the grid, as connectCallback() subscribes with.
+  if (ui_.checkbox_update->isChecked() && !topic_.empty()) {
+    // The same topic and QoS as the grid, as connectCallback() subscribes
+    // with.  The topic field may have an edit that isn't finished.
     Subscribe<map_msgs::msg::OccupancyGridUpdate>(
-      topic + "_updates", qos_, update_sub_,
+      topic_ + "_updates", qos_, update_sub_,
       [this](map_msgs::msg::OccupancyGridUpdate::ConstSharedPtr msg) {
         handleGridUpdate(msg);
       });
