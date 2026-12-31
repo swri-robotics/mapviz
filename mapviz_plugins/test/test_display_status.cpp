@@ -36,9 +36,13 @@
 #include <Qt>
 #include <yaml-cpp/yaml.h>
 
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
+#include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz_plugins/attitude_indicator_plugin.hpp>
@@ -49,6 +53,7 @@
 #include <mapviz_plugins/tf_frame_plugin.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include "swri_transform_util/transform_manager.h"
 #include <tf2_ros/buffer.hpp>
 
@@ -128,6 +133,41 @@ protected:
     auto odometry = std::make_shared<nav_msgs::msg::Odometry>();
     odometry->pose.pose.orientation.w = 1.0;
     plugin.handleOdometry(odometry);
+  }
+
+  static void ReceiveSpeed(SpeedometerPlugin & plugin, double speed)
+  {
+    auto odometry = std::make_shared<nav_msgs::msg::Odometry>();
+    odometry->twist.twist.linear.x = speed;
+    plugin.handleOdometry(odometry);
+  }
+
+  /// Receives @p orientation from an IMU, with @p covariance as the first
+  /// element of its covariance.
+  static void ReceiveImu(
+    AttitudeIndicatorPlugin & plugin, const geometry_msgs::msg::Quaternion & orientation,
+    double covariance = 0.0)
+  {
+    auto imu = std::make_shared<sensor_msgs::msg::Imu>();
+    imu->orientation = orientation;
+    imu->orientation_covariance[0] = covariance;
+    plugin.handleImu(imu);
+  }
+
+  /// The roll, pitch and yaw drawn, in degrees.
+  static std::vector<double> Attitude(const AttitudeIndicatorPlugin & plugin)
+  {
+    return {plugin.roll_, plugin.pitch_, plugin.yaw_};
+  }
+
+  static geometry_msgs::msg::Quaternion Orientation(double x, double y, double z, double w)
+  {
+    geometry_msgs::msg::Quaternion orientation;
+    orientation.x = x;
+    orientation.y = y;
+    orientation.z = z;
+    orientation.w = w;
+    return orientation;
   }
 
   static void OnTimer(TfFramePlugin & plugin) {plugin.TimerCallback();}
@@ -252,6 +292,88 @@ TEST_F(DisplayStatusTest, AttitudeIndicatorIsOkOnceItHasAMessage)
   EXPECT_EQ("No messages received", plugin.status);
   ReceiveOdometry(plugin);
   EXPECT_EQ("OK!", plugin.status);
+}
+
+TEST_F(DisplayStatusTest, AttitudeIndicatorIgnoresAnInvalidOrientation)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  WithStatus<mapviz_plugins::AttitudeIndicatorPlugin> plugin;
+
+  // Rolled by 90 degrees.  A quaternion that isn't normalized still counts.
+  ReceiveImu(plugin, Orientation(2.0, 0.0, 0.0, 2.0));
+  EXPECT_EQ("OK!", plugin.status);
+  const std::vector<double> attitude = Attitude(plugin);
+  EXPECT_NEAR(90.0, attitude[0], 1e-9);
+  EXPECT_NEAR(0.0, attitude[1], 1e-9);
+  EXPECT_NEAR(0.0, attitude[2], 1e-9);
+
+  // These gave NaN angles to OpenGL (#1263).
+  for (const auto & invalid : {
+    Orientation(0.0, 0.0, 0.0, 0.0), Orientation(nan, 0.0, 0.0, 1.0),
+    Orientation(0.0, 0.0, 0.0, nan), Orientation(0.0, inf, 0.0, 1.0)})
+  {
+    SCOPED_TRACE(
+      std::to_string(invalid.x) + " " + std::to_string(invalid.y) + " " +
+      std::to_string(invalid.z) + " " + std::to_string(invalid.w));
+    plugin.status.clear();
+    ReceiveImu(plugin, invalid);
+    EXPECT_EQ("Ignored an invalid orientation", plugin.status);
+    EXPECT_EQ(attitude, Attitude(plugin));
+  }
+
+  ReceiveImu(plugin, Orientation(0.0, 0.0, 0.0, 1.0));
+  EXPECT_EQ("OK!", plugin.status);
+  EXPECT_NEAR(0.0, Attitude(plugin)[0], 1e-9);
+}
+
+TEST_F(DisplayStatusTest, AttitudeIndicatorIgnoresAnImuWithoutAnOrientation)
+{
+  // An IMU says so with a covariance of -1, whatever the orientation holds.
+  // NaN means the same.
+  WithStatus<mapviz_plugins::AttitudeIndicatorPlugin> plugin;
+  ReceiveImu(plugin, Orientation(1.0, 0.0, 0.0, 1.0), 0.01);
+  EXPECT_EQ("OK!", plugin.status);
+  const std::vector<double> attitude = Attitude(plugin);
+
+  for (const double none : {-1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    SCOPED_TRACE(none);
+    plugin.status.clear();
+    ReceiveImu(plugin, Orientation(0.0, 0.0, 0.0, 1.0), none);
+    EXPECT_EQ("The IMU doesn't provide an orientation", plugin.status);
+    EXPECT_EQ(attitude, Attitude(plugin));
+  }
+}
+
+TEST_F(DisplayStatusTest, SpeedometerShowsNoSpeedForAnInvalidVelocity)
+{
+  const auto paint = [](mapviz::MapvizPlugin & plugin) {
+      QImage image(300, 300, QImage::Format_ARGB32);
+      image.fill(Qt::transparent);
+      QPainter painter(&image);
+      plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
+      return image;
+    };
+  WithStatus<mapviz_plugins::SpeedometerPlugin> plugin;
+  // The dial isn't painted before this.
+  ASSERT_TRUE(plugin.Initialize(g_canvas.get()));
+  const QImage without_speed = paint(plugin);
+
+  for (const double invalid : {
+    std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+  {
+    SCOPED_TRACE(invalid);
+    ReceiveSpeed(plugin, 12.0);
+    EXPECT_EQ("OK", plugin.status);
+    EXPECT_NE(without_speed, paint(plugin));
+
+    // The needle's position was NaN (#1263).  The last speed isn't kept, as
+    // nothing on the dial would tell that it's old.
+    ReceiveSpeed(plugin, invalid);
+    EXPECT_EQ("Ignored an invalid velocity", plugin.status);
+    EXPECT_EQ(without_speed, paint(plugin));
+  }
+  plugin.Shutdown();
 }
 
 int main(int argc, char ** argv)
