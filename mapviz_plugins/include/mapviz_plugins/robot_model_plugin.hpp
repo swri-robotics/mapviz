@@ -190,7 +190,11 @@ private:
 
   // Called on the GUI thread by Subscribe(); owns all plugin state.
   void handleDescription(const std_msgs::msg::String::ConstSharedPtr description);
+  /// Replaces the model with the one in @p xml, or with none if it can't be
+  /// loaded.
   void parseUrdf(const std::string & xml);
+  /// Stops drawing the current model, if there is one.
+  void ClearModel();
   /// Draws the model in 2.5D, with the canvas's lean.  Needs the GL context,
   /// and no bake running.
   void Draw25d(double x, double y, double scale);
