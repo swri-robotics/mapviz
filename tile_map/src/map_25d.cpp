@@ -246,6 +246,9 @@ void Map25d::DrawRaised()
   if (imagery_trees) {
     trees_.Update();
   }
+  if (MapDataNeeded()) {
+    buildings_->RetryFailed();
+  }
   UpdateCullArea();
 
   // Collecting and culling every building and tree costs more than drawing

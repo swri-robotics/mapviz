@@ -34,9 +34,11 @@
 #include <QFileInfo>
 #include <QIODevice>
 #include <QImage>
+#include <QObject>
 #include <QRgb>
 #include <QString>
 #include <QTemporaryDir>
+#include <QtGlobal>
 
 #include <chrono>
 #include <cmath>
@@ -69,6 +71,12 @@ namespace
 {
 constexpr double LATITUDE = 29.45;
 constexpr double LONGITUDE = -98.61;
+/// An Overpass server's response with one building at about that place.
+const char ONE_BUILDING[] =
+  R"({"elements": [
+    {"type": "way", "id": 11, "tags": {"building": "yes"}, "geometry": [
+      {"lat": 29.4500, "lon": -98.6100}, {"lat": 29.4500, "lon": -98.6099},
+      {"lat": 29.4501, "lon": -98.6099}, {"lat": 29.4500, "lon": -98.6100}]}]})";
 
 /// Runs the event loop, which delivers network replies, until @p done or
 /// five seconds pass.
@@ -120,8 +128,18 @@ protected:
 
   ContourLayer layer_;
 };
+
+class BuildingLayerTest : public ::testing::Test
+{
+protected:
+  static void SetRetryDelay(BuildingLayer & layer, qint64 delay_ms)
+  {
+    layer.failed_retry_ms_ = delay_ms;
+  }
+};
 }  // namespace tile_map
 
+using tile_map::BuildingLayerTest;
 using tile_map::ContourLayerTest;
 
 TEST(TreeLayerReset, LooksAgainAtTilesThatFailed)
@@ -202,11 +220,6 @@ TEST(BuildingLayerReset, DownloadsTheViewAgain)
 {
   const QTemporaryDir folder;
   const QString response = folder.path() + "/response.json";
-  const QByteArray one_building =
-    R"({"elements": [
-      {"type": "way", "id": 11, "tags": {"building": "yes"}, "geometry": [
-        {"lat": 29.4500, "lon": -98.6100}, {"lat": 29.4500, "lon": -98.6099},
-        {"lat": 29.4501, "lon": -98.6099}, {"lat": 29.4500, "lon": -98.6100}]}]})";
   const QByteArray no_buildings = R"({"elements": []})";
 
   // A file stands in for the server.  It isn't there yet.
@@ -222,7 +235,7 @@ TEST(BuildingLayerReset, DownloadsTheViewAgain)
     << status().toStdString();
 
   // It waits minutes before it tries again, unless it is reset.
-  WriteFile(response, one_building);
+  WriteFile(response, ONE_BUILDING);
   set_view();
   EXPECT_EQ(0u, CountBuildings(layer));
   layer.Reset();
@@ -237,6 +250,44 @@ TEST(BuildingLayerReset, DownloadsTheViewAgain)
   set_view();
   ASSERT_TRUE(WaitFor([&]() {return !QDir(folder.path() + "/cache").isEmpty();}));
   EXPECT_EQ(0u, CountBuildings(layer));
+}
+
+TEST_F(BuildingLayerTest, RetriesWhileTheViewStaysStill)
+{
+  // It was only tried again when the view changed (#1364).
+  const QTemporaryDir folder;
+  const QString response = folder.path() + "/response.json";
+  BuildingLayer layer(rclcpp::get_logger("test"), folder.path() + "/cache");
+  layer.SetOverpassUrl("file://" + response);
+  int failures = 0;
+  QObject::connect(&layer, &BuildingLayer::RequestFailed, &layer, [&failures]() {failures++;});
+  layer.SetView(LATITUDE, LONGITUDE, 0.1, 100, 100);
+  ASSERT_TRUE(WaitFor([&]() {return failures == 1;}));
+
+  // Not before the time is up, though.
+  for (int i = 0; i < 20; i++) {
+    layer.RetryFailed();
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_EQ(1, failures);
+
+  SetRetryDelay(layer, 20);
+  layer.Reset();
+  layer.SetView(LATITUDE, LONGITUDE, 0.1, 100, 100);
+  ASSERT_TRUE(
+    WaitFor(
+      [&]() {
+        layer.RetryFailed();
+        return failures >= 4;
+      }));
+  WriteFile(response, ONE_BUILDING);
+  EXPECT_TRUE(
+    WaitFor(
+      [&]() {
+        layer.RetryFailed();
+        return CountBuildings(layer) == 1;
+      }));
 }
 
 int main(int argc, char ** argv)

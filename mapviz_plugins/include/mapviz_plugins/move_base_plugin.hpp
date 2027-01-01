@@ -35,6 +35,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QTimer>
+#include <QtGlobal>
 
 // C++ standard libraries
 #include <string>
@@ -96,8 +97,9 @@ protected:
 Q_SIGNALS:
   // Emitted from the ROS spin thread by the action-client callbacks;
   // delivered to handleActionStatus() as a queued connection on the GUI
-  // thread, which owns action_status_ and the widgets.
-  void ActionStatusChanged(int status);
+  // thread, which owns action_status_ and the widgets.  goal is the number
+  // that the goal was sent with; see goal_number_.
+  void ActionStatusChanged(int status, quint64 goal);
 
 private Q_SLOTS:
   void on_pushButtonInitialPose_toggled(bool checked);
@@ -107,7 +109,7 @@ private Q_SLOTS:
   // Runs on the GUI thread (QTimer::timeout); polls server connectivity and
   // reflects the latest goal status in the status label.
   void timerCallback();
-  void handleActionStatus(int status);
+  void handleActionStatus(int status, quint64 goal);
 
   // Enables the buttons that can be used now.  The pose buttons can't be while
   // the display is hidden, and are unchecked when they become disabled.
@@ -142,6 +144,9 @@ private:
 
   QTimer timer_;
   ActionStatus action_status_;
+  // The number of goals sent.  A goal that a newer one replaced still gets a
+  // result, which isn't shown.
+  quint64 goal_number_ = 0;
 
   // Whether this plugin has set the application's override cursor.
   bool has_cursor_ = false;

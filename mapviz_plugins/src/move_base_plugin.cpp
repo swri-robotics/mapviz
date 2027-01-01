@@ -221,9 +221,13 @@ bool MoveBasePlugin::eventFilter(QObject * /*object*/, QEvent * event)
   }
 }
 
-void MoveBasePlugin::handleActionStatus(int status)
+void MoveBasePlugin::handleActionStatus(int status, quint64 goal)
 {
   MAPVIZ_ASSERT_GUI_THREAD();
+  if (goal != goal_number_) {
+    // Another goal has been sent since.
+    return;
+  }
   action_status_ = static_cast<ActionStatus>(status);
 }
 
@@ -315,16 +319,17 @@ bool MoveBasePlugin::handleMouseRelease(QMouseEvent * event)
     goal.pose.pose.position.z = 0.0;
     goal.pose.pose.orientation = tf2::toMsg(quat);
 
+    ++goal_number_;
     rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
     // Both callbacks run on the ROS spin thread; they only emit a queued
     // signal, so they never touch plugin state or widgets directly.
     options.goal_response_callback =
-      [this](GoalHandle::SharedPtr handle)
+      [this, number = goal_number_](GoalHandle::SharedPtr handle)
       {
-        Q_EMIT ActionStatusChanged(handle ? ACTIVE : REJECTED);
+        Q_EMIT ActionStatusChanged(handle ? ACTIVE : REJECTED, number);
       };
     options.result_callback =
-      [this](const GoalHandle::WrappedResult & result)
+      [this, number = goal_number_](const GoalHandle::WrappedResult & result)
       {
         int status = ABORTED;
         switch (result.code) {
@@ -340,7 +345,7 @@ bool MoveBasePlugin::handleMouseRelease(QMouseEvent * event)
             status = ABORTED;
             break;
         }
-        Q_EMIT ActionStatusChanged(status);
+        Q_EMIT ActionStatusChanged(status, number);
       };
 
     move_base_client_->async_send_goal(goal, options);

@@ -29,11 +29,14 @@
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QEvent>
+#include <QLabel>
 #include <QMouseEvent>
+#include <QObject>
 #include <QPointF>
 #include <QPushButton>
 #include <QString>
 #include <Qt>
+#include <QtGlobal>
 
 #include <array>
 #include <chrono>
@@ -43,14 +46,18 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <mapviz/map_canvas.hpp>
 #include <mapviz_plugins/move_base_plugin.hpp>
+#include <nav2_msgs/action/navigate_to_pose.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
 #include "ui_move_base_config.h"  // NOLINT(build/include_subdir)
 
 using geometry_msgs::msg::PoseWithCovarianceStamped;
+using nav2_msgs::action::NavigateToPose;
 
 namespace
 {
@@ -109,6 +116,16 @@ protected:
 
   /// Checks for the action server, as is done every second.  There is none.
   void CheckServer() {plugin_.timerCallback();}
+
+  /// Connects the plugin to an action server on the test's own node.
+  void ConnectTo(const std::string & action)
+  {
+    plugin_.move_base_client_ = rclcpp_action::create_client<NavigateToPose>(g_node, action);
+    ASSERT_TRUE(
+      SpinUntil([this]() {return plugin_.move_base_client_->action_server_is_ready();}));
+  }
+
+  std::string Status() const {return plugin_.ui_.status->text().toStdString();}
 
   QPushButton * InitialPose() {return plugin_.ui_.pushButtonInitialPose;}
   QPushButton * GoalPose() {return plugin_.ui_.pushButtonGoalPose;}
@@ -229,6 +246,51 @@ TEST_F(MoveBasePluginTest, OnlyReleasingTheLeftButtonSendsThePose)
   ASSERT_TRUE(SpinUntil([this]() {return pose_ != nullptr;}));
   EXPECT_DOUBLE_EQ(30.0, pose_->pose.pose.position.x);
   EXPECT_NEAR(std::sqrt(0.5), pose_->pose.pose.orientation.z, 1e-6);
+}
+
+TEST_F(MoveBasePluginTest, IgnoresTheResultOfAReplacedGoal)
+{
+  // The display said that the goal was aborted while the robot was on its way
+  // to the new one (#1363).
+  using ServerGoal = rclcpp_action::ServerGoalHandle<NavigateToPose>;
+  std::vector<std::shared_ptr<ServerGoal>> goals;
+  const auto server = rclcpp_action::create_server<NavigateToPose>(
+    g_node, "~/navigate_to_pose",
+    [](const rclcpp_action::GoalUUID &, std::shared_ptr<const NavigateToPose::Goal>) {
+      return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    },
+    [](std::shared_ptr<ServerGoal>) {return rclcpp_action::CancelResponse::ACCEPT;},
+    [&goals](std::shared_ptr<ServerGoal> goal) {goals.push_back(goal);});
+  ConnectTo("~/navigate_to_pose");
+
+  // The goal that each update from the server is for.
+  std::vector<quint64> updates;
+  QObject::connect(
+    &plugin_, &mapviz_plugins::MoveBasePlugin::ActionStatusChanged, &plugin_,
+    [&updates](int, quint64 goal) {updates.push_back(goal);});
+  const auto send_goal = [&]() {
+      CheckServer();
+      GoalPose()->click();
+      ASSERT_TRUE(GoalPose()->isChecked());
+      Drag(QPointF(30, 40), QPointF(30, 90));
+    };
+
+  send_goal();
+  ASSERT_TRUE(SpinUntil([&]() {return updates == std::vector<quint64>{1};}));
+  send_goal();
+  ASSERT_TRUE(SpinUntil([&]() {return updates == std::vector<quint64>{1, 2};}));
+  ASSERT_EQ(2u, goals.size());
+
+  goals[0]->abort(std::make_shared<NavigateToPose::Result>());
+  ASSERT_TRUE(SpinUntil([&]() {return updates == std::vector<quint64>{1, 2, 1};}));
+  CheckServer();
+  EXPECT_EQ("Goal active", Status());
+
+  // The result of the latest goal is still shown.
+  goals[1]->abort(std::make_shared<NavigateToPose::Result>());
+  ASSERT_TRUE(SpinUntil([&]() {return updates == std::vector<quint64>{1, 2, 1, 2};}));
+  CheckServer();
+  EXPECT_EQ("Goal aborted by server", Status());
 }
 
 int main(int argc, char ** argv)

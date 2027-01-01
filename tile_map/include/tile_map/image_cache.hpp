@@ -43,6 +43,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -73,8 +74,16 @@ public:
   void InitializeImage();
   void ClearImage();
 
+  /// Counts a failure to load the image, which fails for good after a few.
   void AddFailure();
   bool Failed() const;
+
+  /// Puts off the next try after a failure that can pass, such as a lost
+  /// connection.  The first delay is @p first, and each one after that is twice
+  /// the last, up to @p longest.
+  void RetryLater(std::chrono::milliseconds first, std::chrono::milliseconds longest);
+  /// Whether it is too soon to try again.
+  bool WaitingToRetry() const;
 
   void SetLastRequestedFrame(uint64_t frame) {last_requested_frame_ = frame;}
   uint64_t LastRequestedFrame() const {return last_requested_frame_;}
@@ -106,6 +115,8 @@ private:
   std::shared_ptr<QImage> image_;
   int32_t failures_;
   bool failed_;
+  std::chrono::milliseconds retry_delay_{0};
+  std::chrono::steady_clock::time_point retry_time_;
 
   static const int MAXIMUM_FAILURES;
 };
@@ -125,6 +136,8 @@ public:
     rclcpp::Logger logger = rclcpp::get_logger("tile_map::ImageCache"));
   ~ImageCache() override;
 
+  /// The tile, which is requested if it hasn't loaded yet.  Null once the cache
+  /// has given up on it, until Clear().
   ImagePtr GetImage(size_t uri_hash, const QString & uri, int32_t priority = 0);
 
   void IncrementFrame();
@@ -167,6 +180,14 @@ private:
   CacheThread * cache_thread_;
 
   QSemaphore network_request_semaphore_;
+
+  /// How long to wait before asking again for a tile that failed in a way that
+  /// can pass.  The delay doubles from the first to the longest.
+  std::chrono::milliseconds first_retry_delay_{1000};
+  std::chrono::milliseconds longest_retry_delay_{60 * 1000};
+  /// How long a request can go without receiving anything.  A request that is
+  /// never answered would otherwise keep its place in the semaphore.
+  int request_timeout_ms_ = 30 * 1000;
 
   rclcpp::Logger logger_;
 

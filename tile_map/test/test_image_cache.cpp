@@ -50,6 +50,7 @@
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,7 +72,8 @@ QByteArray Png()
   return png;
 }
 
-/// Serves a tile at /tile.png, and redirects /old.png there.
+/// Serves a tile at /tile.png, redirects /old.png there, and never answers for
+/// anything in /stalled.
 class TileServer : public QObject
 {
 public:
@@ -86,6 +88,12 @@ public:
     return QString("http://127.0.0.1:%1%2").arg(server_.serverPort()).arg(path);
   }
 
+  /// Answers the next @p requests requests as an overloaded server does.
+  void FailNext(int requests) {failures_left_ = requests;}
+
+  /// How many requests it has received.
+  int Requests() const {return requests_;}
+
 private:
   void Accept()
   {
@@ -93,8 +101,16 @@ private:
       QObject::connect(
         socket, &QTcpSocket::readyRead, this, [this, socket]() {
           const QByteArray request = socket->readAll();
+          requests_++;
+          if (request.startsWith("GET /stalled/")) {
+            return;
+          }
           QByteArray response;
-          if (request.startsWith("GET /old.png ")) {
+          if (failures_left_ > 0) {
+            failures_left_--;
+            response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
+            "Connection: close\r\n\r\n";
+          } else if (request.startsWith("GET /old.png ")) {
             response = "HTTP/1.1 302 Found\r\nLocation: " + Url("/tile.png").toUtf8() +
             "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
           } else if (request.startsWith("GET /tile.png ")) {
@@ -112,6 +128,8 @@ private:
   }
 
   QTcpServer server_;
+  int failures_left_ = 0;
+  int requests_ = 0;
 };
 
 std::mutex g_log_mutex;
@@ -166,6 +184,20 @@ protected:
     }
     return ::testing::AssertionSuccess();
   }
+
+  /// Requests the tile once.  Returns null if the cache has given up on it.
+  ImagePtr Request(const QString & uri)
+  {
+    return cache_.GetImage(std::hash<std::string>{}(uri.toStdString()), uri);
+  }
+
+  void SetRetryDelays(std::chrono::milliseconds first, std::chrono::milliseconds longest)
+  {
+    cache_.first_retry_delay_ = first;
+    cache_.longest_retry_delay_ = longest;
+  }
+
+  void SetRequestTimeout(int timeout_ms) {cache_.request_timeout_ms_ = timeout_ms;}
 
   /// Whether the cache is still tracking a request.
   bool Tracking()
@@ -286,6 +318,97 @@ TEST_F(ImageCacheTest, LoadsATile)
   TileServer server;
   EXPECT_TRUE(Loads(server.Url("/tile.png")));
   EXPECT_FALSE(Tracking());
+}
+
+TEST(ImageTest, WaitsLongerAfterEachFailure)
+{
+  using std::chrono::milliseconds;
+  const auto wait = [](tile_map::Image & image) {
+      const auto start = std::chrono::steady_clock::now();
+      while (image.WaitingToRetry()) {
+        std::this_thread::sleep_for(milliseconds(1));
+      }
+      return std::chrono::steady_clock::now() - start;
+    };
+  tile_map::Image image("test", 1);
+  EXPECT_FALSE(image.WaitingToRetry());
+  for (const int expected_ms : {20, 40, 50, 50}) {
+    image.RetryLater(milliseconds(20), milliseconds(50));
+    // Some of the delay can pass before it is measured.
+    EXPECT_GT(wait(image), milliseconds(expected_ms - 10));
+  }
+  // However often it happens, it isn't given up on.
+  for (int i = 0; i < 100; i++) {
+    image.RetryLater(milliseconds(1), milliseconds(50));
+  }
+  EXPECT_FALSE(image.Failed());
+}
+
+TEST_F(ImageCacheTest, LoadsATileOnceTheServerRecovers)
+{
+  // A tile failed for good after 6 tries, which took less than a second, so a
+  // short outage left holes in the map (#1361).
+  SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
+  TileServer server;
+  server.FailNext(20);
+  EXPECT_TRUE(Loads(server.Url("/tile.png")));
+  EXPECT_EQ(21, server.Requests());
+  EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, WaitsBeforeAskingABusyServerAgain)
+{
+  // It was asked again on the next frame (#1361).
+  SetRetryDelays(std::chrono::hours(1), std::chrono::hours(1));
+  TileServer server;
+  server.FailNext(1);
+  const QString uri = server.Url("/tile.png");
+  ASSERT_TRUE(WaitFor([&]() {return Request(uri) && server.Requests() == 1 && !Tracking();}));
+  for (int i = 0; i < 20; i++) {
+    // It hasn't been given up on, so what draws it keeps asking.
+    EXPECT_NE(nullptr, Request(uri));
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_EQ(1, server.Requests());
+
+  // A reset doesn't wait.
+  cache_.Clear();
+  EXPECT_TRUE(Loads(uri));
+}
+
+TEST_F(ImageCacheTest, GivesUpOnATileThatDoesNotExist)
+{
+  TileServer server;
+  const QString uri = server.Url("/missing.png");
+  ASSERT_TRUE(WaitFor([&]() {return !Request(uri);}));
+  const int requests = server.Requests();
+  EXPECT_EQ(nullptr, Request(uri));
+  EXPECT_EQ(requests, server.Requests());
+}
+
+TEST_F(ImageCacheTest, LoadsTilesAfterRequestsThatAreNeverAnswered)
+{
+  // Each of these kept one of the 6 places for requests, so after 6 of them no
+  // other tile was requested again (#1362).
+  SetRequestTimeout(200);
+  SetRetryDelays(std::chrono::hours(1), std::chrono::hours(1));
+  std::set<std::string> errors;
+  QObject::connect(
+    &cache_, &tile_map::ImageCache::RequestFailed, &cache_,
+    [&errors](const QString &, const QString & error) {errors.insert(error.toStdString());});
+
+  TileServer server;
+  ASSERT_TRUE(
+    WaitFor(
+      [&]() {
+        for (int i = 0; i < 6; i++) {
+          Request(server.Url(QString("/stalled/%1.png").arg(i)));
+        }
+        return server.Requests() == 6;
+      }));
+  EXPECT_TRUE(Loads(server.Url("/tile.png")));
+  EXPECT_EQ(std::set<std::string>{"Operation timed out"}, errors);
 }
 
 TEST_F(ImageCacheTest, DoesNotLogApiKeys)

@@ -155,6 +155,13 @@ protected:
     return points;
   }
 
+  /// Where the arrow's tip is drawn, in the target frame.
+  tf2::Vector3 ArrowTip(const Marker & marker)
+  {
+    return plugin_.markers_.at(std::make_pair(marker.ns, marker.id)).points.at(0)
+           .transformed_arrow_point;
+  }
+
   QColor PointColor(const Marker & marker, size_t i)
   {
     const auto & color = plugin_.markers_.at(std::make_pair(marker.ns, marker.id)).points[i].color;
@@ -361,6 +368,44 @@ TEST_F(MarkerPluginTest, HidesANamespaceThatIsNotUtf8FromTheList)
 
   UncheckFirstNamespace();
   EXPECT_EQ(0, PaintedPixels());
+}
+
+TEST_F(MarkerPluginTest, PlacesAnArrowByItsPose)
+{
+  // The pose was applied twice, so an arrow away from the origin was drawn in
+  // the wrong place and at the wrong length (#1360).
+  Marker marker = MapMarker(Marker::ARROW);
+  marker.scale.x = 2.0;
+  marker.pose.position.x = 10.0;
+  marker.pose.position.y = 5.0;
+  const auto expect_arrow = [&](double tip_x, double tip_y) {
+      const tf2::Vector3 base = Points(marker).at(0);
+      EXPECT_NEAR(10.0, base.x(), 1e-6);
+      EXPECT_NEAR(5.0, base.y(), 1e-6);
+      const tf2::Vector3 tip = ArrowTip(marker);
+      EXPECT_NEAR(tip_x, tip.x(), 1e-6);
+      EXPECT_NEAR(tip_y, tip.y(), 1e-6);
+    };
+
+  Receive(marker);
+  expect_arrow(12.0, 5.0);
+
+  // Facing +y.
+  marker.pose.orientation.z = std::sqrt(0.5);
+  marker.pose.orientation.w = std::sqrt(0.5);
+  Receive(marker);
+  expect_arrow(10.0, 7.0);
+
+  // Each frame transforms it again.
+  TransformMarkers();
+  expect_arrow(10.0, 7.0);
+
+  // Its points are relative to its pose, and give its length.
+  marker.points = {Point(1, 0), Point(4, 0)};
+  Receive(marker);
+  EXPECT_NEAR(6.0, Points(marker).at(0).y(), 1e-6);
+  EXPECT_NEAR(10.0, ArrowTip(marker).x(), 1e-6);
+  EXPECT_NEAR(9.0, ArrowTip(marker).y(), 1e-6);
 }
 
 TEST_F(MarkerPluginTest, SkipsAnArrowWithoutPoints)
