@@ -63,6 +63,11 @@ public:
 
   QWidget * GetConfigWidget(QWidget * parent) override;
 
+  /// @p image, with its width and height each scaled down to @p max_side if they
+  /// are larger.  Its proportions don't matter, as it is stretched over the
+  /// robot.
+  static QImage FitInTexture(const QImage & image, int max_side);
+
 protected:
   void Draw(double x, double y, double scale) override;
 
