@@ -102,6 +102,23 @@ protected:
     return plugin.ui_.status->text().toStdString();
   }
 
+  /// Chooses a file the way typing its name and pressing Enter does.
+  static void EnterFile(RobotModelPlugin & plugin, const std::string & path)
+  {
+    plugin.ui_.filepath->setText(QString::fromStdString(path));
+    plugin.FileEdited();
+  }
+
+  /// Does what the canvas does for every frame.  Without a model, that doesn't
+  /// need OpenGL.
+  static void DrawFrame(RobotModelPlugin & plugin)
+  {
+    ASSERT_TRUE(Geometries(plugin).empty());
+    ASSERT_FALSE(plugin.has_description_);
+    plugin.Transform();
+    plugin.Draw(0.0, 0.0, 1.0);
+  }
+
   /// The topic the plugin is subscribed to, or an empty string for none.
   static std::string SubscribedTopic(const RobotModelPlugin & plugin)
   {
@@ -972,6 +989,50 @@ TEST_F(RobotModelPluginTest, SwitchingToASourceWithNothingFilledInSaysSo)
   SelectSource(plugin, "Topic");
   EXPECT_EQ("No topic", Status(plugin));
   EXPECT_EQ("", SubscribedTopic(plugin));
+}
+
+TEST_F(RobotModelPluginTest, DropsTheOldModelWhenANewFileDoesNotLoad)
+{
+  // The old robot stayed on the map, and drawing it replaced the error with
+  // "OK" (#1366).
+  const MeshFolder folder;
+  const std::string good = folder.Write("good.urdf", kBoxUrdf);
+  const std::string missing = folder.Path("missing.urdf");
+  const std::vector<std::pair<std::string, std::string>> bad_files = {
+    {missing, "Cannot open file: " + missing},
+    {folder.Write("robot.xacro", kBoxUrdf), "Cannot load .xacro files directly"},
+    {folder.Write("broken.urdf", "<robot name='r'><link"), "Failed to parse URDF"},
+    {folder.Write("empty.urdf", "<!-- -->"), "Failed to parse URDF: it has no elements"},
+    {"", "No file selected"},
+  };
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.SetNode(*g_node);
+  SelectSource(plugin, "File");
+  for (const auto & [path, error] : bad_files) {
+    SCOPED_TRACE(error);
+    EnterFile(plugin, good);
+    ASSERT_EQ(1u, Geometries(plugin).size());
+
+    EnterFile(plugin, path);
+    DrawFrame(plugin);
+    EXPECT_EQ(error, Status(plugin));
+  }
+}
+
+TEST_F(RobotModelPluginTest, DropsTheOldModelWhenANewDescriptionDoesNotLoad)
+{
+  // As for a file, when one arrives on the topic (#1366).
+  mapviz_plugins::RobotModelPlugin plugin;
+  plugin.SetNode(*g_node);
+  ParseUrdf(plugin, kBoxUrdf);
+  ASSERT_EQ(1u, Geometries(plugin).size());
+
+  ParseUrdf(plugin, "not a description");
+  DrawFrame(plugin);
+  EXPECT_EQ("Failed to parse URDF", Status(plugin));
+
+  ParseUrdf(plugin, kBoxUrdf);
+  EXPECT_EQ(1u, Geometries(plugin).size());
 }
 
 TEST_F(RobotModelPluginTest, LoadingAConfigDoesNotLoadTheOldFile)

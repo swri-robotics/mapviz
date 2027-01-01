@@ -909,15 +909,7 @@ void RobotModelPlugin::SourceChanged(int index)
 {
   ui_.source_stack->setCurrentIndex(index);
   description_sub_.reset();
-  {
-    std::lock_guard<std::mutex> lock(geometry_mutex_);
-    RetireTextures();
-    geometries_.clear();
-    drawn_quad_valid_ = false;
-    urdf_dirty_ = true;
-    model_25d_dirty_ = true;
-    has_description_ = false;
-  }
+  ClearModel();
   topic_ = "";
   file_path_ = "";
   PrintWarning(index == 0 ? "No topic" : "No file selected");
@@ -928,6 +920,17 @@ void RobotModelPlugin::SourceChanged(int index)
   } else {
     FileEdited();
   }
+}
+
+void RobotModelPlugin::ClearModel()
+{
+  std::lock_guard<std::mutex> lock(geometry_mutex_);
+  RetireTextures();
+  geometries_.clear();
+  drawn_quad_valid_ = false;
+  urdf_dirty_ = true;
+  model_25d_dirty_ = true;
+  has_description_ = false;
 }
 
 void RobotModelPlugin::BrowseFile()
@@ -949,6 +952,7 @@ void RobotModelPlugin::FileEdited()
     return;
   }
   file_path_ = path;
+  ClearModel();
   if (file_path_.empty()) {
     PrintWarning("No file selected");
     return;
@@ -998,15 +1002,7 @@ void RobotModelPlugin::connectCallback(const std::string & topic, const rmw_qos_
   topic_ = topic;
   qos_ = qos;
 
-  {
-    std::lock_guard<std::mutex> lock(geometry_mutex_);
-    RetireTextures();
-    geometries_.clear();
-    drawn_quad_valid_ = false;
-    urdf_dirty_ = true;
-    model_25d_dirty_ = true;
-    has_description_ = false;
-  }
+  ClearModel();
 
   description_sub_.reset();
 
@@ -1033,6 +1029,10 @@ void RobotModelPlugin::handleDescription(
 
 void RobotModelPlugin::parseUrdf(const std::string & xml)
 {
+  // If this one can't be loaded, the old model would stay on the map, and
+  // drawing it would replace the error with "OK".
+  ClearModel();
+
   {
     // urdf::Model::initString() crashes on XML with no element in it, such as
     // only a comment: urdf's parser plugin uses the root element unchecked.
@@ -1069,11 +1069,7 @@ void RobotModelPlugin::parseUrdf(const std::string & xml)
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    RetireTextures();
     geometries_ = std::move(new_geometries);
-    drawn_quad_valid_ = false;
-    urdf_dirty_ = true;
-    model_25d_dirty_ = true;
     has_description_ = !geometries_.empty();
     source_frame_ = root;
     root_link_ = root;
