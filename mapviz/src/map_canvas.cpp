@@ -320,7 +320,9 @@ void MapCanvas::popGlMatrices()
 
 void MapCanvas::wheelEvent(QWheelEvent * e)
 {
-  float numDegrees = e->angleDelta().y() / -8;
+  // Touchpads and high-resolution wheels send steps of less than a degree,
+  // which is 8 of these units.
+  float numDegrees = static_cast<float>(e->angleDelta().y()) / -8.0f;
 
   Zoom(numDegrees / 10.0);
 }

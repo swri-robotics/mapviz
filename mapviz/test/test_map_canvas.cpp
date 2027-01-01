@@ -32,8 +32,10 @@
 #include <QMouseEvent>
 #include <QObject>
 #include <QOpenGLWidget>
+#include <QPoint>
 #include <QPointF>
 #include <QSurfaceFormat>
+#include <QWheelEvent>
 #include <Qt>
 
 #include <cstdarg>
@@ -102,6 +104,17 @@ public:
     mouseMoveEvent(&event);
     QObject::disconnect(connection);
     return shown;
+  }
+
+  /// Scrolls by @p angle, in eighths of a degree.  One notch of an ordinary
+  /// mouse wheel is 120.
+  void Scroll(int angle)
+  {
+    const QPointF position(width() / 2.0, height() / 2.0);
+    QWheelEvent event(
+      position, position, QPoint(), QPoint(0, angle), Qt::NoButton, Qt::NoModifier,
+      Qt::NoScrollPhase, false);
+    wheelEvent(&event);
   }
 };
 
@@ -194,6 +207,27 @@ TEST(MapCanvas, ShowsTheMousePositionAfterTheTargetFrameIsGone)
     canvas.SetTargetFrame(gone);
     canvas.UpdateTargetTransform();
     EXPECT_EQ(QPointF(30, 20), canvas.HoverAt(30, 20));
+  }
+}
+
+TEST(MapCanvas, ZoomsAsFarInSmallScrollStepsAsInOne)
+{
+  // Steps of less than a degree were ignored, and others were rounded down to
+  // a whole degree, so scrolling slowly on a touchpad didn't zoom (#1365).
+  for (const int direction : {1, -1}) {
+    TestCanvas notch;
+    const float original = notch.ViewScale();
+    notch.Scroll(direction * 120);
+    // Scrolling up zooms in.
+    EXPECT_EQ(direction > 0, notch.ViewScale() < original);
+    for (const int step : {1, 4, 12}) {
+      SCOPED_TRACE(direction * step);
+      TestCanvas smooth;
+      for (int scrolled = 0; scrolled < 120; scrolled += step) {
+        smooth.Scroll(direction * step);
+      }
+      EXPECT_NEAR(notch.ViewScale(), smooth.ViewScale(), 1e-4f * original);
+    }
   }
 }
 
