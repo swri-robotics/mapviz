@@ -28,6 +28,7 @@
 
 #include <mapviz_plugins/topic_select.hpp>
 
+#include <QButtonGroup>
 #include <QListWidget>
 #include <QLineEdit>
 #include <QSpinBox>
@@ -74,7 +75,9 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,6 +85,37 @@
 
 namespace mapviz_plugins
 {
+namespace
+{
+/// Checks the button for @p policy.  A policy that neither button stands for,
+/// the system default, leaves both unchecked.
+template<typename PolicyT>
+void CheckPolicy(
+  PolicyT policy, QRadioButton & button1, PolicyT policy1, QRadioButton & button2, PolicyT policy2)
+{
+  // Buttons that exclude each other can't be unchecked.
+  QButtonGroup * group = button1.group();
+  group->setExclusive(false);
+  button1.setChecked(policy == policy1);
+  button2.setChecked(policy == policy2);
+  group->setExclusive(true);
+  if (group->checkedButton() == nullptr) {
+    const QString hint("The system default is used unless you choose one.");
+    button1.setToolTip(hint);
+    button2.setToolTip(hint);
+  }
+}
+
+/// The policy of the checked button, or @p unchecked if neither is.
+template<typename PolicyT>
+PolicyT CheckedPolicy(
+  PolicyT unchecked, const QRadioButton & button1, PolicyT policy1,
+  const QRadioButton & button2, PolicyT policy2)
+{
+  return button1.isChecked() ? policy1 : button2.isChecked() ? policy2 : unchecked;
+}
+}  // namespace
+
 std::pair<std::string, rmw_qos_profile_t> SelectTopicDialog::selectTopic(
   const mapviz::TopicSource & source,
   const std::string & datatype,
@@ -174,30 +208,31 @@ SelectTopicDialog::SelectTopicDialog(
   const rmw_qos_profile_t & qos,
   QWidget * parent)
 : QDialog(parent),
-  ui_(new Ui::TopicSelect),
-  source_(source)
+  ui_(std::make_unique<Ui::TopicSelect>()),
+  source_(source),
+  qos_(qos)
 {
   ui_->setupUi(this);
 
-  ui_->depthSpinBox->setValue(qos.depth);
+  // Make room for a depth outside the usual range, or it would be changed.
+  const int depth = static_cast<int>(
+    std::min<size_t>(qos.depth, std::numeric_limits<int>::max()));
+  ui_->depthSpinBox->setMinimum(std::min(depth, ui_->depthSpinBox->minimum()));
+  ui_->depthSpinBox->setMaximum(std::max(depth, ui_->depthSpinBox->maximum()));
+  ui_->depthSpinBox->setValue(depth);
 
-  if (qos.history == RMW_QOS_POLICY_HISTORY_KEEP_LAST) {
-    ui_->historyKeepLastRadioButton->setChecked(true);
-  } else {
-    ui_->historyKeepAllRadioButton->setChecked(true);
-  }
-
-  if (qos.reliability == RMW_QOS_POLICY_RELIABILITY_RELIABLE) {
-    ui_->reliabilityReliableRadioButton->setChecked(true);
-  } else {
-    ui_->reliabilityBestEffortRadioButton->setChecked(true);
-  }
-
-  if (qos.durability == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL) {
-    ui_->durabilityTransientRadioButton->setChecked(true);
-  } else {
-    ui_->durabilityVolatileRadioButton->isChecked();
-  }
+  CheckPolicy(
+    qos.history,
+    *ui_->historyKeepLastRadioButton, RMW_QOS_POLICY_HISTORY_KEEP_LAST,
+    *ui_->historyKeepAllRadioButton, RMW_QOS_POLICY_HISTORY_KEEP_ALL);
+  CheckPolicy(
+    qos.reliability,
+    *ui_->reliabilityReliableRadioButton, RMW_QOS_POLICY_RELIABILITY_RELIABLE,
+    *ui_->reliabilityBestEffortRadioButton, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT);
+  CheckPolicy(
+    qos.durability,
+    *ui_->durabilityTransientRadioButton, RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL,
+    *ui_->durabilityVolatileRadioButton, RMW_QOS_POLICY_DURABILITY_VOLATILE);
 
   connect(
     ui_->filterLineEdit,
@@ -276,24 +311,19 @@ std::pair<std::vector<std::string>, rmw_qos_profile_t> SelectTopicDialog::select
     selection[i] = displayed_topics_[row];
   }
   rmw_qos_profile_t qos = rmw_qos_profile_default;
-  qos.depth = static_cast<int>(ui_->depthSpinBox->value());
-  if (ui_->historyKeepLastRadioButton->isChecked()) {
-    qos.history = RMW_QOS_POLICY_HISTORY_KEEP_LAST;
-  } else {
-    qos.history = RMW_QOS_POLICY_HISTORY_KEEP_ALL;
-  }
-
-  if (ui_->reliabilityReliableRadioButton->isChecked()) {
-    qos.reliability = RMW_QOS_POLICY_RELIABILITY_RELIABLE;
-  } else {
-    qos.reliability = RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT;
-  }
-
-  if (ui_->durabilityTransientRadioButton->isChecked()) {
-    qos.durability = RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
-  } else {
-    qos.durability = RMW_QOS_POLICY_DURABILITY_VOLATILE;
-  }
+  qos.depth = static_cast<size_t>(ui_->depthSpinBox->value());
+  qos.history = CheckedPolicy(
+    qos_.history,
+    *ui_->historyKeepLastRadioButton, RMW_QOS_POLICY_HISTORY_KEEP_LAST,
+    *ui_->historyKeepAllRadioButton, RMW_QOS_POLICY_HISTORY_KEEP_ALL);
+  qos.reliability = CheckedPolicy(
+    qos_.reliability,
+    *ui_->reliabilityReliableRadioButton, RMW_QOS_POLICY_RELIABILITY_RELIABLE,
+    *ui_->reliabilityBestEffortRadioButton, RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT);
+  qos.durability = CheckedPolicy(
+    qos_.durability,
+    *ui_->durabilityTransientRadioButton, RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL,
+    *ui_->durabilityVolatileRadioButton, RMW_QOS_POLICY_DURABILITY_VOLATILE);
 
   auto ret_value = std::pair<std::vector<std::string>, rmw_qos_profile_t>(
     std::move(selection),
@@ -302,23 +332,9 @@ std::pair<std::vector<std::string>, rmw_qos_profile_t> SelectTopicDialog::select
   return ret_value;
 }
 
-static bool topicSort(
-  const std::string & info1,
-  const std::string & info2)
-{
-  return info1 < info2;
-}
-
 void SelectTopicDialog::fetchTopics()
 {
   known_topics_ = source_.topics();
-  auto services = source_.services();
-  known_topics_.insert(services.begin(), services.end());
-  std::vector<std::string> map_keys;
-  for (auto const & element : known_topics_) {
-    map_keys.push_back(element.first);
-  }
-  std::sort(map_keys.begin(), map_keys.end(), topicSort);
   updateDisplayedTopics();
 }
 
