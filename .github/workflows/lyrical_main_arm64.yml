@@ -1,0 +1,58 @@
+name: Lyrical (main, ARM64)
+
+# Builds and tests on 64-bit ARM, which is what Raspberry Pis and Jetsons use.
+#
+# Only Jazzy and Lyrical are checked on ARM: between them they cover Qt 5 and
+# Qt 6.  Every distribution already runs the same tests on x86-64.
+#
+# The runner has no GPU, so this doesn't show that maps are drawn correctly on
+# those devices' graphics drivers.
+
+on: [push, pull_request]
+
+# A newer push to the same branch or pull request makes a running check
+# pointless, so cancel it.  Runs on the default branch are never canceled, so
+# every merged commit is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  industrial_ci:
+    name: ${{ matrix.env.ROS_DISTRO }} (${{ matrix.env.ROS_REPO }})
+    strategy:
+      fail-fast: false
+      matrix:
+        env:
+          - {ROS_DISTRO: lyrical, ROS_REPO: main, PIP_BREAK_SYSTEM_PACKAGES: True, DOCKER_RUN_OPTS: '-e AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1'}
+    # A native ARM machine, so nothing is emulated.  The build runs in a
+    # container, so this doesn't have to match the distribution's Ubuntu.
+    runs-on: ubuntu-24.04-arm
+    # GitHub times out by default at 6 hours, which is far too long
+    timeout-minutes: 60
+    env:
+      # Enable cache to speed up CI process
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/.ccache
+          # A new cache per commit, starting from the newest one for this
+          # distro and repository.  Separate from the x86-64 jobs' caches,
+          # whose objects are no use here.
+          key: ccache-arm64-${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}-${{ github.sha }}
+          restore-keys: ccache-arm64-${{ matrix.env.ROS_DISTRO }}-${{ matrix.env.ROS_REPO }}-
+
+      - name: Limit the compiler cache size
+        # Because we build multiple distros in parallel, cap the cache storage to stay under
+        # the repo limit
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          echo "max_size = 500M" > "$CCACHE_DIR/ccache.conf"
+
+      - uses: ros-industrial/industrial_ci@master
+        env: ${{ matrix.env }}
