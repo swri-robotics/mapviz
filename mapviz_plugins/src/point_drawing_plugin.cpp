@@ -37,12 +37,14 @@
 #include <climits>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <deque>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <mapviz/widgets.hpp>
+#include <opencv2/core.hpp>
+#include "swri_image_util/geometry_util.h"
 #include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Transform.hpp>
 
@@ -453,7 +455,14 @@ void PointDrawingPlugin::TransformPoint(
   }
 
   if (covariance_checked_) {
-    for (uint32_t i = 0; i < point.cov_points.size(); i++) {
+    // Worked out here, rather than for each point received, so that points
+    // received before covariances were turned on get one, and points that
+    // never show one don't take the memory for it.
+    if (point.cov_points.empty()) {
+      point.cov_points = CovarianceOutline(point);
+      point.transformed_cov_points.resize(point.cov_points.size());
+    }
+    for (size_t i = 0; i < point.cov_points.size(); i++) {
       point.transformed_cov_points[i] = transform * point.cov_points[i];
     }
   }
@@ -588,6 +597,34 @@ void PointDrawingPlugin::UpdateColor(QColor base_color, int i)
   glColor4d(
     base_color.redF(), base_color.greenF(), base_color.blueF(),
     0.5);
+}
+
+std::vector<tf2::Vector3> PointDrawingPlugin::CovarianceOutline(const StampedPoint & point)
+{
+  // Seen from above, a covariance ellipsoid's outline only depends on x and y.
+  const auto & [xx, xy, yx, yy] = point.covariance;
+  // Unknown covariances are left at zero, or set to -1, NaN or a huge value.
+  // None of them, nor one that isn't positive definite, has an ellipse.
+  const bool valid = xx > 0.0 && yy > 0.0 && xx * yy > xy * yx;
+  if (!valid || xx >= 100000 || yy >= 100000) {
+    return {};
+  }
+
+  cv::Mat covariance(2, 2, CV_32FC1);
+  covariance.at<float>(0, 0) = static_cast<float>(xx);
+  covariance.at<float>(0, 1) = static_cast<float>(xy);
+  covariance.at<float>(1, 0) = static_cast<float>(yx);
+  covariance.at<float>(1, 1) = static_cast<float>(yy);
+  std::vector<tf2::Vector3> outline =
+    swri_image_util::GetEllipsePoints(covariance, point.point, 3, 32);
+
+  // GetEllipsePoints returns points with z set to zero rather than the
+  // center's z; restore it so the ellipse stays centered on the point through
+  // 3D transforms.
+  for (tf2::Vector3 & outline_point : outline) {
+    outline_point.setZ(point.point.z());
+  }
+  return outline;
 }
 
 void PointDrawingPlugin::DrawCovariance()

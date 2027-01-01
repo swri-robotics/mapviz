@@ -51,6 +51,10 @@ class OdometryPlugin : public mapviz_plugins::PointDrawingPlugin
 {
   Q_OBJECT
 
+  /// Messages normally arrive through a subscription, so the unit tests use a
+  /// friend that can hand them over directly.
+  friend class OdometryPluginTest;
+
 public:
   OdometryPlugin();
   ~OdometryPlugin() override = default;

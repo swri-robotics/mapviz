@@ -48,14 +48,14 @@
 #include <QWidget>
 
 // C++ standard libraries
-#include <cstdint>
+#include <algorithm>
+#include <array>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <mapviz_plugins/default_colors.hpp>
 #include <mapviz_plugins/topic_select.hpp>
@@ -65,11 +65,7 @@
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/status_label.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
-#include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "swri_image_util/geometry_util.h"
-#include "swri_transform_util/transform_util.h"
-#include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include "yaml-cpp/yaml.h"
@@ -203,37 +199,9 @@ void OdometryPlugin::handleOdometry(
     odometry->pose.pose.orientation.z,
     odometry->pose.pose.orientation.w);
 
-  if (ui_.show_covariance->isChecked() ) {
-    tf2::Matrix3x3 tf_cov =
-      swri_transform_util::GetUpperLeft(odometry->pose.covariance);
-
-    if (tf_cov[0][0] < 100000 && tf_cov[1][1] < 100000) {
-      cv::Mat cov_matrix_3d(3, 3, CV_32FC1);
-      for (int32_t r = 0; r < 3; r++) {
-        for (int32_t c = 0; c < 3; c++) {
-          cov_matrix_3d.at<float>(r, c) = tf_cov[r][c];
-        }
-      }
-
-      cv::Mat cov_matrix_2d = swri_image_util::ProjectEllipsoid(cov_matrix_3d);
-
-      if (!cov_matrix_2d.empty()) {
-        stamped_point.cov_points = swri_image_util::GetEllipsePoints(
-          cov_matrix_2d, stamped_point.point, 3, 32);
-
-        // GetEllipsePoints returns points with z set to zero rather than
-        // the center's z; restore the odometry z so the ellipse stays
-        // centered on the point through 3D transforms.
-        for (auto & cov_point : stamped_point.cov_points) {
-          cov_point.setZ(stamped_point.point.z());
-        }
-
-        stamped_point.transformed_cov_points = stamped_point.cov_points;
-      } else {
-        RCLCPP_ERROR(Logger(), "Failed to project x, y, z covariance to xy-plane.");
-      }
-    }
-  }
+  // Row by row: xx, xy, yx and yy, of a 6 by 6 matrix.
+  const auto & covariance = odometry->pose.covariance;
+  stamped_point.covariance = {covariance[0], covariance[1], covariance[6], covariance[7]};
 
   pushPoint(std::move(stamped_point));
 }
@@ -284,7 +252,7 @@ void OdometryPlugin::Draw(double /*x*/, double /*y*/, double scale)
 void OdometryPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double /*scale*/)
 {
   // dont render any timestamps if the show_timestamps is set to 0
-  int interval = ui_.show_timestamps->value();
+  const int interval = ui_.show_timestamps->value();
   if (interval == 0) {
     return;
   }
@@ -382,8 +350,11 @@ void OdometryPlugin::LoadConfig(
     SetArrowSize(*arrow_size);
   }
 
+  // A number of points, but older configs may have decimals, which were
+  // rounded down.
   if (const auto value = ReadSetting<double>(node, "show_timestamps")) {
-    ui_.show_timestamps->setValue(*value);
+    const double max = ui_.show_timestamps->maximum();
+    ui_.show_timestamps->setValue(*value > 0.0 ? static_cast<int>(std::min(*value, max)) : 0);
   }
 
   connectCallback(ui_.topic->text().trimmed().toStdString(), qos);
