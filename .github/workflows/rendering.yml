@@ -1,0 +1,121 @@
+name: Rendering
+
+# Runs mapviz, its rqt plugin and multires_view_node on a virtual display and
+# checks that the map on it has the right colors in the right places.
+#
+# The tests in the other workflows run without a display or OpenGL, so they
+# pass even if nothing is drawn.
+#
+# Each distribution is checked on both X11 and Wayland, where Qt sets up
+# OpenGL differently.
+#
+# The runners have no GPU, so Mesa draws in software.  Problems that only some
+# GPU drivers have can still get past this.  One was #1353: Mesa draws that
+# version correctly, so test_map_canvas and test_qglmap check for its cause.
+
+on:
+  push:
+    branches: [ros2-devel]
+  pull_request:
+    paths:
+      - 'mapviz/**'
+      - 'mapviz_interfaces/**'
+      - 'mapviz_plugins/**'
+      - 'multires_image/**'
+      - 'tile_map/**'
+      - 'tools/render_test.py'
+      - '.github/workflows/rendering.yml'
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request makes a running check
+# pointless, so cancel it.  Runs on the default branch are never cancelled, so
+# every merged commit is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  rendering:
+    name: ${{ matrix.env.ROS_DISTRO }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Qt's support for Wayland is in a package that nothing depends on.
+        env:
+          - {ROS_DISTRO: humble, QT_WAYLAND: qtwayland5}
+          - {ROS_DISTRO: jazzy, QT_WAYLAND: qtwayland5}
+          - {ROS_DISTRO: lyrical, QT_WAYLAND: qt6-wayland}
+          - {ROS_DISTRO: rolling, QT_WAYLAND: qt6-wayland}
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.env.ROS_DISTRO }}-ros-base
+    # The default is 6 hours; a hung build should not hold a runner that long.
+    timeout-minutes: 60
+    env:
+      # CMake reads these as the default compiler launchers, so every colcon
+      # build goes through ccache without passing them on each command line.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: src/mapviz
+
+      - name: Install build tools and workspace dependencies
+        run: |
+          apt-get update
+          # The image's ROS packages can be older than the ones that rosdep
+          # installs, and Rolling's don't always work together then.
+          apt-get dist-upgrade -y
+          apt-get install -y --no-install-recommends \
+            ccache python3-pil weston xvfb ${{ matrix.env.QT_WAYLAND }}
+          rosdep update
+          rosdep install --from-paths src --ignore-src -y
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          # A new cache per commit, seeded from the newest one for this distro.
+          key: ccache-rendering-${{ matrix.env.ROS_DISTRO }}-${{ github.sha }}
+          restore-keys: ccache-rendering-${{ matrix.env.ROS_DISTRO }}-
+
+      - name: Configure the compiler cache
+        shell: bash
+        run: |
+          # Not env: CCACHE_DIR must be absolute, and github.workspace is the
+          # host's path in a container job, not the container's.
+          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> "$GITHUB_ENV"
+          mkdir -p .ccache
+          # Every distribution saves its own cache on every commit, so cap
+          # this one to stay well under the repository's limit.
+          echo "max_size = 500M" > .ccache/ccache.conf
+
+      - name: Build
+        id: build
+        shell: bash
+        run: |
+          source /opt/ros/${{ matrix.env.ROS_DISTRO }}/setup.bash
+          colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            --packages-select mapviz mapviz_interfaces mapviz_plugins multires_image tile_map
+
+      - name: Check the map on X11
+        shell: bash
+        run: |
+          source install/setup.bash
+          src/mapviz/tools/render_test.py --platform x11 --output screenshots/x11
+
+      - name: Check the map on Wayland
+        # Even if it is wrong on X11: whether both are helps find the cause.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          source install/setup.bash
+          src/mapviz/tools/render_test.py --platform wayland --output screenshots/wayland
+
+      - name: Upload the screenshots and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ matrix.env.ROS_DISTRO }}
+          path: screenshots
+          retention-days: 14
