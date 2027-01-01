@@ -31,7 +31,6 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
-#include <QImage>
 #include <QLabel>
 #include <QOpenGLWidget>
 #include <QRect>
@@ -79,7 +78,6 @@
 #include <mapviz_plugins/occupancy_grid_plugin.hpp>
 #include <mapviz_plugins/path_plugin.hpp>
 #include <mapviz_plugins/pointcloud2_plugin.hpp>
-#include <mapviz_plugins/robot_image_plugin.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include "ui_image_config.h"  // NOLINT(build/include_subdir)
 #include "ui_laserscan_config.h"  // NOLINT(build/include_subdir)
@@ -1784,30 +1782,6 @@ TEST(ImageSize, RejectsTooLittleData)
   using sensor_msgs::image_encodings::BGR8;
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 23)));
   EXPECT_NE("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 1, 2, 0x80000002u, 4)));
-}
-
-TEST(RobotImage, ScalesDownAnImageTooLargeForTheGpu)
-{
-  // OpenGL made no texture from it, so nothing was shown (#1265).
-  using mapviz_plugins::RobotImagePlugin;
-  QImage image(64, 8, QImage::Format_RGBA8888);
-  image.fill(QColor(10, 200, 30, 255));
-  // The right half is see-through.
-  for (int y = 0; y < 8; y++) {
-    for (int x = 32; x < 64; x++) {
-      image.setPixelColor(x, y, QColor(0, 0, 0, 0));
-    }
-  }
-
-  // Each side only shrinks if it has to.
-  const QImage wide = RobotImagePlugin::FitInTexture(image, 16);
-  EXPECT_EQ(QSize(16, 8), wide.size());
-  EXPECT_EQ(QImage::Format_RGBA8888, wide.format());
-  EXPECT_EQ(QColor(10, 200, 30, 255), wide.pixelColor(2, 4));
-  EXPECT_EQ(0, wide.pixelColor(13, 4).alpha());
-  EXPECT_EQ(QSize(4, 4), RobotImagePlugin::FitInTexture(image, 4).size());
-
-  EXPECT_EQ(image, RobotImagePlugin::FitInTexture(image, 64));
 }
 
 TEST(ImageOverlay, CoversTheSizeAskedForOnAnyScreen)

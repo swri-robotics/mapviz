@@ -718,7 +718,14 @@ std::string JointCycle(const tinyxml2::XMLElement & robot)
 void UploadTexture(const RobotModelPlugin::TextureData & texture)
 {
   if (texture.gl_texture.NeedsUpload()) {
-    texture.gl_texture.Upload(GL_RGB, texture.width, texture.height, texture.rgb_data.data());
+    if (texture.gl_texture.Upload(
+        GL_RGB, texture.width, texture.height, texture.rgb_data.data()))
+    {
+      RCLCPP_WARN(
+        rclcpp::get_logger("robot_model_plugin"),
+        "Scaled down a mesh's texture, because %d by %d pixels is more than the GPU takes",
+        texture.width, texture.height);
+    }
   }
 }
 

@@ -37,7 +37,6 @@
 #include <string>
 
 #include <opencv2/core.hpp>
-#include <opencv2/imgproc.hpp>
 
 namespace mapviz_plugins
 {
@@ -57,20 +56,6 @@ QRect ImageOverlay::DevicePixels(
     std::max(1, static_cast<int>(std::lround(size.height * pixel_ratio))));
 }
 
-void ImageOverlay::Upload()
-{
-  cv::Mat image = image_;
-  GLint max_side = 0;
-  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
-  if (max_side > 0 && std::max(image.cols, image.rows) > max_side) {
-    cv::resize(
-      image, image, cv::Size(std::min(image.cols, max_side), std::min(image.rows, max_side)),
-      0, 0, cv::INTER_AREA);
-  }
-  texture_.Upload(
-    GL_BGR, image.cols, image.rows, image.ptr(), static_cast<int>(image.step / image.elemSize()));
-}
-
 void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
 {
   if (image_.empty()) {
@@ -79,7 +64,9 @@ void ImageOverlay::Draw(const QOpenGLWidget & canvas, const QRect & place)
 
   glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT);
   if (texture_.NeedsUpload()) {
-    Upload();
+    texture_.Upload(
+      GL_BGR, image_.cols, image_.rows, image_.ptr(),
+      static_cast<int>(image_.step / image_.elemSize()));
   }
 
   const double ratio = canvas.devicePixelRatioF();

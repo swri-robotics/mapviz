@@ -28,11 +28,17 @@
 
 #include <gtest/gtest.h>
 
+#include <QColor>
+#include <QImage>
 #include <QOpenGLFunctions>
+#include <QSize>
 
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <mapviz/texture.hpp>
 
@@ -48,6 +54,8 @@ public:
     id_ = id;
     current_ = true;
   }
+
+  using Texture::ScaledDown;
 };
 
 mapviz::Texture Empty() {return mapviz::Texture(mapviz::Texture::Scaling::Smooth);}
@@ -90,8 +98,54 @@ TEST(Texture, StaysEmptyWithoutAContext)
 {
   mapviz::Texture texture = Empty();
   const uint8_t pixel[3] = {1, 2, 3};
-  texture.Upload(GL_RGB, 1, 1, pixel);
+  EXPECT_FALSE(texture.Upload(GL_RGB, 1, 1, pixel));
   EXPECT_TRUE(texture.NeedsUpload());
   EXPECT_FALSE(texture.Exists());
   texture.Bind();
+}
+
+TEST(Texture, ScalesDownAnImageTooLargeForTheGpu)
+{
+  // OpenGL made no texture from it, so it was drawn in white (#1265, #1349).
+  // This one is 64 by 8 pixels, with 3 more between its rows that aren't part
+  // of it.  The left half is (10, 200, 30) and the right half (70, 80, 90).
+  for (const GLenum format : {GL_RGB, GL_RGBA, GL_LUMINANCE}) {
+    SCOPED_TRACE(format);
+    const size_t channels = format == GL_RGB ? 3 : format == GL_RGBA ? 4 : 1;
+    const uint8_t left[] = {10, 200, 30, 255};
+    const uint8_t right[] = {70, 80, 90, 255};
+    std::vector<uint8_t> pixels(67 * 8 * channels, 123);
+    for (size_t y = 0; y < 8; y++) {
+      for (size_t x = 0; x < 64; x++) {
+        for (size_t c = 0; c < channels; c++) {
+          pixels[(y * 67 + x) * channels + c] = x < 32 ? left[c] : right[c];
+        }
+      }
+    }
+
+    // Each side only shrinks if it has to.
+    const QImage image = UploadedTexture::ScaledDown(format, 64, 8, pixels.data(), 67, 16);
+    ASSERT_EQ(QSize(16, 8), image.size());
+    EXPECT_EQ(static_cast<int>(channels) * 8, image.depth());
+    EXPECT_EQ(0, image.bytesPerLine() % 4);
+    for (size_t c = 0; c < channels; c++) {
+      EXPECT_EQ(left[c], image.constScanLine(7)[2 * channels + c]);
+      EXPECT_EQ(right[c], image.constScanLine(7)[15 * channels + c]);
+    }
+    EXPECT_EQ(
+      QSize(5, 5), UploadedTexture::ScaledDown(format, 64, 8, pixels.data(), 67, 5).size());
+  }
+}
+
+TEST(Texture, KeepsColorsNextToTransparentPixelsWhenScalingDown)
+{
+  // Transparent pixels are often black, which mustn't darken the ones next to
+  // them.
+  const std::vector<uint8_t> pixels = {0, 0, 0, 0, 200, 100, 50, 255};
+  const QImage image = UploadedTexture::ScaledDown(GL_RGBA, 2, 1, pixels.data(), 0, 1);
+  const QColor color = image.pixelColor(0, 0);
+  EXPECT_NEAR(200, color.red(), 2);
+  EXPECT_NEAR(100, color.green(), 2);
+  EXPECT_NEAR(50, color.blue(), 2);
+  EXPECT_NEAR(128, color.alpha(), 2);
 }
