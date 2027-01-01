@@ -110,6 +110,7 @@
 #include "swri_math_util/constants.h"
 #include "swri_transform_util/frames.h"
 #include <mapviz/auto_setup.hpp>
+#include <mapviz/capture_filename.hpp>
 #include <mapviz/config_item.hpp>
 #include <mapviz/display_loader.hpp>
 #include <mapviz/lean_25d.hpp>
@@ -1855,25 +1856,6 @@ void Mapviz::ToggleCaptureTools(bool on)
   spacer3_->setVisible(on);
 }
 
-namespace
-{
-/// The file to save a screenshot or video in, named after the current time.
-/// @p directory can start with "~" for the home directory.
-std::string CaptureFilename(const std::string & directory, const std::string & extension)
-{
-  const auto time = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::stringstream filename;
-  filename << directory << "/mapviz_" <<
-    std::put_time(std::localtime(&time), "%Y%m%dT%H%M%S") << extension;
-  std::string path = filename.str();
-  if (path.rfind("~/", 0) == 0) {
-    // Without $HOME, this is the root directory.
-    path.replace(0, 1, QDir::homePath().toStdString());
-  }
-  return path;
-}
-}  // namespace
-
 void Mapviz::ToggleRecord(bool on)
 {
   stop_button_->setEnabled(true);
@@ -1885,7 +1867,8 @@ void Mapviz::ToggleRecord(bool on)
       // Lock the window size.
       AdjustWindowSize();
 
-      const std::string filename = CaptureFilename(capture_directory_, ".avi");
+      const std::string filename = CaptureFilename(
+        capture_directory_, ".avi", std::time(nullptr));
       const QSize frame_size = canvas_->CaptureSize();
       if (!vid_writer_->initializeWriter(filename, frame_size.width(), frame_size.height())) {
         RCLCPP_ERROR(node_->get_logger(), "Failed to open video file for writing");
@@ -1980,7 +1963,7 @@ void Mapviz::Screenshot()
   // screen's resolution.
   const QImage screenshot = canvas_->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
 
-  const std::string filename = CaptureFilename(capture_directory_, ".png");
+  const std::string filename = CaptureFilename(capture_directory_, ".png", std::time(nullptr));
   if (screenshot.isNull() || !screenshot.save(QString::fromStdString(filename))) {
     RCLCPP_ERROR(rclcpp::get_logger("mapviz"), "Failed to take screenshot.");
     return;

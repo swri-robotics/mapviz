@@ -391,6 +391,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_auto_setup ${PROJECT_NAME}_core)
   endif()
 
+  ament_add_gtest(test_capture_filename test/test_capture_filename.cpp)
+  if(TARGET test_capture_filename)
+    target_link_libraries(test_capture_filename ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_display_loader test/test_display_loader.cpp)
   if(TARGET test_display_loader)
     target_link_libraries(test_display_loader ${PROJECT_NAME}_core)
