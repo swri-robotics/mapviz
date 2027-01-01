@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 
+#include <mapviz/desktop_opengl.hpp>
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <multires_image/tile.hpp>
 #include <multires_image/tile_cache.hpp>
@@ -68,6 +69,9 @@ QGLMap::QGLMap(QWidget * parent)
   , m_scene_center(0, 0, 0)
 {
   ui.setupUi(this);
+  // With OpenGL ES, the default on Wayland, no tiles are drawn.
+  mapviz::UseDesktopOpenGlForWindows();
+  setFormat(mapviz::DesktopOpenGlFormat());
 }
 
 QGLMap::~QGLMap()

@@ -33,6 +33,7 @@
 #include <QObject>
 #include <QOpenGLWidget>
 #include <QPointF>
+#include <QSurfaceFormat>
 #include <Qt>
 
 #include <cstdarg>
@@ -232,6 +233,31 @@ TEST(MapCanvas, HasEveryDisplayReleaseItsOpenGlObjects)
   canvas.ReleaseDisplaysGl();
   EXPECT_EQ(1, first->releases);
   EXPECT_EQ(2, second->releases);
+}
+
+TEST(MapCanvas, HasWindowsUseDesktopOpenGl)
+{
+  // On Wayland, windows used OpenGL ES, which can't share textures with the
+  // canvas, so a flipped copy of the window was drawn in place of the map.
+  const QSurfaceFormat original = QSurfaceFormat::defaultFormat();
+
+  QSurfaceFormat::setDefaultFormat(QSurfaceFormat());
+  {
+    TestCanvas canvas;
+    EXPECT_EQ(QSurfaceFormat::OpenGL, canvas.format().renderableType());
+    EXPECT_EQ(QSurfaceFormat::OpenGL, QSurfaceFormat::defaultFormat().renderableType());
+  }
+
+  // An application's own choice, such as rqt's, is kept.
+  QSurfaceFormat chosen;
+  chosen.setRenderableType(QSurfaceFormat::OpenGLES);
+  QSurfaceFormat::setDefaultFormat(chosen);
+  {
+    TestCanvas canvas;
+    EXPECT_EQ(QSurfaceFormat::OpenGLES, QSurfaceFormat::defaultFormat().renderableType());
+  }
+
+  QSurfaceFormat::setDefaultFormat(original);
 }
 
 int main(int argc, char ** argv)

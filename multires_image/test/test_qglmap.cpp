@@ -29,6 +29,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QObject>
+#include <QSurfaceFormat>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -271,6 +272,22 @@ TEST(TileView, PicksTheSameLayerHoweverTheImageIsRotated)
       view.SetView(x, y, 100.0 * meter, 100.0 * meter, 6.0 * meter);
       EXPECT_EQ(2, view.Layer());
     });
+}
+
+TEST(QGLMap, UsesDesktopOpenGl)
+{
+  // On Wayland, it used OpenGL ES, which doesn't have the functions that draw
+  // the tiles, so the map was blank.  Its window has to use desktop OpenGL too,
+  // to share textures with it.
+  const QSurfaceFormat original = QSurfaceFormat::defaultFormat();
+  QSurfaceFormat::setDefaultFormat(QSurfaceFormat());
+
+  const multires_image::QGLMap map;
+  EXPECT_EQ(QSurfaceFormat::OpenGL, map.format().renderableType());
+  EXPECT_EQ(QSurfaceFormat::CompatibilityProfile, map.format().profile());
+  EXPECT_EQ(QSurfaceFormat::OpenGL, QSurfaceFormat::defaultFormat().renderableType());
+
+  QSurfaceFormat::setDefaultFormat(original);
 }
 
 int main(int argc, char ** argv)
