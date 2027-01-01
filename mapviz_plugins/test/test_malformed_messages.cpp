@@ -1762,9 +1762,21 @@ TEST(ImageSize, AcceptsAnImageWhoseDataHoldsItsRows)
   // Rows may be padded, and the data may run on past the last one.
   EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 16, 40)));
   EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(TYPE_32FC1, 3, 1, 12, 12)));
-  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage(BGR8, 0, 0, 0, 0)));
   // An encoding with no known pixel size is left to cv_bridge.
-  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage("64F", 4, 2, 0, 0)));
+  EXPECT_EQ("", mapviz_plugins::CheckImageSize(SizedImage("64F", 4, 2, 0, 1)));
+}
+
+TEST(ImageSize, RejectsAnEmptyImage)
+{
+  // cv_bridge aborted on these when built with the standard library's
+  // assertions (#1359).
+  using sensor_msgs::image_encodings::BGR8;
+  const std::string empty = "The image is empty";
+  EXPECT_EQ(empty, mapviz_plugins::CheckImageSize(SizedImage(BGR8, 0, 0, 0, 0)));
+  EXPECT_EQ(empty, mapviz_plugins::CheckImageSize(SizedImage(BGR8, 0, 2, 0, 24)));
+  EXPECT_EQ(empty, mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 0, 12, 24)));
+  EXPECT_EQ(empty, mapviz_plugins::CheckImageSize(SizedImage(BGR8, 4, 2, 12, 0)));
+  EXPECT_EQ(empty, mapviz_plugins::CheckImageSize(SizedImage("64F", 4, 2, 0, 0)));
 }
 
 TEST(ImageSize, RejectsAStepShorterThanARow)

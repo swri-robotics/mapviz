@@ -341,10 +341,10 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
       point.orientation = orientation;
 
       if (marker.points.empty()) {
-        // If the "points" array is empty, we'll use the pose as the base of
-        // the arrow and scale its size based on the scale_x value.
+        // If the "points" array is empty, the arrow starts at the pose, points
+        // along its x axis, and is scale_x long.
         point.point = markerData.local_transform * tf2::Vector3(0.0, 0.0, 0.0);
-        point.arrow_point = markerData.local_transform * tf2::Vector3(1.0, 0.0, 0.0);
+        point.arrow_point = markerData.local_transform * tf2::Vector3(marker.scale.x, 0.0, 0.0);
       } else {
         // Otherwise the "points" array should have exactly two values, the
         // start and end of the arrow.
@@ -476,25 +476,17 @@ void MarkerPlugin::transformArrow(
   // The first point in the markerData.points array always represents the
   // base of the arrow.
   StampedPoint & point = markerData.points.front();
+  // processMarker() already applied the marker's pose to both ends.
+  point.transformed_point = transform * point.point;
+  point.transformed_arrow_point = transform * point.arrow_point;
+
   tf2::Vector3 arrowOffset;
   if (markerData.points.size() == 1) {
-    // If the markerData only has a single point, that means its "point" is
-    // the base of the arrow and the arrow's angle and length are determined
-    // by the orientation and scale_x.
-    point.transformed_point = transform * (markerData.local_transform * point.point);
-    tf2::Transform arrow_tf(tf2::Transform(
-        transform.GetOrientation()) * point.orientation,
-      tf2::Vector3(0.0, 0.0, 0.0));
-    point.transformed_arrow_point = point.transformed_point +
-      arrow_tf * point.arrow_point * markerData.scale_x;
     arrowOffset = tf2::Vector3(0.25, 0.0, 0.0);
   } else {
     // If the markerData has two points, that means that the start and end points
-    // of the arrow were explicitly specified in the original message, so the
-    // length and angle are determined by them.
-    point.transformed_point = transform * point.point;
-    point.transformed_arrow_point = transform * point.arrow_point;
-    // Also, in this mode, scale_y is the diameter of the arrow's head.
+    // of the arrow were explicitly specified in the original message.  In this
+    // mode, scale_y is the diameter of the arrow's head.
     arrowOffset = tf2::Vector3(0.25 * markerData.scale_y, 0.0, 0.0);
   }
 

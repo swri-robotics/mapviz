@@ -70,10 +70,6 @@ constexpr qint64 CACHE_MAX_AGE_DAYS = 30;
 /// Overpass is a shared, free service: one request at a time.
 constexpr int OVERPASS_CONCURRENT_REQUESTS = 1;
 constexpr int STADIA_CONCURRENT_REQUESTS = 4;
-/// How long to wait before asking again after the server said it was busy,
-/// and after any other failure.
-constexpr qint64 BUSY_RETRY_MS = 60 * 1000;
-constexpr qint64 FAILED_RETRY_MS = 5 * 60 * 1000;
 /// Overpass can take a minute on a busy day.
 constexpr int REQUEST_TIMEOUT_MS = 120 * 1000;
 /// Tiles kept in memory beyond the ones in view.
@@ -205,7 +201,6 @@ void BuildingLayer::SetView(
   }
   too_far_out_ = view_tiles_.empty();
 
-  const qint64 now = QDateTime::currentMSecsSinceEpoch();
   for (const TileKey & key : view_tiles_) {
     auto found = tiles_.find(key);
     if (found == tiles_.end()) {
@@ -228,12 +223,7 @@ void BuildingLayer::SetView(
       continue;
     }
 
-    TileData & tile = found->second;
-    tile.last_used = frame_;
-    if (tile.state == TileData::State::Failed && now >= tile.retry_after_ms && !key_rejected_) {
-      tile.state = TileData::State::Queued;
-      queue_.push_back(key);
-    }
+    found->second.last_used = frame_;
   }
 
   // Forget tiles that have been out of view the longest.
@@ -254,7 +244,30 @@ void BuildingLayer::SetView(
     }
   }
 
+  RetryFailed();
   StartRequests();
+}
+
+void BuildingLayer::RetryFailed()
+{
+  if (key_rejected_) {
+    return;
+  }
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  bool retry = false;
+  for (const TileKey & key : view_tiles_) {
+    const auto found = tiles_.find(key);
+    if (found != tiles_.end() && found->second.state == TileData::State::Failed &&
+      now >= found->second.retry_after_ms)
+    {
+      found->second.state = TileData::State::Queued;
+      queue_.push_back(key);
+      retry = true;
+    }
+  }
+  if (retry) {
+    StartRequests();
+  }
 }
 
 QNetworkRequest BuildingLayer::MakeRequest(const TileKey & tile) const
@@ -373,7 +386,7 @@ void BuildingLayer::ReplyFinished(QNetworkReply * reply)
   }
 
   tile.state = TileData::State::Failed;
-  tile.retry_after_ms = now + (busy ? BUSY_RETRY_MS : FAILED_RETRY_MS);
+  tile.retry_after_ms = now + (busy ? busy_retry_ms_ : failed_retry_ms_);
   last_error_ = error;
   RCLCPP_WARN(
     logger_, "tile_map: building data for %s failed: %s (%s)",

@@ -225,7 +225,7 @@ The display's status line usually says why.
 | `No transform between wgs84 and ...` | Mapviz has no origin, or the fixed frame isn't connected to it. Check that `ros2 topic echo --once /local_xy_origin` prints a position, and that **Fixed Frame** is its `frame_id` or is connected to it in TF. |
 | `API KEY REQUIRED` across the map | The Carto key is missing or wrong. Paste it again and click **Save**. |
 | `Unsaved changes: click Save to apply them` | An edited key, address, or zoom level isn't used until you click **Save**. |
-| `Tile request failed: ...` | The server refused the request or couldn't be reached. Click **Test** for its response. |
+| `Tile request failed: ...` | The server refused the request or couldn't be reached. Click **Test** for its response. After an outage, missing tiles load by themselves within a minute or so. |
 | The map turns blurry or disappears when you zoom in | The server doesn't have tiles that detailed. If the status also says `Tile request failed`, **Max Zoom** is higher than the server supports; lower it for a custom source. |
 | Status is `OK`, but the canvas is empty | The view may be far from the origin, or another display may be covering the map. Drag the map to the top of the display list so that it's drawn first. |
 | Old tiles after a server's map changed | Click **Reset Cache**. |

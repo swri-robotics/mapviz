@@ -35,11 +35,13 @@
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
+#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
 #include <QVariant>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,6 +71,29 @@ QString LocalPath(const QString & uri)
     return QUrl::fromPercentEncoding(path.toUtf8());
   }
   return path;
+}
+
+/// Whether a failed request might work later, as after a lost connection or
+/// while the server is overloaded, and unlike for a tile that doesn't exist.
+bool CanRecover(const QNetworkReply & reply)
+{
+  const int status = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  if (status >= 400) {
+    // Request timeout, too many requests, and server errors.
+    return status == 408 || status == 429 || status >= 500;
+  }
+  switch (reply.error()) {
+    case QNetworkReply::TooManyRedirectsError:
+    case QNetworkReply::InsecureRedirectError:
+    case QNetworkReply::ContentAccessDenied:
+    case QNetworkReply::ContentOperationNotPermittedError:
+    case QNetworkReply::ContentNotFoundError:
+    case QNetworkReply::ProtocolUnknownError:
+    case QNetworkReply::ProtocolInvalidOperationError:
+      return false;
+    default:
+      return true;
+  }
 }
 }  // namespace
 
@@ -137,6 +162,19 @@ void Image::AddFailure()
   std::lock_guard<std::mutex> lock(mutex_);
   failures_++;
   failed_ = failures_ > MAXIMUM_FAILURES;
+}
+
+void Image::RetryLater(std::chrono::milliseconds first, std::chrono::milliseconds longest)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  retry_delay_ = std::min(longest, std::max(first, 2 * retry_delay_));
+  retry_time_ = std::chrono::steady_clock::now() + retry_delay_;
+}
+
+bool Image::WaitingToRetry() const
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return std::chrono::steady_clock::now() < retry_time_;
 }
 
 const int ImageCache::MAXIMUM_NETWORK_REQUESTS = 6;
@@ -256,7 +294,9 @@ ImagePtr ImageCache::GetImage(size_t uri_hash, const QString & uri, int32_t prio
   bool failed = false;
   unprocessed_mutex_.lock();
   if (image && !image->GetImage()) {
-    if (!image->Failed()) {
+    if (image->Failed()) {
+      failed = true;
+    } else if (!image->WaitingToRetry()) {
       if (!unprocessed_.contains(uri_hash)) {
         // Set an image's starting priority so that it's higher than the
         // starting priority of every other image we've requested so
@@ -275,8 +315,6 @@ ImagePtr ImageCache::GetImage(size_t uri_hash, const QString & uri, int32_t prio
         image->SetLastRequestedFrame(frame_);
         image->SetPriority(priority + tick_++);
       }
-    } else {
-      failed = true;
     }
   }
 
@@ -310,6 +348,7 @@ void ImageCache::ProcessRequest(QString uri)
   request.setAttribute(
     QNetworkRequest::HttpPipeliningAllowedAttribute,
     true);
+  request.setTransferTimeout(request_timeout_ms_);
 
   network_manager_.get(request);
 }
@@ -338,13 +377,19 @@ void ImageCache::ProcessReply(QNetworkReply * reply)
       keep_in_queue = true;    // CacheThread will decode then remove
     } else {
       const QString shown_url = HideKeys(url);
-      const QString error = HideKeys(reply->errorString());
+      // Only the timeout cancels a request.  Newer versions of Qt say so.
+      const QString error = reply->error() == QNetworkReply::OperationCanceledError ?
+        QString("Operation timed out") : HideKeys(reply->errorString());
       auto steady_clock = rclcpp::Clock();
       RCLCPP_ERROR_THROTTLE(
         logger_, steady_clock, 1000,
         "tile_map: network error for %s: %s",
         shown_url.toStdString().c_str(), error.toStdString().c_str());
-      image->AddFailure();
+      if (CanRecover(*reply)) {
+        image->RetryLater(first_retry_delay_, longest_retry_delay_);
+      } else {
+        image->AddFailure();
+      }
       Q_EMIT RequestFailed(shown_url, error);
     }
     image->SetLoading(false);

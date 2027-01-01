@@ -46,9 +46,16 @@ namespace mapviz_plugins
 /// around: an image whose data is far smaller than its rows passes, and
 /// reading it runs off the end of the data.  This works in 64 bits.
 ///
+/// An empty image is wrong too.  cv_bridge takes the address of its first byte,
+/// which aborts when cv_bridge is built with the standard library's assertions,
+/// as it is on Fedora.
+///
 /// An encoding whose pixel size isn't known passes, and is left to cv_bridge.
 inline std::string CheckImageSize(const sensor_msgs::msg::Image & image)
 {
+  if (image.width == 0 || image.height == 0 || image.data.empty()) {
+    return "The image is empty";
+  }
   uint64_t pixel_bytes = 0;
   try {
     pixel_bytes =

@@ -74,6 +74,9 @@ class BuildingLayer : public QObject
 {
   Q_OBJECT
 
+  /// The unit test fixture shortens the time between tries.
+  friend class BuildingLayerTest;
+
 public:
   /// The web mercator level whose tiles buildings are fetched for.
   static constexpr int32_t TILE_LEVEL = 14;
@@ -106,6 +109,10 @@ public:
 
   /// The area being drawn; fetches buildings for it that aren't loaded yet.
   void SetView(double latitude, double longitude, double scale, int32_t width, int32_t height);
+
+  /// Requests the areas in view that failed a while ago again.  SetView() is only
+  /// called when the view changes, so call this for every frame as well.
+  void RetryFailed();
 
   /// The transform from WGS84 into the frame being drawn.
   void SetTransform(const swri_transform_util::Transform & wgs84_to_target);
@@ -181,6 +188,10 @@ private:
   std::vector<TileKey> view_tiles_;
   std::deque<TileKey> queue_;
   int in_flight_ = 0;
+  /// How long to wait before asking again after the server said it was busy,
+  /// and after any other failure.
+  qint64 busy_retry_ms_ = 60 * 1000;
+  qint64 failed_retry_ms_ = 5 * 60 * 1000;
   uint64_t frame_ = 0;
   /// Incremented whenever the source or key changes, so replies to requests
   /// made before the change are ignored.
