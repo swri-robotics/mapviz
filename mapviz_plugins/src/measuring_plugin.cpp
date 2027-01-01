@@ -43,6 +43,7 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QPen>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QString>
@@ -62,6 +63,7 @@
 #include <mapviz/color_button.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/qt_mouse_event_compat.hpp>
+#include <mapviz/widgets.hpp>
 #include "yaml-cpp/yaml.h"
 
 // ROS Libraries
@@ -132,7 +134,6 @@ MeasuringPlugin::MeasuringPlugin()
     ui_.alpha, SIGNAL(valueChanged(double)), this,
     SLOT(AlphaChanged(double)));
   connect(ui_.main_color, SIGNAL(colorEdited(const QColor&)), this, SLOT(DrawIcon()));
-  connect(ui_.bkgnd_color, SIGNAL(colorEdited(const QColor&)), this, SLOT(DrawIcon()));
 
   ui_.measurement->setText(tr("Click on the map. Distance between clicks will appear here"));
   ui_.totaldistance->setText(
@@ -143,6 +144,30 @@ MeasuringPlugin::~MeasuringPlugin()
 {
   if (map_canvas_) {
     map_canvas_->removeEventFilter(this);
+  }
+}
+
+void MeasuringPlugin::DrawIcon()
+{
+  if (icon_) {
+    QPixmap icon = mapviz::IconWidget::CreatePixmap();
+
+    QPainter painter(&icon);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    // A line between two points, as on the map.
+    QPen pen(ui_.main_color->color());
+    pen.setWidth(1);
+    painter.setPen(pen);
+    painter.drawLine(3, 13, 13, 3);
+
+    pen.setWidth(5);
+    pen.setCapStyle(Qt::RoundCap);
+    painter.setPen(pen);
+    painter.drawPoint(3, 13);
+    painter.drawPoint(13, 3);
+
+    icon_->SetPixmap(icon);
   }
 }
 

@@ -105,6 +105,7 @@ protected:
   bool handleMouseMove(QMouseEvent *);
 
 protected Q_SLOTS:
+  void DrawIcon() override;
   void Clear();
   void BkgndColorToggled(bool) {}
   void MeasurementsToggled(bool) {}
