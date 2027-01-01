@@ -46,6 +46,7 @@
 #include <string>
 
 #include <geometry_msgs/msg/point_stamped.hpp>
+#include <mapviz/desktop_opengl.hpp>
 #include <mapviz/lean_25d.hpp>
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/qt_mouse_event_compat.hpp>
@@ -76,11 +77,7 @@ constexpr int kTransformLogPeriodMs = 1000;
 
 QSurfaceFormat CreateMapCanvasFormat(bool enable_antialiasing)
 {
-  QSurfaceFormat format;
-  format.setRenderableType(QSurfaceFormat::OpenGL);
-  format.setProfile(QSurfaceFormat::CompatibilityProfile);
-  // Currently targets OpenGL 2.1
-  format.setVersion(2, 1);
+  QSurfaceFormat format = DesktopOpenGlFormat();
   format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
   // If antialiasing is used, use 4 samples per pixel
   format.setSamples(enable_antialiasing ? 4 : 0);
@@ -154,6 +151,7 @@ MapCanvas::MapCanvas(QWidget * parent)
   scene_bottom_(-10)
 {
   RCLCPP_INFO(rclcpp::get_logger("mapviz"), "View scale: %f meters/pixel", view_scale_);
+  UseDesktopOpenGlForWindows();
   setFormat(CreateMapCanvasFormat(enable_antialiasing_));
   setMouseTracking(true);
   // The mouse can move over the canvas before it is first drawn.
