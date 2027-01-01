@@ -490,6 +490,14 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  ament_add_gtest(test_topic_select test/test_topic_select.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_topic_select)
+    target_link_libraries(test_topic_select ${PROJECT_NAME})
+    target_include_directories(test_topic_select
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_override_cursor test/test_override_cursor.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_override_cursor)

@@ -33,6 +33,7 @@
 #include <QWidget>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -202,9 +203,12 @@ private:
 
   std::vector<std::string> displayed_topics_;
   int fetch_topics_timer_id_;
-  Ui::TopicSelect * ui_;
+  std::unique_ptr<Ui::TopicSelect> ui_;
 
   mapviz::TopicSource source_;
+  /// The QoS the dialog was opened with.  It may have settings that the dialog
+  /// can't show, such as a system default, which are kept until they're changed.
+  rmw_qos_profile_t qos_;
 };  // class SelectTopicDialog
 }  // namespace mapviz_plugins
 
