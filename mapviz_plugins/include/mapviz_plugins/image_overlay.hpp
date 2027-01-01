@@ -63,9 +63,6 @@ public:
   void Release();
 
 private:
-  /// Fills the texture with the image.
-  void Upload();
-
   cv::Mat image_;
   mapviz::Texture texture_{mapviz::Texture::Scaling::Smooth};
 };

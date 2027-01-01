@@ -28,10 +28,14 @@
 
 #include <mapviz/texture.hpp>
 
+#include <QImage>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
+#include <Qt>
+#include <QtGlobal>
 #include <qopenglext.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace mapviz
@@ -78,14 +82,54 @@ Texture & Texture::operator=(Texture && other) noexcept
   return *this;
 }
 
-void Texture::Upload(
+QImage Texture::ScaledDown(
+  GLenum format, int width, int height, const void * pixels, int row_length, int max_side)
+{
+  // The order of the color channels makes no difference to scaling.
+  QImage::Format image_format = QImage::Format_Grayscale8;
+  int channels = 1;
+  if (format == GL_RGBA || format == GL_BGRA) {
+    image_format = QImage::Format_RGBA8888;
+    channels = 4;
+  } else if (format == GL_RGB || format == GL_BGR) {
+    image_format = QImage::Format_RGB888;
+    channels = 3;
+  }
+  const QImage image(
+    static_cast<const uchar *>(pixels), width, height,
+    channels * (row_length > 0 ? row_length : width), image_format);
+  // Scaling can change the format.
+  return image.scaled(
+    std::min(width, max_side), std::min(height, max_side),
+    Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(image_format);
+}
+
+bool Texture::Upload(
   GLenum format, int width, int height, const void * pixels, int row_length)
 {
   QOpenGLContext * context = QOpenGLContext::currentContext();
   if (context == nullptr) {
-    return;
+    return false;
   }
   QOpenGLFunctions * gl = context->functions();
+
+  // OpenGL makes no texture at all from an image that is too large.
+  GLint max_side = 0;
+  gl->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
+  const bool too_large = max_side > 0 && std::max(width, height) > max_side;
+  QImage scaled;
+  // OpenGL expects each row to start on a 4 byte boundary unless told otherwise,
+  // which a row of 1 or 3 byte pixels only does when its width is a multiple of
+  // 4.  QImage's rows always do.
+  GLint alignment = 1;
+  if (too_large) {
+    scaled = ScaledDown(format, width, height, pixels, row_length, max_side);
+    width = scaled.width();
+    height = scaled.height();
+    pixels = scaled.constBits();
+    row_length = 0;
+    alignment = 4;
+  }
 
   if (id_ == 0) {
     gl->glGenTextures(1, &id_);
@@ -104,9 +148,7 @@ void Texture::Upload(
     gl->glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
   }
 
-  // OpenGL otherwise expects each row to start on a 4 byte boundary, which a row
-  // of 1 or 3 byte pixels only does when its width is a multiple of 4.
-  gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  gl->glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
   gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
   gl->glTexImage2D(
     GL_TEXTURE_2D, 0, InternalFormat(format), width, height, 0, format, GL_UNSIGNED_BYTE, pixels);
@@ -114,6 +156,7 @@ void Texture::Upload(
   gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   gl->glBindTexture(GL_TEXTURE_2D, 0);
   current_ = true;
+  return too_large;
 }
 
 void Texture::Bind() const

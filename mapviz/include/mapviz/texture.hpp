@@ -29,6 +29,7 @@
 #ifndef MAPVIZ__TEXTURE_HPP_
 #define MAPVIZ__TEXTURE_HPP_
 
+#include <QImage>
 #include <QOpenGLFunctions>
 
 namespace mapviz
@@ -82,12 +83,14 @@ public:
   bool Exists() const {return id_ != 0;}
 
   /// Fills the texture with an image, with its first row at texture coordinate
-  /// 0.  Its size can be anything up to what the GPU takes.
+  /// 0.  One that is larger than the GPU takes, often 16384 pixels each way, is
+  /// scaled down.  Texture coordinates from 0 to 1 still cover all of it.
   /// @param format      GL_RGBA, GL_BGRA, GL_RGB, GL_BGR or GL_LUMINANCE, with a
   ///                    byte for each channel
   /// @param row_length  how far apart the rows start, in pixels, or 0 if there is
   ///                    nothing between them
-  void Upload(GLenum format, int width, int height, const void * pixels, int row_length = 0);
+  /// @return whether the image was scaled down
+  bool Upload(GLenum format, int width, int height, const void * pixels, int row_length = 0);
 
   /// Has what is drawn next use this texture.
   void Bind() const;
@@ -96,6 +99,11 @@ public:
   void Release();
 
 protected:
+  /// The image given to Upload(), with its width and height each scaled down to
+  /// @p max_side if they are larger.
+  static QImage ScaledDown(
+    GLenum format, int width, int height, const void * pixels, int row_length, int max_side);
+
   GLuint id_ = 0;
   /// The texture has the latest image.
   bool current_ = false;

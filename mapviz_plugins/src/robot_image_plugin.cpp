@@ -64,7 +64,6 @@
 #endif
 
 // C++ standard libraries
-#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -278,32 +277,16 @@ void RobotImagePlugin::ReleaseGl()
   texture_.Release();
 }
 
-QImage RobotImagePlugin::FitInTexture(const QImage & image, int max_side)
-{
-  if (std::max(image.width(), image.height()) <= max_side) {
-    return image;
-  }
-  // Scaling can change the format.
-  return image.scaled(
-    std::min(image.width(), max_side), std::min(image.height(), max_side),
-    Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(image.format());
-}
-
 void RobotImagePlugin::Draw(double /*x*/, double /*y*/, double /*scale*/)
 {
   // LoadImage() runs from config loading and UI slots, where the canvas's GL
   // context is not current; the texture is uploaded here, where it is.
   if (!image_.isNull() && texture_.NeedsUpload()) {
-    // OpenGL makes no texture at all from an image that is too large.
-    GLint max_side = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
-    if (max_side > 0 && std::max(image_.width(), image_.height()) > max_side) {
+    if (texture_.Upload(GL_RGBA, image_.width(), image_.height(), image_.constBits())) {
       RCLCPP_WARN(
-        Logger(), "Scaling down %s, which is %d by %d pixels; the GPU takes up to %d each way",
-        filename_.c_str(), image_.width(), image_.height(), max_side);
-      image_ = FitInTexture(image_, max_side);
+        Logger(), "Scaled down %s, because %d by %d pixels is more than the GPU takes",
+        filename_.c_str(), image_.width(), image_.height());
     }
-    texture_.Upload(GL_RGBA, image_.width(), image_.height(), image_.constBits());
   }
 
   if (texture_.Exists() && transformed_) {
