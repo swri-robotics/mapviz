@@ -4,7 +4,7 @@ description: "Projects an image loaded from file into the scene to represent the
 image: ""
 parameters:
   - name: "Image File"
-    description: "Path to the image file."
+    description: "Path to the image file. An image larger than the GPU supports, often 16384 pixels each way, is scaled down."
   - name: "Frame"
     description: "TF frame to attach the image to."
   - name: "Width"
