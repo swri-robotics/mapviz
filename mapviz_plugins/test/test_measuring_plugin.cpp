@@ -28,9 +28,12 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QColor>
 #include <QEvent>
+#include <QImage>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QPointF>
 #include <QString>
 #include <Qt>
@@ -43,11 +46,14 @@
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/map_canvas.hpp>
+#include <mapviz/mapviz_plugin.hpp>
+#include <mapviz/widgets.hpp>
 #include <mapviz_plugins/measuring_plugin.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include "swri_transform_util/transform_manager.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include <tf2_ros/buffer.hpp>
+#include "yaml-cpp/yaml.h"
 #include "ui_measuring_config.h"  // NOLINT(build/include_subdir)
 
 namespace
@@ -189,6 +195,31 @@ TEST_F(MeasuringPluginTest, MeasuresInMetersInWgs84)
   // A degree of latitude, on a sphere with the Earth's mean radius.
   const double degree = 6371009.0 * M_PI / 180.0;
   EXPECT_NEAR(20.0 * degree, std::stod(Total()), 0.01);
+}
+
+TEST_F(MeasuringPluginTest, HasAnIconInItsColor)
+{
+  // Changing a color redrew an icon that it didn't have (#1269).
+  mapviz::IconWidget icon;
+  icon.resize(mapviz::IconWidget::IconSize(), mapviz::IconWidget::IconSize());
+  mapviz::MapvizPlugin & plugin = plugin_;
+  plugin.SetIcon(&icon);
+  const auto pixels_in = [&icon](const QColor & color) {
+      const QImage image = icon.grab().toImage();
+      int count = 0;
+      for (int y = 0; y < image.height(); y++) {
+        for (int x = 0; x < image.width(); x++) {
+          count += image.pixelColor(x, y) == color ? 1 : 0;
+        }
+      }
+      return count;
+    };
+  const QColor color(10, 200, 30);
+  EXPECT_EQ(0, pixels_in(color));
+
+  plugin.LoadConfigPlugin(YAML::Load("main_color: '" + color.name().toStdString() + "'"), "");
+  plugin.DrawIcon();
+  EXPECT_GT(pixels_in(color), 10);
 }
 
 int main(int argc, char ** argv)

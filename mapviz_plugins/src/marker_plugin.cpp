@@ -761,7 +761,7 @@ void MarkerPlugin::Paint(QPainter * painter, double /*x*/, double /*y*/, double 
     auto text = QString::fromStdString(marker.text);
     // Get bounding rectangle
     QRectF rect(point, QSizeF(10, 10));
-    rect = painter->boundingRect(rect, Qt::AlignLeft | Qt::AlignHCenter, text);
+    rect = painter->boundingRect(rect, Qt::AlignHCenter, text);
     painter->drawText(rect, text);
   }
 

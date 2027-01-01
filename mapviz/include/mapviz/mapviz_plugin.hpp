@@ -50,6 +50,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -836,23 +837,14 @@ protected:
   // Dealing with YAML frequently requires trimming whitespace from strings
   inline std::string TrimString(const std::string & str)
   {
-    auto begin = str.begin();
-    auto end = str.end();
-
-    // Trim leading whitespace
-    while (begin != end && std::isspace(*begin)) {
-      ++begin;
+    // Not std::isspace(): a char of UTF-8 text can be negative, which it doesn't
+    // allow, and as an unsigned char some count as spaces on macOS.
+    constexpr std::string_view whitespace = " \t\n\v\f\r";
+    const size_t begin = str.find_first_not_of(whitespace);
+    if (begin == std::string::npos) {
+      return "";
     }
-
-    // Trim trailing whitespace
-    if (begin != end) {
-      do{
-        --end;
-      } while (std::isspace(*end));
-      ++end;
-    }
-
-    return std::string(begin, end);
+    return str.substr(begin, str.find_last_not_of(whitespace) - begin + 1);
   }
 
 private:

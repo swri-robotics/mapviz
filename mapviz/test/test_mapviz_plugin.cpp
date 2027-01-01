@@ -528,6 +528,15 @@ TEST(TrimString, KeepsInteriorWhitespace)
   EXPECT_EQ("a  b\tc", plugin.TrimString("a  b\tc"));
 }
 
+TEST(TrimString, KeepsUtf8Characters)
+{
+  TestPlugin plugin;
+
+  // These end in the bytes 0x85 and 0xa0, which are spaces in Latin-1.
+  EXPECT_EQ("\u00c5", plugin.TrimString(" \u00c5 "));
+  EXPECT_EQ("\u00e0", plugin.TrimString(" \u00e0 "));
+}
+
 TEST(TrimString, HandlesEmptyAndBlankStrings)
 {
   TestPlugin plugin;
