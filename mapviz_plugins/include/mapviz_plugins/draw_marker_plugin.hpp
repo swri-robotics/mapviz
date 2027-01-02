@@ -99,6 +99,11 @@ protected Q_SLOTS:
   void FrameEdited();
 
 private:
+  /// Initialize() needs an OpenGL context, so the unit tests use a friend that
+  /// can set up the canvas and the transforms instead.
+  template<typename Plugin>
+  friend class DrawPluginTest;
+
   /// Index into the marker_type combo box, kept in sync with its .ui entries.
   enum MarkerShape
   {

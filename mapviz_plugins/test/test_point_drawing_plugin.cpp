@@ -29,6 +29,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
+#include <QImage>
+#include <QPixmap>
+#include <QString>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +44,7 @@
 #include <string>
 #include <vector>
 
+#include <mapviz/widgets.hpp>
 #include <mapviz_plugins/odometry_plugin.hpp>
 #include <mapviz_plugins/point_drawing_plugin.hpp>
 #include <mapviz_plugins/pose_plugin.hpp>
@@ -62,6 +66,8 @@ class LapPlugin : public mapviz_plugins::PosePlugin
 public:
   using mapviz_plugins::PointDrawingPlugin::BufferSizeChanged;
   using mapviz_plugins::PointDrawingPlugin::ClearPoints;
+  using mapviz_plugins::PointDrawingPlugin::SetColor;
+  using mapviz_plugins::PointDrawingPlugin::SetDrawStyle;
   using mapviz_plugins::PointDrawingPlugin::bufferSize;
   using mapviz_plugins::PointDrawingPlugin::laps;
   using mapviz_plugins::PointDrawingPlugin::points;
@@ -210,6 +216,56 @@ TEST(PointDrawing, DrawsNoPointAfterClearing)
 
   plugin.ClearPoints();
   EXPECT_EQ(0, plugin.CountPlacedPoints());
+}
+
+TEST(PointDrawing, DropsTheOldestPointsWhenTheBufferShrinks)
+{
+  LapPlugin plugin;
+  for (int i = 0; i < 10; i++) {
+    plugin.Receive(i, 0.0);
+  }
+  EXPECT_EQ(10u, plugin.points().size());
+
+  plugin.BufferSizeChanged(5);
+  ASSERT_FALSE(plugin.points().empty());
+  EXPECT_LE(plugin.points().size(), 5u);
+  EXPECT_EQ(tf2::Vector3(9.0, 0.0, 0.0), plugin.points().back().point);
+
+  // Zero keeps them all.
+  plugin.BufferSizeChanged(0);
+  const size_t kept = plugin.points().size();
+  for (int i = 10; i < 20; i++) {
+    plugin.Receive(i, 0.0);
+  }
+  EXPECT_EQ(kept + 10, plugin.points().size());
+}
+
+TEST(PointDrawing, TheIconShowsTheStyleAndColor)
+{
+  LapPlugin plugin;
+  mapviz::IconWidget icon;
+  icon.resize(mapviz::IconWidget::IconSize(), mapviz::IconWidget::IconSize());
+  plugin.SetIcon(&icon);
+  const QColor color(10, 200, 30);
+  plugin.SetColor(color);
+
+  std::vector<QImage> images;
+  for (const char * style : {"lines", "points", "arrows"}) {
+    SCOPED_TRACE(style);
+    plugin.SetDrawStyle(QString(style));
+    const QImage image = icon.grab().toImage();
+    int pixels = 0;
+    for (int y = 0; y < image.height(); y++) {
+      for (int x = 0; x < image.width(); x++) {
+        pixels += image.pixelColor(x, y) == color ? 1 : 0;
+      }
+    }
+    EXPECT_GT(pixels, 5);
+    for (const QImage & other : images) {
+      EXPECT_NE(other, image);
+    }
+    images.push_back(image);
+  }
 }
 
 TEST(PointDrawingLaps, LapColorsStayValid)
