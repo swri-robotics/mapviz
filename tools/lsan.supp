@@ -6,3 +6,9 @@
 # with rcutils_strndup() and nothing frees it, so every subscription leaks a
 # few bytes.  Seen in Lyrical's rcl.
 leak:rcl_subscription_options_set_acceptable_buffer_backends
+
+# QOpenGLWidget::initialize() doesn't free its context when that can't be
+# created, as on a computer without a display, where the sanitizer job runs.
+# Ubuntu's Qt has no name for the function.  This would also hide leaks in what
+# the canvas draws, but without a context, it doesn't draw.
+leak:libQt6OpenGLWidgets.so

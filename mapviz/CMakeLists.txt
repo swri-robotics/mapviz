@@ -326,6 +326,7 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
   find_package(std_msgs REQUIRED)
 
   # A package that uses this one has to configure against an OpenCV with only
@@ -363,6 +364,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_plugin_config_list ${PROJECT_NAME}_core)
   endif()
 
+  ament_add_gtest(test_select_frame_dialog test/test_select_frame_dialog.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_select_frame_dialog)
+    target_link_libraries(test_select_frame_dialog ${PROJECT_NAME}_core)
+  endif()
+
   ament_add_gtest(test_select_service_dialog test/test_select_service_dialog.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_select_service_dialog)
@@ -384,6 +391,41 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_map_canvas_lean)
     target_link_libraries(test_map_canvas_lean ${PROJECT_NAME}_core)
+  endif()
+
+  # mapviz has no displays of its own, so test_main_window gets some from a
+  # package that only exists in the build directory.
+  set(TEST_PREFIX ${CMAKE_CURRENT_BINARY_DIR}/test_prefix)
+  set(TEST_SHARE share/mapviz_test_displays)
+  set(TEST_INDEX ${TEST_PREFIX}/share/ament_index/resource_index)
+  file(WRITE ${TEST_PREFIX}/${TEST_SHARE}/package.xml
+    "<package format=\"3\"><name>mapviz_test_displays</name></package>\n")
+  file(WRITE ${TEST_PREFIX}/${TEST_SHARE}/displays.xml "<library path=\"test_displays\">\n")
+  foreach(display IN ITEMS Note Label Broken)
+    string(TOLOWER ${display} name)
+    file(APPEND ${TEST_PREFIX}/${TEST_SHARE}/displays.xml
+      "  <class name=\"mapviz_test_displays/${name}\""
+      " type=\"mapviz_test_displays::${display}\""
+      " base_class_type=\"mapviz::MapvizPlugin\"/>\n")
+  endforeach()
+  file(APPEND ${TEST_PREFIX}/${TEST_SHARE}/displays.xml "</library>\n")
+  file(WRITE ${TEST_INDEX}/${PROJECT_NAME}__pluginlib__plugin/mapviz_test_displays
+    "${TEST_SHARE}/displays.xml\n")
+  file(WRITE ${TEST_INDEX}/packages/mapviz_test_displays "")
+  # pluginlib also looks for this package, which may not be installed yet.
+  file(WRITE ${TEST_INDEX}/packages/${PROJECT_NAME} "")
+
+  add_library(test_displays SHARED test/test_displays.cpp)
+  target_link_libraries(test_displays PRIVATE ${PROJECT_NAME}_core)
+  set_target_properties(test_displays PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${TEST_PREFIX}/lib)
+
+  ament_add_gtest(test_main_window test/test_main_window.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_main_window)
+    target_link_libraries(test_main_window ${PROJECT_NAME}_core Qt${QT_VERSION_MAJOR}::Test)
+    target_compile_definitions(test_main_window PRIVATE MAPVIZ_TEST_PREFIX="${TEST_PREFIX}")
+    add_dependencies(test_main_window test_displays)
   endif()
 
   ament_add_gtest(test_auto_setup test/test_auto_setup.cpp)

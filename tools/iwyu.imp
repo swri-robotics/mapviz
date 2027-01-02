@@ -33,6 +33,12 @@
   { include: ["\"qobjectdefs.h\"", "private", "<QObject>", "public"] },
   { include: ["<QtCore/qobjectdefs.h>", "private", "<QObject>", "public"] },
   { include: ["\"QtCore/qobjectdefs.h\"", "private", "<QObject>", "public"] },
+  # What QTest declares is spread over headers that differ between Qt versions.
+  { include: ["<qtestsupport_core.h>", "private", "<QTest>", "public"] },
+  { include: ["<qtestsupport_widgets.h>", "private", "<QTest>", "public"] },
+  { include: ["<qtestsupport_gui.h>", "private", "<QTest>", "public"] },
+  { include: ["<qtestmouse.h>", "private", "<QTest>", "public"] },
+  { include: ["<qtestkeyboard.h>", "private", "<QTest>", "public"] },
   # Qt::CheckState and the rest of the Qt namespace.
   { include: ["<qnamespace.h>", "private", "<Qt>", "public"] },
   { include: ["\"qnamespace.h\"", "private", "<Qt>", "public"] },
