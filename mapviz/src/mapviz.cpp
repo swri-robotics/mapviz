@@ -791,21 +791,12 @@ void Mapviz::UpdateFrameLists()
   tf_buf_->_getFrameStrings(frames);
   std::sort(frames.begin(), frames.end());
 
-  if (
-    ui_.fixedframe->count() >= 0 &&
-    static_cast<size_t>(ui_.fixedframe->count()) == frames.size())
-  {
-    bool changed = false;
-    for (size_t i = 0; i < frames.size(); i++) {
-      if (frames[i] != ui_.fixedframe->itemText(i).toStdString()) {
-        changed = true;
-      }
-    }
-
-    if (!changed) {
-      return;
-    }
+  // The lists can't tell whether anything changed, since they also have the
+  // chosen frames, which TF may not have.
+  if (frames == listed_frames_) {
+    return;
   }
+  listed_frames_ = frames;
 
   updating_frames_ = true;
 
