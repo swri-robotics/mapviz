@@ -467,6 +467,16 @@ if(BUILD_TESTING)
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
 
+  # It starts a display of its own if there's none, to draw with OpenGL.
+  find_package(OpenGL REQUIRED)
+  ament_add_gtest(test_robot_model_drawing test/test_robot_model_drawing.cpp
+    TIMEOUT 180)
+  if(TARGET test_robot_model_drawing)
+    target_link_libraries(test_robot_model_drawing ${PROJECT_NAME} OpenGL::GL tf2_ros::tf2_ros)
+    target_include_directories(test_robot_model_drawing
+      PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
   ament_add_gtest(test_point_drawing_plugin test/test_point_drawing_plugin.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_point_drawing_plugin)

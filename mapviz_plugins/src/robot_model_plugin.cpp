@@ -782,7 +782,6 @@ RobotModelPlugin::Model25d RobotModelPlugin::BuildModel25d(
         vertices.push_back(vertex);
 
         model.min_z = any ? std::min(model.min_z, p.z()) : p.z();
-        model.max_z = any ? std::max(model.max_z, p.z()) : p.z();
         model.radius = std::max(model.radius, p.length());
         any = true;
       }
@@ -1101,11 +1100,15 @@ void RobotModelPlugin::Transform()
     PrintError("No TF for \"" + source_frame_ + "\"");
     return;
   }
-  root_transform_ = transform.GetTF();
+  root_transform_ = transform;
   root_transform_valid_ = true;
+  PlaceDisplayImage();
+}
 
-  if (display_texture_ == 0) {
-    drawn_quad_valid_ = false;
+void RobotModelPlugin::PlaceDisplayImage()
+{
+  drawn_quad_valid_ = display_texture_ != 0 && root_transform_valid_;
+  if (!drawn_quad_valid_) {
     return;
   }
 
@@ -1117,10 +1120,9 @@ void RobotModelPlugin::Transform()
     {display_bbox_min_x_, display_bbox_max_y_, 0.0},
   };
   for (int i = 0; i < 4; ++i) {
-    const tf2::Vector3 p = transform * corners_local[i];
+    const tf2::Vector3 p = root_transform_ * corners_local[i];
     drawn_quad_corners_[i] = {p.x(), p.y()};
   }
-  drawn_quad_valid_ = true;
 }
 
 void RobotModelPlugin::Draw(double x, double y, double scale)
@@ -1145,39 +1147,29 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
 
   {
     std::lock_guard<std::mutex> lock(geometry_mutex_);
-    if (!has_description_) {return;}
-
-    // Adopt pending bake if one is ready.
-    {
-      std::lock_guard<std::mutex> lk(bake_result_mutex_);
-      if (pending_bake_.ready) {
-        if (display_texture_) {glDeleteTextures(1, &display_texture_);}
-        display_texture_ = pending_bake_.texture;
-        display_bbox_min_x_ = pending_bake_.bbox_min_x;
-        display_bbox_max_x_ = pending_bake_.bbox_max_x;
-        display_bbox_min_y_ = pending_bake_.bbox_min_y;
-        display_bbox_max_y_ = pending_bake_.bbox_max_y;
-        baked_scale_ = pending_bake_.baked_scale;
-        baked_offscreen_ = pending_bake_.was_offscreen;
-        baked_at_cap_ = pending_bake_.was_at_cap;
-        pending_bake_ = BakeResult{};
-      }
+    AdoptBakedImage();
+    if (!has_description_) {
+      FreeDisplayImage();
+      return;
     }
 
     // Trigger a background bake if the URDF changed or zoom shifted significantly.
     if (!baking) {
       // When already at the texture cap, zooming in further won't produce a
-      // larger texture, suppress those rebakes. Still rebake on zoom-out (ratio
-      // > 1.5) since that means we're wasting memory on an oversized texture.
+      // larger texture, suppress those rebakes, unless the canvas has grown and
+      // the cap with it. Still rebake on zoom-out (ratio > 1.5) since that means
+      // we're wasting memory on an oversized texture.
+      const int canvas_size = std::max(canvas_->width(), canvas_->height());
       const bool zoom_changed = baked_scale_ > 0.0 &&
         (scale / baked_scale_ > 1.5 ||
-        (!baked_at_cap_ && scale / baked_scale_ < 1.0 / 1.5));
+        (!baked_at_cap_ && scale / baked_scale_ < 1.0 / 1.5) ||
+        (baked_at_cap_ && canvas_size > baked_canvas_max_dim_));
 
       // Check if the quad is entirely off-screen.
       bool off_screen = false;
       if (drawn_quad_valid_) {
-        const double vp_half_w = canvas_->width() / 2.0 * scale;
-        const double vp_half_h = canvas_->height() / 2.0 * scale;
+        // The map can be turned, so allow for the corners in any direction.
+        const double reach = std::hypot(canvas_->width(), canvas_->height()) / 2.0 * scale;
         double q_min_x = drawn_quad_corners_[0].first, q_max_x = q_min_x;
         double q_min_y = drawn_quad_corners_[0].second, q_max_y = q_min_y;
         for (int i = 1; i < 4; ++i) {
@@ -1186,8 +1178,8 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
           q_min_y = std::min(q_min_y, drawn_quad_corners_[i].second);
           q_max_y = std::max(q_max_y, drawn_quad_corners_[i].second);
         }
-        off_screen = (q_max_x<x - vp_half_w || q_min_x> x + vp_half_w ||
-          q_max_y<y - vp_half_h || q_min_y> y + vp_half_h);
+        off_screen =
+          std::max({q_min_x - x, x - q_max_x, q_min_y - y, y - q_max_y}) > reach;
       }
 
       // Fire on both off→on and on→off transitions:
@@ -1202,9 +1194,7 @@ void RobotModelPlugin::Draw(double x, double y, double scale)
         // Off-screen: bake a thumbnail so the texture stays resident,
         // but uses minimal memory. Scrolling back in triggers a full-res rebake.
         constexpr int kOffScreenMaxDim = 170;
-        const int canvas_max_dim = off_screen ?
-          kOffScreenMaxDim :
-          std::max(canvas_->width(), canvas_->height());
+        const int canvas_max_dim = off_screen ? kOffScreenMaxDim : canvas_size;
         // It isn't always the one that Initialize() saw; see ReleaseGl().
         main_gl_context_ = canvas_->context();
         auto geoms_copy = geometries_;
@@ -1274,6 +1264,36 @@ void RobotModelPlugin::FreeRetiredTextures()
   }
 }
 
+void RobotModelPlugin::AdoptBakedImage()
+{
+  std::lock_guard<std::mutex> lock(bake_result_mutex_);
+  if (!pending_bake_.ready) {
+    return;
+  }
+  FreeDisplayImage();
+  display_texture_ = pending_bake_.texture;
+  display_bbox_min_x_ = pending_bake_.bbox_min_x;
+  display_bbox_max_x_ = pending_bake_.bbox_max_x;
+  display_bbox_min_y_ = pending_bake_.bbox_min_y;
+  display_bbox_max_y_ = pending_bake_.bbox_max_y;
+  baked_scale_ = pending_bake_.baked_scale;
+  baked_offscreen_ = pending_bake_.was_offscreen;
+  baked_at_cap_ = pending_bake_.was_at_cap;
+  baked_canvas_max_dim_ = pending_bake_.canvas_max_dim;
+  pending_bake_ = BakeResult{};
+  // Its size can differ from the old one's.
+  PlaceDisplayImage();
+}
+
+void RobotModelPlugin::FreeDisplayImage()
+{
+  if (display_texture_) {
+    glDeleteTextures(1, &display_texture_);
+    display_texture_ = 0;
+  }
+  drawn_quad_valid_ = false;
+}
+
 void RobotModelPlugin::FreeBakedImage()
 {
   // Already freed: nothing has baked since (only Draw() starts bakes).
@@ -1289,11 +1309,7 @@ void RobotModelPlugin::FreeBakedImage()
     pending_bake_ = BakeResult{};
   }
   std::lock_guard<std::mutex> lock(geometry_mutex_);
-  if (display_texture_) {
-    glDeleteTextures(1, &display_texture_);
-    display_texture_ = 0;
-    drawn_quad_valid_ = false;
-  }
+  FreeDisplayImage();
   // Bake again if 2.5D is turned off.
   urdf_dirty_ = true;
   baked_scale_ = 0.0;
@@ -1311,7 +1327,7 @@ void RobotModelPlugin::Draw25d(double x, double y, double scale)
       upload_25d_ = true;
     }
     if (!root_transform_valid_) {return;}
-    transform = root_transform_;
+    transform = root_transform_.GetTF();
   }
   if (model_25d_.vertices.empty()) {return;}
 
@@ -1325,10 +1341,10 @@ void RobotModelPlugin::Draw25d(double x, double y, double scale)
   const auto * map_canvas = dynamic_cast<const mapviz::MapCanvas *>(canvas_);
   const double lean = map_canvas ? map_canvas->Lean() : mapviz::DEFAULT_LEAN;
 
-  // Skip a model that is out of view, allowing for how far it leans.
+  // Skip a model that is out of view, allowing for how far it leans.  It can be
+  // tipped, so its length can be its height.
   const double view_reach = std::hypot(canvas_->width(), canvas_->height()) / 2.0 * scale;
-  const double model_reach =
-    model_25d_.radius + lean * (model_25d_.max_z - model_25d_.min_z);
+  const double model_reach = (1.0 + lean) * (model_25d_.radius + std::abs(model_25d_.min_z));
   if (std::hypot(transform.getOrigin().x() - x, transform.getOrigin().y() - y) >
     view_reach + model_reach)
   {
@@ -1460,6 +1476,21 @@ void RobotModelPlugin::rebakeRaster(
   const std::vector<LinkGeometry> & geoms, double scale, int canvas_max_dim,
   bool off_screen)
 {
+  BakeResult result;
+  result.baked_scale = scale;
+  result.was_offscreen = off_screen;
+  result.canvas_max_dim = canvas_max_dim;
+  result.ready = true;
+  // Hands the result off to the main thread.  Without an image, that stops drawing
+  // the one of the previous model.
+  const auto finish = [this, &result] {
+      {
+        std::lock_guard<std::mutex> lock(bake_result_mutex_);
+        pending_bake_ = result;
+      }
+      bake_in_progress_ = false;
+    };
+
   // Create a background GL context that shares textures with the main context.
   QOpenGLContext bg_ctx;
   bg_ctx.setShareContext(main_gl_context_);
@@ -1468,7 +1499,7 @@ void RobotModelPlugin::rebakeRaster(
     RCLCPP_ERROR(
       rclcpp::get_logger("robot_model_plugin"),
       "Background GL context setup failed");
-    bake_in_progress_ = false;
+    finish();
     return;
   }
   QOpenGLFunctions * gf = bg_ctx.functions();
@@ -1491,7 +1522,7 @@ void RobotModelPlugin::rebakeRaster(
   }
   if (min_x >= max_x || min_y >= max_y) {
     bg_ctx.doneCurrent();
-    bake_in_progress_ = false;
+    finish();
     return;
   }
 
@@ -1545,7 +1576,7 @@ void RobotModelPlugin::rebakeRaster(
     gf->glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &out_tex);
     bg_ctx.doneCurrent();
-    bake_in_progress_ = false;
+    finish();
     return;
   }
 
@@ -1626,20 +1657,11 @@ void RobotModelPlugin::rebakeRaster(
   gf->glDeleteFramebuffers(1, &fbo);
   bg_ctx.doneCurrent();
 
-  // Hand the completed texture off to the main thread.
-  BakeResult result;
   result.texture = out_tex;
   result.bbox_min_x = min_x; result.bbox_max_x = max_x;
   result.bbox_min_y = min_y; result.bbox_max_y = max_y;
-  result.baked_scale = scale;
-  result.was_offscreen = off_screen;
   result.was_at_cap = (std::max(tex_w, tex_h) == max_tex);
-  result.ready = true;
-  {
-    std::lock_guard<std::mutex> lk(bake_result_mutex_);
-    pending_bake_ = result;
-  }
-  bake_in_progress_ = false;
+  finish();
 }
 
 void RobotModelPlugin::PrintError(const std::string & message)

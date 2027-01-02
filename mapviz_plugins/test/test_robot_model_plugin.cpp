@@ -35,6 +35,7 @@
 #include <QDir>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QString>
 #include <QTemporaryDir>
 #include <Qt>
@@ -233,7 +234,6 @@ TEST_F(RobotModelPluginTest, Model25dKeepsHeightsAndShading)
   // The box sits on the root link's origin, 1 m tall; its top corners are
   // the farthest from the root link, which allows for the robot tipping.
   EXPECT_DOUBLE_EQ(0.0, model.min_z);
-  EXPECT_DOUBLE_EQ(1.0, model.max_z);
   EXPECT_NEAR(std::sqrt(1.0 * 1.0 + 0.5 * 0.5 + 1.0 * 1.0), model.radius, 1e-9);
 
   // Red, lit fully on top and dimmer on the sides.
@@ -281,7 +281,6 @@ TEST_F(RobotModelPluginTest, Model25dBatchesByTexture)
   EXPECT_EQ(3u, model.batches[1].count);
   EXPECT_FLOAT_EQ(1.0f, model.vertices[7].u);
   EXPECT_DOUBLE_EQ(-2.0, model.min_z);
-  EXPECT_DOUBLE_EQ(3.0, model.max_z);
   // The plain face's blue is shaded by its brightness.
   EXPECT_EQ(128, model.vertices[3].rgba[2]);
 }
