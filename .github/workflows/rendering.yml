@@ -55,6 +55,10 @@ jobs:
       # build goes through ccache without passing them on each command line.
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      # With the default middleware, Fast DDS, a busy runner sometimes starts
+      # mapviz without it ever receiving a topic that it subscribed to, so that
+      # something is missing from the map.  ROS nodes without mapviz do the same.
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
     steps:
       - uses: actions/checkout@v5
         with:
@@ -67,7 +71,8 @@ jobs:
           # installs, and Rolling's don't always work together then.
           apt-get dist-upgrade -y
           apt-get install -y --no-install-recommends \
-            ccache python3-pil weston xvfb ${{ matrix.env.QT_WAYLAND }}
+            ccache python3-pil weston xvfb ${{ matrix.env.QT_WAYLAND }} \
+            ros-${{ matrix.env.ROS_DISTRO }}-rmw-cyclonedds-cpp
           rosdep update
           rosdep install --from-paths src --ignore-src -y
 
