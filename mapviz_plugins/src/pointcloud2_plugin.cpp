@@ -1057,7 +1057,7 @@ void PointCloud2Plugin::SaveConfig(
   emitter << YAML::Key << "buffer_size" <<
     YAML::Value << ui_.bufferSize->value();
   emitter << YAML::Key << "alpha" <<
-    YAML::Value << alpha_;
+    YAML::Value << ui_.alpha->value();
   // A transformer from the config waits in saved_color_transformer_ until a
   // cloud with that field arrives, since the list is built from the cloud's
   // fields.  Save it rather than the placeholder the list shows until then.

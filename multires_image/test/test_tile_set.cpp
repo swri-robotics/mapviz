@@ -248,6 +248,14 @@ TEST(TileSet, LayerStaysInsideTheTileSet)
   EXPECT_EQ(4, TileSet::LayerForScale(0.0, 1.0, 5));
 }
 
+TEST(TileSet, FailsWhenTheFileIsMissing)
+{
+  // Some versions of marti_common throw here.  That kept the display from
+  // loading its offsets, and saving it then reset them (#1379).
+  multires_image::TileSet tile_set("/no/such/image.geo");
+  EXPECT_FALSE(tile_set.Load());
+}
+
 TEST(TileSet, FailsWhenATileIsMissing)
 {
   const TileSetOnDisk on_disk(1024, 1024);

@@ -470,8 +470,22 @@ if(BUILD_TESTING)
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_plugin_round_trip)
     target_link_libraries(test_plugin_round_trip ${PROJECT_NAME})
+    target_compile_definitions(test_plugin_round_trip
+      PRIVATE MAPVIZ_PLUGINS_XML="${CMAKE_CURRENT_SOURCE_DIR}/mapviz_plugins.xml")
     target_include_directories(test_plugin_round_trip
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
+  endif()
+
+  # Not linked with the library: class_loader has to load it, as mapviz does, to
+  # list the displays in it.
+  find_package(class_loader REQUIRED)
+  ament_add_gtest(test_display_settings test/test_display_settings.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_display_settings)
+    add_dependencies(test_display_settings ${PROJECT_NAME})
+    target_compile_definitions(test_display_settings
+      PRIVATE MAPVIZ_PLUGINS_LIBRARY="$<TARGET_FILE:${PROJECT_NAME}>")
+    target_link_libraries(test_display_settings class_loader::class_loader ${mapviz_TARGETS})
   endif()
 
   ament_add_gtest(test_plugin_signals test/test_plugin_signals.cpp
