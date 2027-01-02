@@ -40,7 +40,6 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QString>
-#include <QWidget>
 #include <Qt>
 
 #include <chrono>
@@ -52,6 +51,8 @@
 #include <thread>
 #include <vector>
 
+#include <geometry_msgs/msg/point.hpp>
+#include <geometry_msgs/msg/point32.hpp>
 #include <geometry_msgs/msg/polygon_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/color_button.hpp>
@@ -225,8 +226,14 @@ private:
   }
 };
 
+}  // namespace mapviz_plugins
+
+using mapviz_plugins::DrawMarkerPlugin;
+using mapviz_plugins::DrawPluginTest;
+using mapviz_plugins::DrawPolygonPlugin;
+
 using DrawPlugins = ::testing::Types<DrawMarkerPlugin, DrawPolygonPlugin>;
-TYPED_TEST_SUITE(DrawPluginTest, DrawPlugins, );
+TYPED_TEST_SUITE(DrawPluginTest, DrawPlugins);
 
 TYPED_TEST(DrawPluginTest, ClickingAddsPointsInTheChosenFrame)
 {
@@ -514,7 +521,6 @@ TEST_F(DrawMarkerPluginTest, PublishingWithoutPointsDeletesTheMarker)
   EXPECT_EQ(Marker::DELETE, marker->action);
   EXPECT_EQ(7, marker->id);
 }
-}  // namespace mapviz_plugins
 
 int main(int argc, char ** argv)
 {
