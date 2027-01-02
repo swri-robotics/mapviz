@@ -1,0 +1,133 @@
+name: Assertions
+
+# Builds cv_bridge, mapviz, mapviz_plugins, multires_image and tile_map with the
+# C++ standard library's assertions, and runs the gtests of all but cv_bridge.
+#
+# The assertions stop a program that, for example, reads past the end of a
+# std::vector.  Fedora builds its packages with them and Ubuntu doesn't, so
+# such a mistake can pass every other workflow and still crash on Fedora.
+#
+# cv_bridge is built too because the check is compiled into the library that
+# makes the mistake, even if mapviz causes it: #1359 was an empty image that
+# mapviz passed to cv_bridge, which then looked up its first byte.  The other
+# dependencies are Ubuntu's packages, without the assertions.
+#
+# Only Lyrical: the packages use the standard library the same way on every ROS
+# distribution, and every distribution already runs the same tests without the
+# assertions in its own workflow.
+
+on:
+  push:
+    branches: [ros2-devel]
+  pull_request:
+    paths:
+      - 'mapviz/**'
+      - 'mapviz_interfaces/**'
+      - 'mapviz_plugins/**'
+      - 'multires_image/**'
+      - 'tile_map/**'
+      - '.github/workflows/assertions.yml'
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request makes a running check
+# pointless, so cancel it.  Runs on the default branch are never cancelled, so
+# every merged commit is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  glibcxx_assertions:
+    name: C++ library assertions
+    runs-on: ubuntu-latest
+    container: ros:lyrical-ros-base
+    # The default is 6 hours; a hung build should not hold a runner that long.
+    timeout-minutes: 60
+    env:
+      # CMake reads these as the default compiler launchers, so every colcon
+      # build goes through ccache without passing them on each command line.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: src/mapviz
+
+      - name: Download the source of cv_bridge
+        shell: bash
+        run: |
+          apt-get update
+          # The release that Ubuntu's package is built from, such as 4.1.0-3
+          # for the package version 4.1.0-3resolute.20261215.234643.
+          VERSION=$(apt-cache show --no-all-versions ros-lyrical-cv-bridge |
+            sed -n 's/^Version: \([0-9.]*-[0-9]*\).*/\1/p')
+          git clone --depth 1 --branch "release/lyrical/cv_bridge/${VERSION}" \
+            https://github.com/ros2-gbp/vision_opencv-release.git src/cv_bridge
+
+      - name: Install build tools and workspace dependencies
+        run: |
+          apt-get install -y --no-install-recommends ccache
+          rosdep update
+          rosdep install --from-paths src --ignore-src -y
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          # A new cache per commit, seeded from the newest one.  Separate from
+          # the other jobs' because the assertions change every object.
+          key: ccache-assertions-${{ github.sha }}
+          restore-keys: ccache-assertions-
+
+      - name: Configure the compiler cache
+        shell: bash
+        run: |
+          # Not env: CCACHE_DIR must be absolute, and github.workspace is the
+          # host's path in a container job, not the container's.
+          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> "$GITHUB_ENV"
+          mkdir -p .ccache
+          # Every distribution saves its own cache on every commit, so cap
+          # this one to stay well under the repository's limit.
+          echo "max_size = 500M" > .ccache/ccache.conf
+
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/lyrical/setup.bash
+          # Some of the dependencies install Ubuntu's cv_bridge as well.  This one
+          # comes before it once install/setup.bash is sourced.
+          colcon build --packages-select cv_bridge \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+              -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
+          source install/setup.bash
+          colcon build \
+            --packages-select mapviz_interfaces mapviz mapviz_plugins multires_image tile_map \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
+
+      - name: Check that cv_bridge is the one with assertions
+        shell: bash
+        run: |
+          source install/setup.bash
+          # Without this, the tests would pass just the same if mapviz used
+          # Ubuntu's cv_bridge, or if the assertions were not compiled in.
+          LIBRARY=$(ldd install/mapviz_plugins/lib/libmapviz_plugins.so |
+            sed -n 's/.*libcv_bridge\.so.* => \(.*\) (.*/\1/p')
+          echo "mapviz_plugins uses ${LIBRARY}"
+          [[ "${LIBRARY}" == "${PWD}"/install/* ]]
+          nm --dynamic --undefined-only --demangle "${LIBRARY}" | grep __glibcxx_assert_fail
+
+      - name: Run the gtests
+        shell: bash
+        run: |
+          source install/setup.bash
+          # The other tests are linters and Python, which the assertions don't
+          # change, and which run in every distribution's workflow.
+          colcon test --packages-select mapviz mapviz_plugins multires_image tile_map \
+            --event-handlers console_direct+ \
+            --ctest-args -L gtest
+          # colcon test exits 0 on test failures; test-result does not.
+          colcon test-result --verbose
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
