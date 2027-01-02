@@ -52,6 +52,10 @@ public:
   VirtualDisplay()
   {
     setenv("QT_QPA_PLATFORM", "offscreen", 1);
+    // Given a display, Qt connects to the session's D-Bus for screen readers.  Keep
+    // it away from the user's, and from starting one, which leaks memory in libdbus
+    // when that fails.
+    setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", 1);
     int number[2];
     if (pipe(number) != 0) {
       return;
