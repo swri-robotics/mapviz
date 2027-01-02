@@ -33,6 +33,7 @@
 #include <QImage>
 #include <QInputDialog>
 #include <QLabel>
+#include <QList>
 #include <QMessageBox>
 #include <QNetworkProxy>
 #include <QObject>
@@ -50,6 +51,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -59,6 +61,7 @@
 
 #include <mapviz/mapviz_plugin.hpp>
 #include <mapviz/read_setting.hpp>
+#include <mapviz/settings_check.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <tile_map/terrain.hpp>
@@ -183,6 +186,21 @@ TEST(TileMapShutdown, IsSafeWithoutAnOpenGLContext)
   plugin.Shutdown();
   EXPECT_TRUE(plugin.Initialize(&canvas));
   plugin.Shutdown();
+}
+
+TEST(TileMapConfig, KeepsEveryControl)
+{
+  // #1379.  These two describe a source, and the tests below save those.
+  const mapviz::SettingsCheck check = mapviz::CheckSettings(
+    [] {
+      auto plugin = std::make_shared<tile_map::TileMapPlugin>();
+      plugin->SetNode(*g_node);
+      return plugin;
+    }, {"base_url_text", "max_zoom_spin_box"});
+  for (const std::string & problem : check.problems) {
+    ADD_FAILURE() << problem;
+  }
+  EXPECT_GT(check.settings, 0);
 }
 
 TEST(TileMapConfig, SelectsCustomSourceWithSpaceInName)

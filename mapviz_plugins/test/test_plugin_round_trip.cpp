@@ -34,9 +34,12 @@
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
-#include <ostream>
+#include <regex>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -44,6 +47,7 @@
 #include <mapviz_plugins/attitude_indicator_plugin.hpp>
 #include <mapviz_plugins/coordinate_picker_plugin.hpp>
 #include <mapviz_plugins/disparity_plugin.hpp>
+#include <mapviz_plugins/draw_marker_plugin.hpp>
 #include <mapviz_plugins/draw_polygon_plugin.hpp>
 #include <mapviz_plugins/float_plugin.hpp>
 #include <mapviz_plugins/gps_plugin.hpp>
@@ -63,6 +67,7 @@
 #include <mapviz_plugins/robot_image_plugin.hpp>
 #include <mapviz_plugins/robot_model_plugin.hpp>
 #include <mapviz_plugins/route_plugin.hpp>
+#include <mapviz_plugins/speedometer_plugin.hpp>
 #include <mapviz_plugins/string_plugin.hpp>
 #include <mapviz_plugins/textured_marker_plugin.hpp>
 #include <mapviz_plugins/tf_frame_plugin.hpp>
@@ -139,8 +144,10 @@ void PrintTo(const RoundTripCase & round_trip_case, std::ostream * os)
   if (!actual) {
     return ::testing::AssertionFailure() << "not saved";
   }
-  const std::string expected_text = expected.as<std::string>();
-  const std::string actual_text = actual.as<std::string>();
+  // A list is compared as it is written in a config.
+  const std::string expected_text =
+    expected.IsScalar() ? expected.as<std::string>() : YAML::Dump(expected);
+  const std::string actual_text = actual.IsScalar() ? actual.as<std::string>() : YAML::Dump(actual);
   double expected_number, actual_number;
   if (YAML::convert<double>::decode(expected, expected_number) &&
     YAML::convert<double>::decode(actual, actual_number))
@@ -179,6 +186,54 @@ TEST_P(ConfigRoundTrip, SavesWhatItLoaded)
     const std::string key = entry.first.as<std::string>();
     EXPECT_TRUE(SameValue(entry.second, saved[key])) << "key: " << key;
   }
+}
+
+TEST_P(ConfigRoundTrip, TestsEverySetting)
+{
+  // A setting that is missing from the config above, or that has its default
+  // value there, can be lost without any of these tests failing (#1379).
+  const RoundTripCase & round_trip_case = GetParam();
+  const YAML::Node config = YAML::Load(round_trip_case.config());
+
+  std::unique_ptr<mapviz::MapvizPlugin> plugin = round_trip_case.create();
+  plugin->SetNode(*g_node);
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin->SaveConfigPlugin(emitter, "");
+  emitter << YAML::EndMap;
+
+  for (const auto & entry : YAML::Load(emitter.c_str())) {
+    const std::string key = entry.first.as<std::string>();
+    if (!config[key]) {
+      ADD_FAILURE() << "\"" << key << "\" is saved, but isn't in this test's config";
+    } else {
+      EXPECT_FALSE(SameValue(entry.second, config[key])) <<
+        "\"" << key << "\" has its default value in this test's config";
+    }
+  }
+}
+
+TEST(ConfigRoundTrips, TestEveryDisplay)
+{
+  std::set<std::string> tests;
+  const ::testing::UnitTest & program = *::testing::UnitTest::GetInstance();
+  for (int i = 0; i < program.total_test_suite_count(); i++) {
+    const ::testing::TestSuite & suite = *program.GetTestSuite(i);
+    for (int j = 0; j < suite.total_test_count(); j++) {
+      tests.insert(suite.GetTestInfo(j)->name());
+    }
+  }
+
+  std::ifstream file(MAPVIZ_PLUGINS_XML);
+  const std::string xml((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const std::regex name("<class name=\"mapviz_plugins/(\\w+)\"");
+  int displays = 0;
+  for (std::sregex_iterator i(xml.begin(), xml.end(), name); i != std::sregex_iterator(); ++i) {
+    displays++;
+    EXPECT_EQ(1u, tests.count("SavesWhatItLoaded/" + (*i)[1].str())) <<
+      (*i)[1] << " has no config in this test";
+  }
+  EXPECT_GT(displays, 0) << "No displays found in " << MAPVIZ_PLUGINS_XML;
 }
 
 TEST_P(ConfigRoundTrip, LosesOnlyTheSettingThatCannotBeRead)
@@ -229,7 +284,7 @@ INSTANTIATE_TEST_SUITE_P(
       }),
     Case<mapviz_plugins::CoordinatePickerPlugin>(
       "coordinate_picker", [] {
-        return std::string("frame: utm\ncopy: false\n");
+        return std::string("frame: utm\ncopy: true\n");
       }),
     Case<mapviz_plugins::DisparityPlugin>(
       "disparity", [] {
@@ -242,6 +297,19 @@ INSTANTIATE_TEST_SUITE_P(
           "width: 55\n",
           "height: 66\n",
           Qos());
+      }),
+    Case<mapviz_plugins::DrawMarkerPlugin>(
+      "draw_marker", [] {
+        return Join(
+          "frame: utm\n",
+          "topic: /drawn_marker\n",
+          "type: 2\n",
+          "namespace: drawn\n",
+          "id: 7\n",
+          "color: '#123456'\n",
+          "alpha: 0.25\n",
+          "scale: 2.5\n",
+          "vertices:\n  - [1.5, -2.5]\n  - [3, 4]\n");
       }),
     Case<mapviz_plugins::DrawPolygonPlugin>(
       "draw_polygon", [] {
@@ -281,8 +349,8 @@ INSTANTIATE_TEST_SUITE_P(
       }),
     Case<mapviz_plugins::ImagePlugin>(
       "image", [] {
-        // keep_ratio is off: when on, height follows width and the image's
-        // aspect ratio instead of the saved value.
+        // The height only follows the width and keep_ratio once there is an
+        // image.  Best effort is this display's default, unlike the others'.
         return Join(
           "topic: /camera/image\n",
           "anchor: center right\n",
@@ -291,10 +359,10 @@ INSTANTIATE_TEST_SUITE_P(
           "offset_y: 34\n",
           "width: 55\n",
           "height: 66\n",
-          "keep_ratio: false\n",
+          "keep_ratio: true\n",
           "rotation: 90\n",
           "image_transport: raw\n",
-          Qos());
+          "qos_depth: 7\nqos_history: 2\nqos_reliability: 1\nqos_durability: 1\n");
       }),
     Case<mapviz_plugins::LaserScanPlugin>(
       "laserscan", [] {
@@ -308,12 +376,17 @@ INSTANTIATE_TEST_SUITE_P(
           "max_color: '#040506'\n",
           "value_min: 1.5\n",
           "value_max: 25.5\n",
-          "use_rainbow: false\n",
+          "use_rainbow: true\n",
           Qos());
       }),
     Case<mapviz_plugins::MarkerPlugin>(
       "marker", [] {
-        return "topic: /markers\nuse_pixel_scale: true\n" + Qos();
+        return Join(
+          "topic: /markers\n",
+          "use_pixel_scale: true\n",
+          "message_type: visualization_msgs/msg/MarkerArray\n",
+          "hidden_namespaces: [a, 'b: #1']\n",
+          Qos());
       }),
     Case<mapviz_plugins::MeasuringPlugin>(
       "measuring", [] {
@@ -334,7 +407,7 @@ INSTANTIATE_TEST_SUITE_P(
     Case<mapviz_plugins::OccupancyGridPlugin>(
       "occupancy_grid", [] {
         // The alpha spin box shows one decimal place.
-        return "topic: /map\nupdate: true\nalpha: 0.4\nscheme: costmap\n" + Qos();
+        return "topic: /map\nupdate: false\nalpha: 0.4\nscheme: costmap\n" + Qos();
       }),
     Case<mapviz_plugins::OdometryPlugin>(
       "odometry", [] {
@@ -379,7 +452,7 @@ INSTANTIATE_TEST_SUITE_P(
           "max_color: '#040506'\n",
           "value_min: 1.5\n",
           "value_max: 25.5\n",
-          "use_rainbow: false\n",
+          "use_rainbow: true\n",
           "unpack_rgb: true\n",
           "use_automaxmin: true\n",
           Qos());
@@ -400,15 +473,16 @@ INSTANTIATE_TEST_SUITE_P(
     Case<mapviz_plugins::RobotImagePlugin>(
       "robot_image", [] {
         return std::string(
-          "frame: base_link\nimage: ''\nwidth: 3.5\nheight: 2.5\n"
+          "frame: base_link\nimage: /robot.png\nwidth: 3.5\nheight: 2.5\n"
           "offset_x: 0.5\noffset_y: -0.5\nratio: custom\n");
       }),
     Case<mapviz_plugins::RobotModelPlugin>(
       "robot_model", [] {
         return Join(
-          "source_type: 0\ntopic: /robot_description\nfile_path: /robot.urdf\n",
+          "source_type: 1\ntopic: /robot_description\nfile_path: /robot.urdf\n",
           "alpha: 0.25\nrender_25d: true\n",
-          Qos());
+          // Transient local is this display's default, unlike the others'.
+          "qos_depth: 7\nqos_history: 2\nqos_reliability: 2\nqos_durability: 2\n");
       }),
     Case<mapviz_plugins::RoutePlugin>(
       "route", [] {
@@ -421,6 +495,13 @@ INSTANTIATE_TEST_SUITE_P(
           "icon_size: 17\n",
           Qos("route"),
           Qos("position"));
+      }),
+    Case<mapviz_plugins::SpeedometerPlugin>(
+      "speedometer", [] {
+        return Join(
+          "topic: /speed\nmax_speed: 12.5\ncolor: '#123456'\n",
+          "x: 30\ny: 40\nwidth: 150\nheight: 160\n",
+          Qos());
       }),
     Case<mapviz_plugins::StringPlugin>(
       "string", [] {

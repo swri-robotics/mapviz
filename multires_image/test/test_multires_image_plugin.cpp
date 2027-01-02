@@ -27,10 +27,21 @@
 // *****************************************************************************
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QLineEdit>
+#include <QString>
+#include <QStringAlgorithms>
+#include <QWidget>
 #include <yaml-cpp/yaml.h>
 
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <vector>
 
+#include <mapviz/settings_check.hpp>
 #include <multires_image/multires_image_plugin.hpp>
 #include <multires_image/multires_view.hpp>
 #include <multires_image/tile_set.hpp>
@@ -100,6 +111,41 @@ TEST_F(MultiresImagePluginTest, FindsTheTilesDrawnAtAPosition)
   const tf2::Vector3 found = ToTileSet(drawn);
   EXPECT_NEAR(in_image.x(), found.x(), 1e-6);
   EXPECT_NEAR(in_image.y(), found.y(), 1e-6);
+}
+
+TEST(MultiresImageConfig, KeepsEveryControl)
+{
+  // #1379.
+  const mapviz::SettingsCheck check = mapviz::CheckSettings(
+    [] {return std::make_shared<mapviz_plugins::MultiresImagePlugin>();});
+  for (const std::string & problem : check.problems) {
+    ADD_FAILURE() << problem;
+  }
+  EXPECT_GT(check.settings, 0);
+}
+
+TEST_F(MultiresImagePluginTest, FindsAnImageAgainThatWasGivenByARelativePath)
+{
+  // The path is relative to where mapviz was started, but was saved as it is,
+  // and then taken to be relative to the config file (#1379).
+  const multires_image::test::TileSetOnDisk image(300, 300);
+  const QFileInfo geo_file(QString::fromStdString(image.GeoFile()));
+  const QString previous = QDir::currentPath();
+  ASSERT_TRUE(QDir::setCurrent(geo_file.path()));
+  auto * path = plugin_.GetConfigWidget(nullptr)->findChild<QLineEdit *>("path");
+  path->setText(geo_file.fileName());
+  path->editingFinished();
+  EXPECT_TRUE(IsOpen());
+  ASSERT_TRUE(QDir::setCurrent(previous));
+
+  YAML::Emitter emitter;
+  emitter << YAML::BeginMap;
+  plugin_.SaveConfigPlugin(emitter, "/settings/config");
+  emitter << YAML::EndMap;
+  plugin_.Shutdown();
+  EXPECT_TRUE(IsClosed());
+  plugin_.LoadConfigPlugin(YAML::Load(emitter.c_str()), "/settings/config");
+  EXPECT_TRUE(IsOpen());
 }
 
 TEST_F(MultiresImagePluginTest, KeepsLargeOffsets)

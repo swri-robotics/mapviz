@@ -36,6 +36,7 @@
 
 // C++ standard libraries
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <unordered_map>
@@ -199,6 +200,8 @@ private:
 
   std::unordered_map<MarkerId, MarkerData, MarkerIdHash> markers_;
   std::unordered_map<std::string, bool, MarkerNsHash> marker_visible_;
+  /// Namespaces that the config hides, until a marker in them arrives.
+  std::set<std::string> hidden_namespaces_;
 
   void processMarker(const visualization_msgs::msg::Marker & marker);
   /// Take which namespaces are drawn from the checks in the namespace list.

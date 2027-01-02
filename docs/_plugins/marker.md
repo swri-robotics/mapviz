@@ -8,7 +8,7 @@ parameters:
   - name: "Topic"
     description: "The `visualization_msgs/Marker` or `visualization_msgs/MarkerArray` topic."
   - name: "Namespaces"
-    description: "Checklist of received marker namespaces to show or hide individually."
+    description: "Checklist of received marker namespaces to show or hide individually. Hidden namespaces are saved with the display."
   - name: "Use pixel scale (legacy)"
     description: "When unchecked (default), point and line marker scales are interpreted in meters to match RViz. Check this to restore the legacy pixel-based scaling."
   - name: "Clear All Markers"

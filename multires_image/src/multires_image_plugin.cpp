@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -169,6 +170,13 @@ void MultiresImagePlugin::PrintWarning(const std::string & message)
 void MultiresImagePlugin::AcceptConfiguration()
 {
   RCLCPP_INFO(Logger(), "Accept multires image configuration.");
+  // A path that is typed in can be relative to where mapviz was started, but
+  // once it is saved, a relative path is relative to the config file.
+  const std::filesystem::path path(ui_.path->text().toStdString());
+  if (!path.empty() && path.is_relative()) {
+    ui_.path->setText(
+      QString::fromStdString(std::filesystem::absolute(path).lexically_normal().string()));
+  }
   if (tile_set_ != NULL && tile_set_->GeoReference().GeoPath() == ui_.path->text().toStdString()) {
     // Nothing to do.
   } else {

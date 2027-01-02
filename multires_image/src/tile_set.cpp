@@ -37,6 +37,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <string>
 
 #include <multires_image/tile_set_layer.hpp>
@@ -126,7 +127,13 @@ TileSet::~TileSet()
 
 bool TileSet::Load()
 {
-  if (!m_geo.Load()) {
+  // Before marti_common 4.0.0, this throws when the file can't be opened or
+  // isn't YAML.
+  try {
+    if (!m_geo.Load()) {
+      return false;
+    }
+  } catch (const std::exception &) {
     return false;
   }
 

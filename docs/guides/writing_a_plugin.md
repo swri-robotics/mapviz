@@ -112,6 +112,11 @@ defaults. Mapviz tells the user which settings couldn't be read. Call
 `ReportUnreadableSetting(key, reason)` to report anything else that is wrong,
 such as a list with a bad entry.
 
+To test that every control in your display's panel is saved and loaded again,
+call `mapviz::CheckSettings()` (see `mapviz/settings_check.hpp`) from a unit
+test. It changes each control, saves the display, loads that into a new one, and
+compares the two.
+
 The rendering and config hooks (`Draw`, `Paint`, `Transform`, `LoadConfig`,
 `SaveConfig`) are protected virtual methods. Override them, but do not call
 them directly; the framework invokes them through public wrappers

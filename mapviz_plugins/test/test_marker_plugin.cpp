@@ -39,6 +39,7 @@
 #include <QString>
 #include <QTransform>
 #include <Qt>
+#include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <cmath>
@@ -192,6 +193,17 @@ protected:
   }
 
   QListWidget * NamespaceList() {return plugin_.ui_.nsList;}
+
+  std::string Save()
+  {
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    plugin_.SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    return emitter.c_str();
+  }
+
+  void Load(const std::string & config) {plugin_.LoadConfigPlugin(YAML::Load(config), "");}
 
   /// Uncheck the namespace list's first item and apply it, as Draw() does.
   void UncheckFirstNamespace()
@@ -368,6 +380,50 @@ TEST_F(MarkerPluginTest, HidesANamespaceThatIsNotUtf8FromTheList)
 
   UncheckFirstNamespace();
   EXPECT_EQ(0, PaintedPixels());
+}
+
+TEST_F(MarkerPluginTest, KeepsANamespaceHiddenWhenItIsSavedAndLoaded)
+{
+  // Every namespace was shown again whenever mapviz started (#1379).
+  Marker hidden = MapMarker(Marker::TEXT_VIEW_FACING, "a: #1");
+  hidden.text = "Hello";
+  Receive(hidden);
+  Receive(MapMarker(Marker::CUBE, "shown"));
+  UncheckFirstNamespace();
+  const std::string saved = Save();
+
+  Load("topic: /other");
+  ASSERT_EQ(0, NamespaceList()->count());
+  Load(saved);
+  // Its markers can take a while to arrive, and mapviz can be closed before.
+  EXPECT_EQ(saved, Save());
+
+  Receive(MapMarker(Marker::CUBE, "shown"));
+  Receive(hidden);
+  ASSERT_EQ(2, NamespaceList()->count());
+  EXPECT_EQ(Qt::Checked, NamespaceList()->item(0)->checkState());
+  EXPECT_EQ(Qt::Unchecked, NamespaceList()->item(1)->checkState());
+  EXPECT_EQ(0, PaintedPixels());
+  EXPECT_EQ(saved, Save());
+
+  // It can be shown again, and that is kept too.
+  NamespaceList()->item(1)->setCheckState(Qt::Checked);
+  EXPECT_TRUE(YAML::Load(Save())["hidden_namespaces"].IsSequence());
+  EXPECT_EQ(0u, YAML::Load(Save())["hidden_namespaces"].size());
+}
+
+TEST_F(MarkerPluginTest, HidesNamespacesThatAreAlreadyShown)
+{
+  // As when a config is loaded into a display that is in use.
+  Receive(MapMarker(Marker::CUBE, "a"));
+  Receive(MapMarker(Marker::CUBE, "b"));
+  UncheckFirstNamespace();
+  Load("hidden_namespaces: [b]");
+  EXPECT_EQ(Qt::Checked, NamespaceList()->item(0)->checkState());
+  EXPECT_EQ(Qt::Unchecked, NamespaceList()->item(1)->checkState());
+  // Other settings leave them alone.
+  Load("use_pixel_scale: true");
+  EXPECT_EQ(Qt::Unchecked, NamespaceList()->item(1)->checkState());
 }
 
 TEST_F(MarkerPluginTest, PlacesAnArrowByItsPose)

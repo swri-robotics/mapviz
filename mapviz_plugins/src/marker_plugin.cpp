@@ -131,6 +131,7 @@ void MarkerPlugin::ClearHistory()
   RCLCPP_DEBUG(Logger(), "MarkerPlugin::ClearHistory()");
   markers_.clear();
   marker_visible_.clear();
+  hidden_namespaces_.clear();
   ui_.nsList->clear();
 }
 
@@ -166,6 +167,7 @@ void MarkerPlugin::connectCallback(const std::string & topic, const rmw_qos_prof
     initialized_ = false;
     markers_.clear();
     marker_visible_.clear();
+    hidden_namespaces_.clear();
     ui_.nsList->clear();
     has_message_ = false;
     PrintWarning("No messages received");
@@ -290,14 +292,15 @@ void MarkerPlugin::processMarker(const visualization_msgs::msg::Marker & marker)
     markerData.transformed = true;
     markerData.source_frame = marker.header.frame_id;
 
-    if (marker_visible_.emplace(marker.ns, true).second) {
+    if (marker_visible_.count(marker.ns) == 0) {
+      const bool visible = hidden_namespaces_.erase(marker.ns) == 0;
+      marker_visible_[marker.ns] = visible;
       auto * item = new QListWidgetItem(ShownNamespace(marker.ns), ui_.nsList);
       // The namespace itself, which the shown text may only begin, or may
       // not spell at all when it isn't UTF-8.
       item->setData(Qt::UserRole, QByteArray::fromStdString(marker.ns));
       item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-      item->setCheckState(Qt::Unchecked);
-      item->setCheckState(Qt::Checked);
+      item->setCheckState(visible ? Qt::Checked : Qt::Unchecked);
     }
 
     // Since orientation was not implemented, many markers publish
@@ -858,6 +861,16 @@ void MarkerPlugin::LoadConfig(const YAML::Node & node, const std::string & /*pat
     // Not TopicEdited(), which forgets the type of a changed topic.
     connectCallback(topic, qos_);
   }
+  // After connectCallback(), which forgets the last topic's namespaces.
+  if (const auto value = ReadSetting<std::vector<std::string>>(node, "hidden_namespaces")) {
+    hidden_namespaces_ = std::set<std::string>(value->begin(), value->end());
+    for (int i = 0; i < ui_.nsList->count(); i++) {
+      QListWidgetItem * item = ui_.nsList->item(i);
+      const bool hidden =
+        hidden_namespaces_.erase(item->data(Qt::UserRole).toByteArray().toStdString()) > 0;
+      item->setCheckState(hidden ? Qt::Unchecked : Qt::Checked);
+    }
+  }
 }
 
 void MarkerPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*path*/)
@@ -877,6 +890,19 @@ void MarkerPlugin::SaveConfig(YAML::Emitter & emitter, const std::string & /*pat
             << YAML::Value
             << message_type_;
   }
+  // With the ones from the config whose markers haven't arrived yet.
+  std::set<std::string> hidden_namespaces = hidden_namespaces_;
+  for (int i = 0; i < ui_.nsList->count(); i++) {
+    const QListWidgetItem * item = ui_.nsList->item(i);
+    if (item->checkState() != Qt::Checked) {
+      hidden_namespaces.insert(item->data(Qt::UserRole).toByteArray().toStdString());
+    }
+  }
+  emitter << YAML::Key << "hidden_namespaces" << YAML::Value << YAML::Flow << YAML::BeginSeq;
+  for (const std::string & ns : hidden_namespaces) {
+    emitter << ns;
+  }
+  emitter << YAML::EndSeq;
   SaveQosConfig(emitter, qos_);
 }
 

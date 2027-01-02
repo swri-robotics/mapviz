@@ -679,7 +679,7 @@ void LaserScanPlugin::SaveConfig(
   emitter << YAML::Key << "buffer_size" <<
     YAML::Value << ui_.bufferSize->value();
   emitter << YAML::Key << "alpha" <<
-    YAML::Value << alpha_;
+    YAML::Value << ui_.alpha->value();
   emitter << YAML::Key << "color_transformer" <<
     YAML::Value << ui_.color_transformer->currentText().toStdString();
   emitter << YAML::Key << "min_color" <<
