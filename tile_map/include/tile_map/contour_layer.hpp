@@ -198,7 +198,7 @@ private:
     size_t index_start = 0;
     /// Column-major 4x4 matrix from the square's cells into the frame being
     /// drawn, refitted whenever the transform changes.
-    double placement[16];
+    double placement[16] = {};
   };
 
   /// A height label: where it goes and which way the line runs there.
