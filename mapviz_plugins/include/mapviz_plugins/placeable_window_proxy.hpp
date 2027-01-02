@@ -30,7 +30,6 @@
 
 #include <QObject>
 #include <QRect>
-#include <QPoint>
 #include <QPointF>
 #include <QRectF>
 #include <QSize>
@@ -54,8 +53,8 @@ QT_END_NAMESPACE;
  * Since this class is designed for moving windows around the canvas,
  * it does everything in terms of pixels.
  *
- * To do: Need to deactivate the proxy when the plugin is marked
- * invisible, or is not drawing data.
+ * Connect the display's VisibleChanged() signal to setVisible(), so that
+ * the window of a hidden display doesn't take the mouse from the map.
  */
 namespace mapviz_plugins
 {
@@ -106,11 +105,14 @@ protected:
   void rectResize(int dx, int dy);
   void winResize(const QSize &);
 
-  QRectF resizeHelper(
-    const QRectF & rect,
-    const QPointF & p1,
-    const QPointF & p2,
-    const QPointF & p3) const;
+  /**
+   * The size that dragging a corner gives the window, which keeps its shape.
+   *
+   * @param[in] dx How far the corner was dragged out of the window horizontally.
+   * @param[in] dy How far it was dragged out of the window vertically.
+   * @returns A rectangle of that size, to be moved into place.
+   */
+  QRectF resizeHelper(double dx, double dy) const;
 
 private:
   enum State
@@ -131,7 +133,7 @@ private:
   QRectF rect_;
 
   QRectF start_rect_;
-  QPoint start_point_;
+  QPointF start_point_;
 
   int win_resize_timer_;
 
