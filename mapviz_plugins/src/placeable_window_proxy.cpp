@@ -133,6 +133,8 @@ bool PlaceableWindowProxy::eventFilter(QObject *, QEvent * event)
 
   switch (event->type()) {
     case QEvent::MouseButtonPress:
+    // This comes in place of the second press.
+    case QEvent::MouseButtonDblClick:
       return handleMousePress(dynamic_cast<QMouseEvent *>(event));
     case QEvent::MouseButtonRelease:
       return handleMouseRelease(dynamic_cast<QMouseEvent *>(event));
@@ -162,22 +164,24 @@ bool PlaceableWindowProxy::handleMousePress(QMouseEvent * event)
     return false;
   }
 
-  if (!rect_.contains(event->pos())) {
+  if (state_ != INACTIVE) {
+    // We're already doing something, so we don't want to enter
+    // another state.  But we also don't want someone else to start
+    // doing something, so we filter out the press.  The mouse may be
+    // outside the rect, if that is as small as it gets.
+    return true;
+  }
+
+  const QPointF mouse_position = mapviz::MouseEventPosition(event);
+  if (!rect_.contains(mouse_position)) {
     // We don't care about anything outside the rect.
     return false;
   }
 
-  if (state_ != INACTIVE) {
-    // We're already doing something, so we don't want to enter
-    // another state.  But we also don't want someone else to start
-    // doing something, so we filter out the press.
-    return true;
-  }
-
   if (event->button() == Qt::LeftButton) {
     start_rect_ = rect_;
-    start_point_ = event->pos();
-    state_ = getNextState(mapviz::MouseEventPosition(event));
+    start_point_ = mouse_position;
+    state_ = getNextState(mouse_position);
     return true;
   }
 
@@ -249,74 +253,50 @@ bool PlaceableWindowProxy::handleMouseMove(QMouseEvent * event)
     return true;
   }
 
+  // Keep to the canvas, so that the window can't be dropped where the mouse
+  // can't get it back.
   const QPointF mouse_position = mapviz::MouseEventPosition(event);
-  QPointF dp = mouse_position - start_point_;
+  const QPointF moved = QPointF(
+    std::clamp(mouse_position.x(), 0.0, std::max(0.0, target_->width() - 1.0)),
+    std::clamp(mouse_position.y(), 0.0, std::max(0.0, target_->height() - 1.0))) - start_point_;
 
-  // todo: enforce minimum size & constrain aspect ratio for resizes.
-  if (state_ == MOVE_ALL) {
-    rect_ = start_rect_.translated(dp);
-  } else if (state_ == MOVE_TOP_LEFT) {
-    rect_ = resizeHelper(
-      start_rect_,
-      start_rect_.bottomRight(),
-      start_rect_.topLeft(),
-      mouse_position);
-    rect_.moveBottomRight(start_rect_.bottomRight());
-  } else if (state_ == MOVE_BOTTOM_LEFT) {
-    rect_ = resizeHelper(
-      start_rect_,
-      start_rect_.topRight(),
-      start_rect_.bottomLeft(),
-      mouse_position);
-    rect_.moveTopRight(start_rect_.topRight());
-  } else if (state_ == MOVE_BOTTOM_RIGHT) {
-    rect_ = resizeHelper(
-      start_rect_,
-      start_rect_.topLeft(),
-      start_rect_.bottomRight(),
-      mouse_position);
-    rect_.moveTopLeft(start_rect_.topLeft());
-  } else if (state_ == MOVE_TOP_RIGHT) {
-    rect_ = resizeHelper(
-      start_rect_,
-      start_rect_.bottomLeft(),
-      start_rect_.topRight(),
-      mouse_position);
-    rect_.moveBottomLeft(start_rect_.bottomLeft());
-  } else {
-    qWarning("Unhandled state in PlaceableWindowProxy: %d", state_);
+  switch (state_) {
+    case MOVE_ALL:
+      rect_ = start_rect_.translated(moved);
+      break;
+    case MOVE_TOP_LEFT:
+      rect_ = resizeHelper(-moved.x(), -moved.y());
+      rect_.moveBottomRight(start_rect_.bottomRight());
+      break;
+    case MOVE_BOTTOM_LEFT:
+      rect_ = resizeHelper(-moved.x(), moved.y());
+      rect_.moveTopRight(start_rect_.topRight());
+      break;
+    case MOVE_BOTTOM_RIGHT:
+      rect_ = resizeHelper(moved.x(), moved.y());
+      rect_.moveTopLeft(start_rect_.topLeft());
+      break;
+    case MOVE_TOP_RIGHT:
+      rect_ = resizeHelper(moved.x(), -moved.y());
+      rect_.moveBottomLeft(start_rect_.bottomLeft());
+      break;
+    default:
+      qWarning("Unhandled state in PlaceableWindowProxy: %d", state_);
   }
 
   return true;
 }
 
-QRectF PlaceableWindowProxy::resizeHelper(
-  const QRectF & rect,
-  const QPointF & p1,
-  const QPointF & p2,
-  const QPointF & p3) const
+QRectF PlaceableWindowProxy::resizeHelper(double dx, double dy) const
 {
-  QPointF v1 = p2 - p1;
-  QPointF v2 = p3 - p1;
-
-  double d = v1.x() * v2.y() - v1.y() * v2.x();
-  if (d < 0) {
-    double new_width = std::abs(p3.x() - p1.x());
-    if (new_width < 10) {
-      new_width = 10;
-    }
-
-    double new_height = rect.height() / rect.width() * new_width;
-    return QRectF(0, 0, new_width, new_height);
-  } else {
-    double new_height = std::abs(p3.y() - p1.y());
-    if (new_height < 10) {
-      new_height = 10;
-    }
-
-    double new_width = rect.width() / rect.height() * new_height;
-    return QRectF(0, 0, new_width, new_height);
-  }
+  // Nothing can be dragged without a width and a height, so neither is zero.
+  const double width = start_rect_.width();
+  const double height = start_rect_.height();
+  // The side that grew the most decides, and the other one follows.  Past the
+  // opposite corner this is negative.
+  const double scale = std::max(
+    {(width + dx) / width, (height + dy) / height, kMinSide / std::min(width, height)});
+  return QRectF(0, 0, width * scale, height * scale);
 }
 
 bool PlaceableWindowProxy::handleResize([[maybe_unused]] QResizeEvent * event)
@@ -351,11 +331,13 @@ PlaceableWindowProxy::State PlaceableWindowProxy::getNextState(
     return INACTIVE;
   }
 
-  const double threshold = 10.0;
-  bool near_left = std::fabs(pt.x() - rect_.left()) < threshold;
-  bool near_top = std::fabs(pt.y() - rect_.top()) < threshold;
-  bool near_right = std::fabs(rect_.right() - pt.x()) < threshold;
-  bool near_bottom = std::fabs(rect_.bottom() - pt.y()) < threshold;
+  // Leave room between the corners of a small window, to move it by.
+  const double threshold_x = std::min(10.0, rect_.width() / 3.0);
+  const double threshold_y = std::min(10.0, rect_.height() / 3.0);
+  bool near_left = std::fabs(pt.x() - rect_.left()) < threshold_x;
+  bool near_top = std::fabs(pt.y() - rect_.top()) < threshold_y;
+  bool near_right = std::fabs(rect_.right() - pt.x()) < threshold_x;
+  bool near_bottom = std::fabs(rect_.bottom() - pt.y()) < threshold_y;
 
   if (near_top && near_left) {
     return MOVE_TOP_LEFT;

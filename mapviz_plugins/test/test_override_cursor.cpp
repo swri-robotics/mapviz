@@ -132,7 +132,8 @@ TEST_F(PlaceableWindowCursorTest, DraggingOffTheCanvasKeepsTheCursorUntilTheRele
   Send(container_, QEvent::Leave);
   EXPECT_NE(QApplication::overrideCursor(), nullptr);
   SendMouse(container_, QEvent::MouseMove, QPointF(450, 150));
-  EXPECT_EQ(QRect(400, 100, 100, 100), proxy_->rect());
+  // The window stops with the mouse at the edge of the canvas.
+  EXPECT_EQ(QRect(349, 100, 100, 100), proxy_->rect());
   EXPECT_NE(QApplication::overrideCursor(), nullptr);
   SendMouse(container_, QEvent::MouseButtonRelease, QPointF(450, 150));
   EXPECT_EQ(QApplication::overrideCursor(), nullptr);
