@@ -86,6 +86,11 @@ bool TileMapView::IsReady()
 void TileMapView::ResetCache()
 {
   tile_cache_->Clear();
+  // The tiles in view have their textures, and would put them back into the
+  // cache later.  Without a size, the next SetView() makes them again.
+  tiles_.clear();
+  precache_.clear();
+  size_ = 0;
   ++texture_revision_;
 }
 

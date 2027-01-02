@@ -293,6 +293,14 @@ if(BUILD_TESTING)
     target_include_directories(test_${PROJECT_NAME}_plugin
       PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}_plugin_autogen/include)
   endif()
+
+  ament_add_gtest(test_${PROJECT_NAME}_source_controls test/test_source_controls.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_${PROJECT_NAME}_source_controls)
+    target_link_libraries(test_${PROJECT_NAME}_source_controls ${PROJECT_NAME}_plugin)
+    target_include_directories(test_${PROJECT_NAME}_source_controls
+      PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}_plugin_autogen/include)
+  endif()
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
