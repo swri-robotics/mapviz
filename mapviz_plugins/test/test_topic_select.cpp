@@ -28,17 +28,32 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QByteArray>
+#include <QDialogButtonBox>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QMetaObject>
+#include <QObject>
+#include <QPushButton>
 #include <QRadioButton>
+#include <QRect>
 #include <QSpinBox>
 #include <QString>
+#include <QTest>
+#include <QTimer>
+#include <Qt>
+#include <QtGlobal>
+#include <QWidget>
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -89,6 +104,62 @@ QRadioButton & Button(const SelectTopicDialog & dialog, const char * name)
 {
   return *dialog.findChild<QRadioButton *>(QString(name));
 }
+
+QListWidget & List(const SelectTopicDialog & dialog)
+{
+  return *dialog.findChild<QListWidget *>(QString("topicList"));
+}
+
+void Filter(const SelectTopicDialog & dialog, const char * text)
+{
+  dialog.findChild<QLineEdit *>(QString("filterLineEdit"))->setText(text);
+}
+
+/// Clicks @p topic in the list, as the user would.
+void Click(const SelectTopicDialog & dialog, const std::string & topic)
+{
+  QListWidget & list = List(dialog);
+  const auto items = list.findItems(QString::fromStdString(topic), Qt::MatchExactly);
+  ASSERT_EQ(1, items.size()) << topic << " isn't listed";
+  list.scrollToItem(items.front());
+  QTest::mouseClick(
+    list.viewport(), Qt::LeftButton, Qt::NoModifier,
+    list.visualItemRect(items.front()).center());
+}
+
+using Topics = mapviz::TopicSource::NamesAndTypes;
+
+/// A graph with the topics that @p topics has at the time.
+mapviz::TopicSource Changing(const Topics & topics)
+{
+  return {
+    [&topics]() {return topics;}, []() {return Topics{};},
+    rclcpp::get_logger("test_topic_select")};
+}
+
+/// Has @p dialog ask for the topics again, as it does every second.
+void Refresh(SelectTopicDialog & dialog)
+{
+  ASSERT_TRUE(QMetaObject::invokeMethod(&dialog, "fetchTopics", Qt::DirectConnection));
+}
+
+/// Runs @p choose once a dialog opens, and then clicks its @p button.  Call it
+/// before what opens the dialog, which only returns once the dialog closes.
+void WhenItOpens(
+  QDialogButtonBox::StandardButton button, std::function<void(SelectTopicDialog &)> choose)
+{
+  QTimer::singleShot(
+    0, qApp, [button, choose = std::move(choose)]() {
+      auto * dialog = qobject_cast<SelectTopicDialog *>(QApplication::activeModalWidget());
+      ASSERT_NE(nullptr, dialog);
+      choose(*dialog);
+      dialog->findChild<QDialogButtonBox *>()->button(button)->click();
+    });
+}
+
+const char kPath[] = "nav_msgs/msg/Path";
+const char kOdometry[] = "nav_msgs/msg/Odometry";
+const char kImu[] = "sensor_msgs/msg/Imu";
 }  // namespace
 
 TEST(SelectTopicDialog, ListsTheTopicsOfTheAllowedTypes)
@@ -172,8 +243,265 @@ TEST(SelectTopicDialog, ReplacesASystemDefaultWithWhatIsChosen)
   EXPECT_EQ(7u, ChosenQos(dialog).depth);
 }
 
+TEST(SelectTopicDialog, SelectsTheTopicThatWasClicked)
+{
+  // The list is sorted by the rules of the user's language.  The dialog took
+  // them to be in the order of their characters, and so clicking "/imu_data"
+  // could select "/imu/data".
+  const Topics topics = {
+    {"/imu/data", {kImu}}, {"/imu_data", {kImu}}, {"/imu1", {kImu}}, {"/IMU", {kImu}},
+    {"/imu10", {kImu}}, {"/imu2", {kImu}}, {"/imu__data", {kImu}}, {"/zed/imu", {kImu}},
+    {"/Zed", {kImu}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.show();
+  ASSERT_EQ(topics.size(), ListedTopics(dialog).size());
+  for (const auto & topic : topics) {
+    Click(dialog, topic.first);
+    EXPECT_EQ(topic.first, dialog.selectedTopic().first);
+    EXPECT_EQ(std::vector<std::string>{topic.first}, dialog.selectedTopics().first);
+  }
+}
+
+TEST(SelectTopicDialog, SelectsSeveralTopics)
+{
+  const Topics topics = {
+    {"/a/b", {kPath}}, {"/a_b", {kPath}}, {"/B", {kPath}}, {"/c", {kPath}}, {"/d", {kPath}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.allowMultipleTopics(true);
+  dialog.show();
+  // The first topic was selected along with the ones that were clicked.
+  EXPECT_TRUE(dialog.selectedTopics().first.empty());
+
+  const auto selected = [&dialog]() {
+      std::vector<std::string> names = dialog.selectedTopics().first;
+      std::sort(names.begin(), names.end());
+      return names;
+    };
+  Click(dialog, "/d");
+  Click(dialog, "/a_b");
+  Click(dialog, "/B");
+  EXPECT_EQ((std::vector<std::string>{"/B", "/a_b", "/d"}), selected());
+  Click(dialog, "/d");
+  EXPECT_EQ((std::vector<std::string>{"/B", "/a_b"}), selected());
+
+  // Once only one is allowed, only one is selected.
+  dialog.allowMultipleTopics(false);
+  Click(dialog, "/c");
+  EXPECT_EQ((std::vector<std::string>{"/c"}), selected());
+}
+
+TEST(SelectTopicDialog, DoesNotSelectOneOfSeveralTopicsByItself)
+{
+  Topics topics;
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.allowMultipleTopics(true);
+  topics = {{"/a", {kPath}}, {"/b", {kPath}}};
+  Refresh(dialog);
+  EXPECT_EQ(2u, ListedTopics(dialog).size());
+  EXPECT_TRUE(dialog.selectedTopics().first.empty());
+}
+
+TEST(SelectTopicDialog, SelectsTheFirstTopicOfTheAllowedTypes)
+{
+  // So that OK can be pressed right away if there's only one.
+  Topics topics = {{"/a", {kOdometry}}, {"/b", {kOdometry}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.setDatatypeFilter({kPath});
+  EXPECT_TRUE(ListedTopics(dialog).empty());
+  EXPECT_EQ("", dialog.selectedTopic().first);
+  EXPECT_TRUE(dialog.selectedTopics().first.empty());
+
+  topics["/c"] = {kPath};
+  Refresh(dialog);
+  EXPECT_EQ("/c", dialog.selectedTopic().first);
+}
+
+TEST(SelectTopicDialog, ListsATopicWithSeveralTypes)
+{
+  const Topics topics = {
+    {"/both", {kOdometry, kPath}}, {"/neither", {}}, {"/odom", {kOdometry}}, {"/path", {kPath}},
+    {"/imu", {kImu}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.setDatatypeFilter({kPath});
+  EXPECT_EQ((std::vector<std::string>{"/both", "/path"}), ListedTopics(dialog));
+  dialog.setDatatypeFilter({kPath, kImu});
+  EXPECT_EQ((std::vector<std::string>{"/both", "/imu", "/path"}), ListedTopics(dialog));
+  // No types at all allows every type.
+  dialog.setDatatypeFilter({});
+  EXPECT_EQ(topics.size(), ListedTopics(dialog).size());
+}
+
+TEST(SelectTopicDialog, DoesNotListHiddenTopics)
+{
+  // On Lyrical, every point cloud and image was listed twice.
+  const Topics topics = {
+    {"/_hidden/path", {kPath}}, {"/path", {kPath}}, {"/path/_buf_cpu", {kPath}},
+    {"/path_/b_", {kPath}}};
+  const SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  std::vector<std::string> listed = ListedTopics(dialog);
+  std::sort(listed.begin(), listed.end());
+  EXPECT_EQ((std::vector<std::string>{"/path", "/path_/b_"}), listed);
+}
+
+TEST(SelectTopicDialog, KeepsTheSelectionWhenOtherTopicsComeAndGo)
+{
+  Topics topics = {{"/b", {kPath}}, {"/d", {kPath}}, {"/f", {kPath}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.show();
+  Click(dialog, "/d");
+
+  topics = {{"/a", {kPath}}, {"/c", {kPath}}, {"/d", {kPath}}, {"/e", {kPath}}};
+  Refresh(dialog);
+  EXPECT_EQ((std::vector<std::string>{"/a", "/c", "/d", "/e"}), ListedTopics(dialog));
+  EXPECT_EQ("/d", dialog.selectedTopic().first);
+
+  Filter(dialog, "D");
+  EXPECT_EQ((std::vector<std::string>{"/d"}), ListedTopics(dialog));
+  Filter(dialog, "");
+  EXPECT_EQ(4u, ListedTopics(dialog).size());
+  EXPECT_EQ("/d", dialog.selectedTopic().first);
+}
+
+TEST(SelectTopicDialog, KeepsTheSelectedTopicWhenItsPublisherStops)
+{
+  // The topic next to it was selected instead, so if a node restarted just
+  // before OK was pressed, the display got a topic that nobody had chosen.
+  Topics topics = {{"/a", {kPath}}, {"/b", {kPath}}, {"/c", {kPath}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.setDatatypeFilter({kPath});
+  dialog.show();
+  Click(dialog, "/b");
+  topics.erase("/b");
+  for (int i = 0; i < 2; i++) {
+    Refresh(dialog);
+    EXPECT_EQ("/b", dialog.selectedTopic().first);
+    EXPECT_EQ((std::vector<std::string>{"/a", "/b", "/c"}), ListedTopics(dialog));
+  }
+
+  // It's removed once it isn't selected.
+  Click(dialog, "/c");
+  Refresh(dialog);
+  EXPECT_EQ((std::vector<std::string>{"/a", "/c"}), ListedTopics(dialog));
+  EXPECT_EQ("/c", dialog.selectedTopic().first);
+}
+
+TEST(SelectTopicDialog, FiltersByName)
+{
+  const Topics topics = {
+    {"/Left/Path", {kPath}}, {"/left/odom", {kOdometry}}, {"/right/path", {kPath}}};
+  SelectTopicDialog dialog(Changing(topics), rmw_qos_profile_default);
+  dialog.setDatatypeFilter({kPath});
+  Filter(dialog, "left");
+  EXPECT_EQ((std::vector<std::string>{"/Left/Path"}), ListedTopics(dialog));
+  Filter(dialog, "RIGHT/");
+  EXPECT_EQ((std::vector<std::string>{"/right/path"}), ListedTopics(dialog));
+  // It is now the only one that OK could mean.
+  EXPECT_EQ("/right/path", dialog.selectedTopic().first);
+  Filter(dialog, "nothing");
+  EXPECT_TRUE(ListedTopics(dialog).empty());
+  EXPECT_EQ("", dialog.selectedTopic().first);
+  // No topic has a space, but a pasted name may have some around it, which hid
+  // every topic.
+  Filter(dialog, " /right/path\t");
+  EXPECT_EQ((std::vector<std::string>{"/right/path"}), ListedTopics(dialog));
+  Filter(dialog, "");
+  EXPECT_EQ(2u, ListedTopics(dialog).size());
+}
+
+TEST(SelectTopicDialog, LooksForTopicsUntilItCloses)
+{
+  Topics topics;
+  int queries = 0;
+  mapviz::TopicSource source = Changing(topics);
+  source.topics = [&topics, &queries]() {
+      queries++;
+      return topics;
+    };
+  SelectTopicDialog dialog(source, rmw_qos_profile_default);
+  dialog.show();
+  EXPECT_TRUE(ListedTopics(dialog).empty());
+  topics["/late"] = {kPath};
+  EXPECT_TRUE(QTest::qWaitFor([&dialog]() {return !ListedTopics(dialog).empty();}, 10000));
+  EXPECT_EQ("/late", dialog.selectedTopic().first);
+
+  dialog.close();
+  queries = 0;
+  QTest::qWait(1500);
+  EXPECT_EQ(0, queries);
+}
+
+TEST(SelectTopicDialog, ReturnsWhatIsAccepted)
+{
+  const Topics topics = {
+    {"/imu", {kImu}}, {"/odom", {kOdometry}}, {"/path", {kPath}}, {"/path2", {kPath}}};
+  const mapviz::TopicSource source = Changing(topics);
+  const rmw_qos_profile_t & qos = rmw_qos_profile_default;
+
+  std::vector<std::string> listed;
+  const auto choose = [&listed](const std::vector<std::string> & names) {
+      return [&listed, names](SelectTopicDialog & dialog) {
+               listed = ListedTopics(dialog);
+               for (const std::string & name : names) {
+                 Click(dialog, name);
+               }
+               dialog.findChild<QSpinBox *>(QString("depthSpinBox"))->setValue(42);
+             };
+    };
+  const std::vector<std::string> paths = {"/path", "/path2"};
+  const std::vector<std::string> paths_and_imu = {"/imu", "/path", "/path2"};
+
+  WhenItOpens(QDialogButtonBox::Ok, choose({"/path2"}));
+  auto one = SelectTopicDialog::selectTopic(source, kPath, qos);
+  EXPECT_EQ("/path2", one.first);
+  EXPECT_EQ(42u, one.second.depth);
+  EXPECT_EQ(paths, listed);
+
+  WhenItOpens(QDialogButtonBox::Ok, choose({"/imu"}));
+  one = SelectTopicDialog::selectTopic(source, kPath, kImu, qos);
+  EXPECT_EQ("/imu", one.first);
+  EXPECT_EQ(42u, one.second.depth);
+  EXPECT_EQ(paths_and_imu, listed);
+
+  WhenItOpens(QDialogButtonBox::Ok, choose({"/path", "/path2"}));
+  auto several = SelectTopicDialog::selectTopics(source, kPath, qos);
+  EXPECT_EQ(paths, several.first);
+  EXPECT_EQ(42u, several.second.depth);
+  EXPECT_EQ(paths, listed);
+
+  WhenItOpens(QDialogButtonBox::Ok, choose({"/path", "/imu"}));
+  several = SelectTopicDialog::selectTopics(source, kPath, kImu, qos);
+  EXPECT_EQ((std::vector<std::string>{"/imu", "/path"}), several.first);
+  EXPECT_EQ(42u, several.second.depth);
+  EXPECT_EQ(paths_and_imu, listed);
+}
+
+TEST(SelectTopicDialog, ReturnsNothingWhenItIsCanceled)
+{
+  const Topics topics = {{"/path", {kPath}}};
+  rmw_qos_profile_t qos = rmw_qos_profile_default;
+  qos.depth = 42;
+  const auto select = [](SelectTopicDialog & dialog) {
+      Click(dialog, "/path");
+      EXPECT_EQ("/path", dialog.selectedTopic().first);
+    };
+
+  WhenItOpens(QDialogButtonBox::Cancel, select);
+  const auto one = SelectTopicDialog::selectTopic(Changing(topics), kPath, qos);
+  EXPECT_EQ("", one.first);
+  EXPECT_TRUE(mapviz_plugins::qosEqual(rmw_qos_profile_default, one.second));
+
+  WhenItOpens(QDialogButtonBox::Cancel, select);
+  const auto several = SelectTopicDialog::selectTopics(Changing(topics), kPath, qos);
+  EXPECT_TRUE(several.first.empty());
+  EXPECT_TRUE(mapviz_plugins::qosEqual(rmw_qos_profile_default, several.second));
+}
+
 int main(int argc, char ** argv)
 {
+  // The dialog sorts topics by the rules of the user's language.  CI has none,
+  // and so sorts them by their characters.
+  qputenv("LC_ALL", "en_US.UTF-8");
+
   // Dialogs need a QApplication.  The test runs headless; see the ENV set on
   // this target in CMakeLists.txt.
   QApplication app(argc, argv);
