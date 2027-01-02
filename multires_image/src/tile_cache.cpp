@@ -31,7 +31,6 @@
 // QT libraries
 #include <QCoreApplication>
 #include <QEvent>
-#include <QMetaObject>
 #include <QThread>
 #include <Qt>
 
@@ -39,10 +38,9 @@
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
-#include <iostream>
-#include <exception>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <mutex>
 #include <utility>
 
@@ -80,11 +78,8 @@ TileCache::TileCache(TileSet * tileSet, QOpenGLWidget * widget)
     m_precacheRequests.emplace_back(std::queue<Tile *>());
   }
 
-  m_cacheThread.setPriority(QThread::NormalPriority);
   m_cacheThread.start();
-
-  m_freeThread.setPriority(QThread::LowPriority);
-  m_freeThread.start();
+  m_freeThread.start(QThread::LowPriority);
 }
 
 TileCache::~TileCache()
@@ -125,7 +120,12 @@ void TileCache::LoadTextureSlot(Tile * tile)
   if (!context.Current()) {
     return;
   }
-  tile->LoadTexture();
+  // The views always draw the two coarsest layers, below the current one.
+  if (tile->LoadTexture() &&
+    (tile->Layer() == m_currentLayer || tile->Layer() >= m_tileSet->LayerCount() - 2))
+  {
+    m_widget->update();
+  }
 }
 
 void TileCache::DeleteTextureSlot(Tile * tile)
@@ -138,21 +138,15 @@ void TileCache::DeleteTextureSlot(Tile * tile)
 
 void TileCache::Load(Tile * tile)
 {
-  m_renderRequestsLock.lock();
-  m_renderRequestSetLock.lock();
-
-  try {
-    if (m_renderRequestSet.count(tile->TileID()) == 0) {
-      m_renderRequests.push(tile);
-      m_renderRequestSet[tile->TileID()] = tile;
-    }
-  } catch (const std::exception & e) {
-    std::cout << "An exception occurred queuing a tile to be cached: " << e.what() << std::endl;
+  if (tile->Failed()) {
+    return;
   }
-
-  m_renderRequestSetLock.unlock();
-  m_renderRequestsLock.unlock();
-
+  {
+    const std::lock_guard<std::mutex> lock(m_requestsMutex);
+    if (m_renderRequestSet.insert(tile->TileID()).second) {
+      m_renderRequests.push(tile);
+    }
+  }
   WakeCacheThread();
 }
 
@@ -219,27 +213,51 @@ void TileCache::PrecacheLayer(int layerNum, const tf2::Vector3 & position, int s
   int startColumn = std::max(0, column - size);
   int endColumn = std::min(layer->ColumnCount() - 1, column + size);
 
+  const std::lock_guard<std::mutex> lock(m_requestsMutex);
   for (int c = startColumn; c <= endColumn; c++) {
     for (int r = startRow; r <= endRow; r++) {
-      Tile * tile = layer->GetTile(c, r);
-
-      m_precacheRequestsLock.lock();
-      m_precacheRequestSetLock.lock();
-
-      try {
-        if (m_precacheRequestSet.count(tile->TileID()) == 0) {
-          m_precacheRequests[layerNum].push(tile);
-          m_precacheRequestSet[tile->TileID()] = tile;
-        }
-      } catch (const std::exception & e) {
-        std::cout << "An exception occurred queuing tiles for precaching: " << e.what() <<
-          std::endl;
-      }
-
-      m_precacheRequestSetLock.unlock();
-      m_precacheRequestsLock.unlock();
+      QueuePrecache(layer->GetTile(c, r));
     }
   }
+}
+
+void TileCache::QueuePrecache(Tile * tile)
+{
+  if (!tile->TextureLoaded() && !tile->Failed() &&
+    m_precacheRequestSet.insert(tile->TileID()).second)
+  {
+    m_precacheRequests[tile->Layer()].push(tile);
+  }
+}
+
+Tile * TileCache::NextRequest()
+{
+  const std::lock_guard<std::mutex> lock(m_requestsMutex);
+  const int current_layer = m_currentLayer;
+  while (!m_renderRequests.empty()) {
+    Tile * tile = m_renderRequests.top();
+    m_renderRequests.pop();
+    m_renderRequestSet.erase(tile->TileID());
+    if (tile->Layer() == current_layer) {
+      return tile;
+    }
+    // The current layer comes first.
+    QueuePrecache(tile);
+  }
+
+  // The layers closest to the current one come first.
+  const int layers = static_cast<int>(m_precacheRequests.size());
+  for (int i = 0; i < layers; i++) {
+    for (const int layer : {current_layer + i, current_layer - i}) {
+      if (layer >= 0 && layer < layers && !m_precacheRequests[layer].empty()) {
+        Tile * tile = m_precacheRequests[layer].front();
+        m_precacheRequests[layer].pop();
+        m_precacheRequestSet.erase(tile->TileID());
+        return tile;
+      }
+    }
+  }
+  return nullptr;
 }
 
 void TileCache::Exit()
@@ -271,125 +289,43 @@ void TileCache::LoadTexture(Tile * tile)
 
   Q_EMIT SignalMemorySize(m_memorySize += tile->MemorySize());
 
-  m_textureLoadedLock.lock();
-
-  try {
-    m_textureLoaded[tile->TileID()] = tile;
-  } catch (const std::exception & e) {
-    std::cout << "An exception occurred loading texture: " << e.what() << std::endl;
-  }
-
-  m_textureLoadedLock.unlock();
-
-  QOpenGLWidget * widget = m_widget;
-  if (tile->Layer() == m_currentLayer && widget != nullptr) {
-    // This is the cache thread, so have the widget's own thread repaint it.
-    QMetaObject::invokeMethod(widget, "update", Qt::QueuedConnection);
-  }
+  const std::lock_guard<std::mutex> lock(m_textureLoadedMutex);
+  m_textureLoaded[tile->TileID()] = tile;
 }
 
 void TileCache::UnloadTexture(Tile * tile)
 {
-  Q_EMIT SignalDeleteTexture(tile);
-
-  Q_EMIT SignalMemorySize(m_memorySize -= tile->MemorySize());
-
-  m_textureLoadedLock.lock();
-
-  try {
+  {
+    // First, because once its texture is freed, the cache thread can load the
+    // tile again.  Removing it after that would mean it's never freed again.
+    const std::lock_guard<std::mutex> lock(m_textureLoadedMutex);
     m_textureLoaded.erase(tile->TileID());
-  } catch (const std::exception & e) {
-    std::cout << "An exception occurred unloading texture: " << e.what() << std::endl;
   }
-
-  m_textureLoadedLock.unlock();
+  const int size = tile->MemorySize();
+  Q_EMIT SignalDeleteTexture(tile);
+  Q_EMIT SignalMemorySize(m_memorySize -= size);
 }
 
 void TileCache::CacheThread::run()
 {
   while (!p->m_exit) {
-    Tile * tile = nullptr;
-    p->m_renderRequestsLock.lock();
-
-    if (!p->m_renderRequests.empty()) {
-      tile = p->m_renderRequests.top();
-      p->m_renderRequests.pop();
-    }
-
-    p->m_renderRequestsLock.unlock();
-
-    if (tile != nullptr) {
-      if (!tile->Failed()) {
-        if (tile->Layer() == p->m_currentLayer) {
-          if (p->IsNear(*tile, p->m_loadRadius)) {
-            if (!tile->TextureLoaded()) {
-              if (tile->LoadImageToMemory()) {
-                p->LoadTexture(tile);
-                tile->UnloadImage();
-              } else {
-                printf("failed to load image\n");
-              }
-            }
-          }
-        } else {
-          p->m_precacheRequestsLock.lock();
-          p->m_precacheRequests[tile->Layer()].push(tile);
-          p->m_precacheRequestsLock.unlock();
-        }
-
-        p->m_renderRequestSetLock.lock();
-        p->m_renderRequestSet.erase(tile->TileID());
-        p->m_renderRequestSetLock.unlock();
-      } else {
-      }
-    } else {
-      p->m_precacheRequestsLock.lock();
-
-      try {
-        const int32_t current_layer = p->m_currentLayer;
-        for (uint32_t i = 0; (i < p->m_precacheRequests.size()) && (tile == nullptr); i++) {
-          int32_t index = current_layer + i;
-          if ((index < (int64_t)p->m_precacheRequests.size()) &&
-            (!p->m_precacheRequests[index].empty()))
-          {
-            tile = p->m_precacheRequests[index].front();
-            p->m_precacheRequests[index].pop();
-          } else if (i != 0) {
-            index = current_layer - i;
-            if (index >= 0 && !p->m_precacheRequests[index].empty()) {
-              tile = p->m_precacheRequests[index].front();
-              p->m_precacheRequests[index].pop();
-            }
-          }
-        }
-      } catch (const std::exception & e) {
-        std::cout << "An exception occurred precaching texture: " << e.what() << std::endl;
-      }
-
-      p->m_precacheRequestsLock.unlock();
-
-      if (tile != nullptr && !tile->Failed() && !tile->TextureLoaded()) {
-        if (p->IsNear(*tile, p->m_loadRadius)) {
-          if (tile->LoadImageToMemory()) {
-            p->LoadTexture(tile);
-
-            tile->UnloadImage();
-          } else {
-            printf("failed to precache load image\n");
-          }
-        }
-
-        p->m_precacheRequestSetLock.lock();
-        p->m_precacheRequestSet.erase(tile->TileID());
-        p->m_precacheRequestSetLock.unlock();
-      }
-    }
-
+    Tile * tile = p->NextRequest();
     if (tile == nullptr) {
-      // Both queues were empty; sleep until Load() or Precache() adds a tile.
+      // The queues were empty; sleep until Load() or Precache() adds a tile.
       std::unique_lock<std::mutex> lock(p->m_wakeMutex);
       p->m_wakeCondition.wait(lock, [this] {return p->m_exit || p->m_workQueued;});
       p->m_workQueued = false;
+      continue;
+    }
+
+    if (tile->Failed() || tile->TextureLoaded() || !p->IsNear(*tile, p->m_loadRadius)) {
+      continue;
+    }
+    if (tile->LoadImageToMemory()) {
+      p->LoadTexture(tile);
+      tile->UnloadImage();
+    } else {
+      printf("failed to load image\n");
     }
   }
 }
@@ -397,31 +333,16 @@ void TileCache::CacheThread::run()
 void TileCache::FreeThread::run()
 {
   while (!p->m_exit) {
-    std::map<int64_t, Tile *> * tiles;
-    p->m_textureLoadedLock.lock();
-
-    tiles = new std::map<int64_t, Tile *>(p->m_textureLoaded);
-
-    p->m_textureLoadedLock.unlock();
-
-    std::map<int64_t, Tile *>::iterator iter;
-
-    for (iter = tiles->begin(); iter != tiles->end(); ++iter) {
-      Tile * tile = iter->second;
-      if (!p->IsNear(*tile, p->m_loadRadius + KEEP_MARGIN)) {
-        p->m_renderRequestSetLock.lock();
-        p->m_renderRequestSet.erase(tile->TileID());
-        p->m_renderRequestSetLock.unlock();
-
-        p->m_precacheRequestSetLock.lock();
-        p->m_precacheRequestSet.erase(tile->TileID());
-        p->m_precacheRequestSetLock.unlock();
-
-        p->UnloadTexture(tile);
+    std::map<int64_t, Tile *> tiles;
+    {
+      const std::lock_guard<std::mutex> lock(p->m_textureLoadedMutex);
+      tiles = p->m_textureLoaded;
+    }
+    for (const auto & loaded : tiles) {
+      if (!p->IsNear(*loaded.second, p->m_loadRadius + KEEP_MARGIN)) {
+        p->UnloadTexture(loaded.second);
       }
     }
-
-    delete tiles;
 
     std::unique_lock<std::mutex> lock(p->m_wakeMutex);
     p->m_wakeCondition.wait_for(lock, std::chrono::seconds(2), [this] {return p->m_exit.load();});
