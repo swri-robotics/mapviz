@@ -32,7 +32,6 @@
 // QT libraries
 #include <QObject>
 #include <QThread>
-#include <QRecursiveMutex>
 #include <QOpenGLWidget>
 #include <QPointer>
 #include <QtGlobal>
@@ -45,6 +44,7 @@
 #include <map>
 #include <mutex>
 #include <queue>
+#include <set>
 #include <stack>
 #include <vector>
 
@@ -108,14 +108,25 @@ private:
   bool m_workQueued;
   std::atomic<int64_t> m_memorySize;
 
-  std::vector<std::queue<Tile *>> m_precacheRequests;
+  // The tiles to load: those that are being drawn, newest first, and then those
+  // that may be drawn soon, in a queue for each layer.  The sets have what is
+  // in them, so that nothing is queued twice.
+  std::mutex m_requestsMutex;
   std::stack<Tile *> m_renderRequests;
+  std::set<int64_t> m_renderRequestSet;
+  std::vector<std::queue<Tile *>> m_precacheRequests;
+  std::set<int64_t> m_precacheRequestSet;
+
+  std::mutex m_textureLoadedMutex;
   std::map<int64_t, Tile *> m_textureLoaded;
-  std::map<int64_t, Tile *> m_renderRequestSet;
-  std::map<int64_t, Tile *> m_precacheRequestSet;
 
   tf2::Vector3 CurrentPosition() const;
   void PrecacheLayer(int layer, const tf2::Vector3 & position, int size);
+  /// Queues a tile to be loaded before it is needed.  Call it with
+  /// m_requestsMutex locked.
+  void QueuePrecache(Tile * tile);
+  /// Takes the next tile to load from the queues, or null if there is none.
+  Tile * NextRequest();
   void WakeCacheThread();
   void LoadTexture(Tile * tile);
   void UnloadTexture(Tile * tile);
@@ -146,12 +157,6 @@ private:
 
   CacheThread m_cacheThread;
   FreeThread m_freeThread;
-
-  QRecursiveMutex m_renderRequestsLock;
-  QRecursiveMutex m_renderRequestSetLock;
-  QRecursiveMutex m_precacheRequestsLock;
-  QRecursiveMutex m_precacheRequestSetLock;
-  QRecursiveMutex m_textureLoadedLock;
 };
 }  // namespace multires_image
 

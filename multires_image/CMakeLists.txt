@@ -289,6 +289,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_tile_cache ${PROJECT_NAME})
   endif()
 
+  # It starts a display of its own if there's none, to draw with OpenGL.
+  ament_add_gtest(test_tile_loading test/test_tile_loading.cpp
+    TIMEOUT 180)
+  if(TARGET test_tile_loading)
+    target_link_libraries(test_tile_loading ${PROJECT_NAME}_plugin multires_widget)
+  endif()
+
   ament_add_gtest(test_qglmap test/test_qglmap.cpp)
   if(TARGET test_qglmap)
     target_link_libraries(test_qglmap multires_widget)

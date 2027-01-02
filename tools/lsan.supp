@@ -8,7 +8,8 @@
 leak:rcl_subscription_options_set_acceptable_buffer_backends
 
 # QOpenGLWidget::initialize() doesn't free its context when that can't be
-# created, as on a computer without a display, where the sanitizer job runs.
-# Ubuntu's Qt has no name for the function.  This would also hide leaks in what
-# the canvas draws, but without a context, it doesn't draw.
+# created, as in the tests that run without a display.  Ubuntu's Qt has no name
+# for the function.  With a display, as in multires_image's test_tile_loading,
+# QOpenGLFunctions_1_1::initializeOpenGLFunctions() leaks too, and this also
+# hides any leaks in what the canvas draws.
 leak:libQt6OpenGLWidgets.so

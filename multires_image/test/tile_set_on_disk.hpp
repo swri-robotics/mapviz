@@ -78,10 +78,7 @@ public:
       const int rows = TileCount(height, layer);
       for (int row = 0; row < rows; row++) {
         for (int column = 0; column < columns; column++) {
-          tile.save(
-            layer_dir + QString("/tile%1x%2.png")
-            .arg(row, 5, 10, QChar('0'))
-            .arg(column, 5, 10, QChar('0')));
+          tile.save(TileFile(layer, column, row));
         }
       }
     }
@@ -127,6 +124,11 @@ public:
 
   std::string GeoFile() const {return (dir_.path() + "/image.geo").toStdString();}
   QString Tiles() const {return dir_.path() + "/tiles";}
+  QString TileFile(int layer, int column, int row) const
+  {
+    return Tiles() + QString("/layer%1/tile%2x%3.png").arg(layer)
+           .arg(row, 5, 10, QChar('0')).arg(column, 5, 10, QChar('0'));
+  }
 
 private:
   int width_;
@@ -134,6 +136,7 @@ private:
   int geo_tile_size_;
   QTemporaryDir dir_;
 };
+
 /// Calls @p check with tile sets whose full-resolution pixels are 1 m wide and
 /// high: a long image, not rotated and rotated, and wgs84 ones far north, where a
 /// degree of longitude is half as long as one of latitude.  It gets the length of a
