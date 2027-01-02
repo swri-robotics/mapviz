@@ -342,9 +342,13 @@ void ImageCache::ProcessRequest(QString uri)
   // where it was redirected to, and QUrl can also rewrite the original.
   request.setAttribute(kTileUriAttribute, uri);
   request.setRawHeader("User-Agent", "mapviz-1.0");
+  unprocessed_mutex_.lock();
+  const ImagePtr image = unprocessed_.value(uri_to_hash_map_.value(uri, 0));
+  const bool skip_disk_cache = image && image->SkipDiskCache();
+  unprocessed_mutex_.unlock();
   request.setAttribute(
     QNetworkRequest::CacheLoadControlAttribute,
-    QNetworkRequest::PreferCache);
+    skip_disk_cache ? QNetworkRequest::AlwaysNetwork : QNetworkRequest::PreferCache);
   request.setAttribute(
     QNetworkRequest::HttpPipeliningAllowedAttribute,
     true);
@@ -467,6 +471,11 @@ void CacheThread::run()
         if (decoded) {
           to_decode->SetDecodedImage(decoded);
         } else {
+          // It can be cut short without the network manager noticing, and is
+          // then on disk like any other.
+          to_decode->SetSkipDiskCache(true);
+          to_decode->RetryLater(
+            image_cache_->first_retry_delay_, image_cache_->longest_retry_delay_);
           to_decode->AddFailure();
         }
         image_cache_->unprocessed_.remove(to_decode->UriHash());

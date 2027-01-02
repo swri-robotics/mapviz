@@ -70,8 +70,6 @@ constexpr qint64 CACHE_MAX_AGE_DAYS = 30;
 /// Overpass is a shared, free service: one request at a time.
 constexpr int OVERPASS_CONCURRENT_REQUESTS = 1;
 constexpr int STADIA_CONCURRENT_REQUESTS = 4;
-/// Overpass can take a minute on a busy day.
-constexpr int REQUEST_TIMEOUT_MS = 120 * 1000;
 /// Tiles kept in memory beyond the ones in view.
 constexpr size_t MAX_KEPT_TILES = 64;
 
@@ -295,7 +293,7 @@ QNetworkRequest BuildingLayer::MakeRequest(const TileKey & tile) const
   QNetworkRequest request(url);
   // The Overpass usage policy asks clients to identify themselves.
   request.setHeader(QNetworkRequest::UserAgentHeader, "mapviz tile_map (2.5D buildings)");
-  request.setTransferTimeout(REQUEST_TIMEOUT_MS);
+  request.setTransferTimeout(request_timeout_ms_);
   request.setAttribute(TILE_X_ATTRIBUTE, QVariant::fromValue<qlonglong>(tile.first));
   request.setAttribute(TILE_Y_ATTRIBUTE, QVariant::fromValue<qlonglong>(tile.second));
   request.setAttribute(GENERATION_ATTRIBUTE, generation_);

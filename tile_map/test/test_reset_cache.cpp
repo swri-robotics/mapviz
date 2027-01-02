@@ -45,6 +45,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <string>
@@ -62,6 +63,7 @@
 #include <tile_map/terrain.hpp>
 #include <tile_map/tree_layer.hpp>
 #include <tile_map/wmts_source.hpp>
+#include "test_server.hpp"  // NOLINT(build/include_subdir)
 
 using tile_map::BuildingLayer;
 using tile_map::ContourLayer;
@@ -77,20 +79,6 @@ const char ONE_BUILDING[] =
     {"type": "way", "id": 11, "tags": {"building": "yes"}, "geometry": [
       {"lat": 29.4500, "lon": -98.6100}, {"lat": 29.4500, "lon": -98.6099},
       {"lat": 29.4501, "lon": -98.6099}, {"lat": 29.4500, "lon": -98.6100}]}]})";
-
-/// Runs the event loop, which delivers network replies, until @p done or
-/// five seconds pass.
-bool WaitFor(const std::function<bool()> & done)
-{
-  for (int tries = 0; tries < 1000; tries++) {
-    if (done()) {
-      return true;
-    }
-    QCoreApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  return done();
-}
 
 void WriteFile(const QString & path, const QByteArray & data)
 {
@@ -135,6 +123,32 @@ protected:
   static void SetRetryDelay(BuildingLayer & layer, qint64 delay_ms)
   {
     layer.failed_retry_ms_ = delay_ms;
+  }
+  static void SetBusyRetryDelay(BuildingLayer & layer, qint64 delay_ms)
+  {
+    layer.busy_retry_ms_ = delay_ms;
+  }
+  static void SetRequestTimeout(BuildingLayer & layer, int timeout_ms)
+  {
+    layer.request_timeout_ms_ = timeout_ms;
+  }
+
+  /// Shows the area with ONE_BUILDING once, and then only draws it, until that
+  /// building has loaded.
+  static ::testing::AssertionResult Loads(BuildingLayer & layer)
+  {
+    layer.SetView(LATITUDE, LONGITUDE, 0.1, 100, 100);
+    const bool loaded = WaitFor(
+      [&layer]() {
+        layer.RetryFailed();
+        return CountBuildings(layer) == 1;
+      });
+    bool is_error = false;
+    const QString status = layer.Status(is_error);
+    if (!loaded || is_error) {
+      return ::testing::AssertionFailure() << "The status is: " << status.toStdString();
+    }
+    return ::testing::AssertionSuccess();
   }
 };
 }  // namespace tile_map
@@ -288,6 +302,59 @@ TEST_F(BuildingLayerTest, RetriesWhileTheViewStaysStill)
         layer.RetryFailed();
         return CountBuildings(layer) == 1;
       }));
+}
+
+TEST_F(BuildingLayerTest, LoadsOnceABusyServerRecovers)
+{
+  for (const Answer answer : {Answer::Busy, Answer::TooManyRequests}) {
+    SCOPED_TRACE(static_cast<int>(answer));
+    TestServer server;
+    server.Serve("/api", ONE_BUILDING);
+    server.AnswerNext(5, answer);
+    const QTemporaryDir folder;
+    BuildingLayer layer(rclcpp::get_logger("test"), folder.path());
+    layer.SetOverpassUrl(server.Url("/api"));
+    // A busy server is asked again sooner than one with another problem.
+    SetRetryDelay(layer, 60 * 60 * 1000);
+    SetBusyRetryDelay(layer, 20);
+    std::vector<std::string> errors;
+    QObject::connect(
+      &layer, &BuildingLayer::RequestFailed, &layer,
+      [&errors](const QString &, const QString & error) {errors.push_back(error.toStdString());});
+
+    EXPECT_TRUE(Loads(layer));
+    EXPECT_EQ(6, server.Requests());
+    EXPECT_EQ(
+      std::vector<std::string>(5, "The building data server is busy; trying again in a minute"),
+      errors);
+  }
+}
+
+TEST_F(BuildingLayerTest, LoadsAfterAnswersThatAreCutShortOrNeverCome)
+{
+  // Overpass gets one request at a time, so one that is never answered holds up
+  // the others.
+  for (const Answer answer : {
+    Answer::CutShort, Answer::CutShortWithoutLength, Answer::Stall, Answer::StallPartway})
+  {
+    SCOPED_TRACE(static_cast<int>(answer));
+    TestServer server;
+    server.Serve("/api", ONE_BUILDING);
+    server.AnswerNext(3, answer);
+    const QTemporaryDir folder;
+    BuildingLayer layer(rclcpp::get_logger("test"), folder.path());
+    layer.SetOverpassUrl(server.Url("/api"));
+    SetRequestTimeout(layer, 100);
+    SetRetryDelay(layer, 20);
+    EXPECT_TRUE(Loads(layer));
+    EXPECT_EQ(4, server.Requests());
+
+    // What was cut short isn't kept on disk.
+    BuildingLayer restarted(rclcpp::get_logger("test"), folder.path());
+    restarted.SetOverpassUrl(server.Url("/api"));
+    EXPECT_TRUE(Loads(restarted));
+    EXPECT_EQ(4, server.Requests());
+  }
 }
 
 int main(int argc, char ** argv)
