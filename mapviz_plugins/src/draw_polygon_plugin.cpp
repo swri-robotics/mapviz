@@ -272,8 +272,7 @@ bool DrawPolygonPlugin::handleMouseRelease(QMouseEvent * event)
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
-      vertices_[selected_point_].setX(position.x());
-      vertices_[selected_point_].setY(position.y());
+      vertices_[selected_point_] = position;
     }
 
     selected_point_ = -1;
@@ -328,8 +327,7 @@ bool DrawPolygonPlugin::handleMouseMove(QMouseEvent * event)
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
-      vertices_[selected_point_].setY(position.y());
-      vertices_[selected_point_].setX(position.x());
+      vertices_[selected_point_] = position;
     }
 
     return true;

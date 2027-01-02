@@ -95,6 +95,11 @@ protected Q_SLOTS:
   void FrameEdited();
 
 private:
+  /// Initialize() needs an OpenGL context, so the unit tests use a friend that
+  /// can set up the canvas and the transforms instead.
+  template<typename Plugin>
+  friend class DrawPluginTest;
+
   Ui::draw_polygon_config ui_;
   mapviz::ConfigWidgetHolder config_widget_;
   mapviz::MapCanvas * map_canvas_;

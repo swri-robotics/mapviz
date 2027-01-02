@@ -59,7 +59,6 @@
 #include <mapviz/qt_mouse_event_compat.hpp>
 #include <mapviz_plugins/default_colors.hpp>
 #include "swri_transform_util/transform.h"
-#include "swri_transform_util/transform_manager.h"
 #include "yaml-cpp/yaml.h"
 #include <geometry_msgs/msg/point.hpp>
 #include <mapviz/color_button.hpp>
@@ -337,8 +336,7 @@ bool DrawMarkerPlugin::handleMouseRelease(QMouseEvent * event)
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
-      vertices_[selected_point_].setX(position.x());
-      vertices_[selected_point_].setY(position.y());
+      vertices_[selected_point_] = position;
     }
 
     selected_point_ = -1;
@@ -386,8 +384,7 @@ bool DrawMarkerPlugin::handleMouseMove(QMouseEvent * event)
       QPointF transformed = map_canvas_->MapGlCoordToFixedFrame(point);
       tf2::Vector3 position(transformed.x(), transformed.y(), 0.0);
       position = transform * position;
-      vertices_[selected_point_].setY(position.y());
-      vertices_[selected_point_].setX(position.x());
+      vertices_[selected_point_] = position;
     }
 
     return true;
