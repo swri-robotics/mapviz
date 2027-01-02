@@ -53,7 +53,7 @@
 #include <mapviz/texture.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
-#include <tf2/LinearMath/Transform.hpp>
+#include "swri_transform_util/transform.h"
 #include <tf2/LinearMath/Vector3.hpp>
 #include "ui_robot_model_config.h"  // NOLINT(build/include_subdir)
 
@@ -127,7 +127,6 @@ public:
     std::vector<Vertex25d> vertices;
     std::vector<Batch25d> batches;
     double min_z{0.0};   // lowest point, which is put on the ground
-    double max_z{0.0};
     double radius{0.0};  // farthest point from the root link, in any direction
   };
 
@@ -174,12 +173,13 @@ protected Q_SLOTS:
 private:
   struct BakeResult
   {
-    GLuint texture{0};
+    GLuint texture{0};  // 0 if there is nothing to draw
     double bbox_min_x{0}, bbox_max_x{0};
     double bbox_min_y{0}, bbox_max_y{0};
     double baked_scale{0};
     bool was_offscreen{false};
     bool was_at_cap{false};
+    int canvas_max_dim{0};
     bool ready{false};
   };
 
@@ -198,6 +198,15 @@ private:
   /// Draws the model in 2.5D, with the canvas's lean.  Needs the GL context,
   /// and no bake running.
   void Draw25d(double x, double y, double scale);
+  /// Uses the image of the last bake from now on, if it has finished.  Needs the
+  /// GL context, and geometry_mutex_ locked.
+  void AdoptBakedImage();
+  /// Works out where on the map the image goes.  Call it with geometry_mutex_
+  /// locked.
+  void PlaceDisplayImage();
+  /// Frees the image that is being drawn from above, if there is one.  Needs the GL
+  /// context, and geometry_mutex_ locked.
+  void FreeDisplayImage();
   /// Frees the top-down image, which 2.5D doesn't use.  Needs the GL context,
   /// and no bake running.
   void FreeBakedImage();
@@ -232,11 +241,12 @@ private:
   double baked_scale_{0};
   bool baked_offscreen_{false};
   bool baked_at_cap_{false};
+  int baked_canvas_max_dim_{0};
   std::array<std::pair<double, double>, 4> drawn_quad_corners_;
   bool drawn_quad_valid_{false};
 
   // 2.5D (main thread only, except as noted):
-  tf2::Transform root_transform_;     // root link in the target frame; geometry_mutex_
+  swri_transform_util::Transform root_transform_;  // root link to target frame; geometry_mutex_
   bool root_transform_valid_{false};  // geometry_mutex_
   bool model_25d_dirty_{true};        // geometry_mutex_
   Model25d model_25d_;

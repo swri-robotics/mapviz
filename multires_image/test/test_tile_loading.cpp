@@ -56,6 +56,7 @@
 #include <vector>
 
 #include <mapviz/canvas_context.hpp>
+#include <mapviz/test_support/virtual_display.hpp>
 #include <multires_image/multires_view.hpp>
 #include <multires_image/tile.hpp>
 #include <multires_image/tile_cache.hpp>
@@ -64,7 +65,6 @@
 #include <multires_image/tile_view.hpp>
 
 #include "tile_set_on_disk.hpp"
-#include "virtual_display.hpp"
 
 // IWYU pragma: no_include <compare>
 // IWYU pragma: no_include <ratio>
@@ -489,7 +489,7 @@ TYPED_TEST(TileLoadingTest, OutlivesTheCanvas)
 
 int main(int argc, char ** argv)
 {
-  const multires_image::test::VirtualDisplay display;
+  const mapviz::test_support::VirtualDisplay display;
   qInstallMessageHandler(CollectWarnings);
   QApplication app(argc, argv);
   testing::InitGoogleTest(&argc, argv);

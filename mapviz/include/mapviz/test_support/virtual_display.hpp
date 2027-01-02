@@ -25,8 +25,8 @@
 // SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //
 // *****************************************************************************
-#ifndef VIRTUAL_DISPLAY_HPP_
-#define VIRTUAL_DISPLAY_HPP_
+#ifndef MAPVIZ__TEST_SUPPORT__VIRTUAL_DISPLAY_HPP_
+#define MAPVIZ__TEST_SUPPORT__VIRTUAL_DISPLAY_HPP_
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -39,10 +39,13 @@
 #include <cstdlib>
 #include <string>
 
-namespace multires_image
+namespace mapviz
 {
-namespace test
+namespace test_support
 {
+/// For the tests of mapviz and of packages with displays for it.  It needs the xvfb
+/// package.
+///
 /// Gives a test a display of its own, where OpenGL works even without a screen or a
 /// graphics card, and where its windows don't get in the way.  Make it before the
 /// QApplication.  Without Xvfb, Qt draws to memory, where OpenGL doesn't work.
@@ -100,7 +103,7 @@ public:
 private:
   pid_t server_ = -1;
 };
-}  // namespace test
-}  // namespace multires_image
+}  // namespace test_support
+}  // namespace mapviz
 
-#endif  // VIRTUAL_DISPLAY_HPP_
+#endif  // MAPVIZ__TEST_SUPPORT__VIRTUAL_DISPLAY_HPP_
