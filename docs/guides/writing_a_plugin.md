@@ -358,6 +358,10 @@ Notes:
 - The `Print*Helper` methods are safe to call from either thread.
 - `Subscribe()` does not apply backpressure. If a topic can outrun the GUI,
   keep only the latest message or bound the queue in your handler.
+- If a `Subscribe()` handler, `Draw()`, `Paint()` or `Transform()` throws, the
+  error is shown as the display's status. An exception that leaves any other slot
+  or event handler ends the program when Mapviz runs in rqt, so catch it there,
+  or run the code through `ReportExceptions()`.
 - For periodic work, use a `QTimer` (which fires on the GUI thread) rather
   than `NodeUnsafe()->create_wall_timer()` (which fires on the spin thread);
   see `TfFramePlugin`.

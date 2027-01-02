@@ -718,7 +718,14 @@ void Mapviz::SpinOnce()
 {
   if (rclcpp::ok()) {
     meas_spin_.start();
-    executor_.spin_some();
+    try {
+      executor_.spin_some();
+    } catch (const std::exception & e) {
+      // In rqt, nothing above this catches: see MapvizPlugin::ReportExceptions().
+      RCLCPP_ERROR_THROTTLE(
+        node_->get_logger(), *node_->get_clock(), 1000,
+        "Unhandled std::exception in a ROS callback: %s", e.what());
+    }
     meas_spin_.stop();
   } else {
     // ROS was shut down out from under us, most commonly by SIGINT (Ctrl-C).
@@ -1173,7 +1180,16 @@ void Mapviz::Save(const std::string & filename)
       out << YAML::Key << "visible" << YAML::Value << plugins_[ui_.configs->item(i)]->Visible();
       out << YAML::Key << "collapsed" << YAML::Value << config_item->Collapsed();
 
-      plugins_[ui_.configs->item(i)]->SaveConfigPlugin(out, config_path);
+      const MapvizPluginPtr & plugin = plugins_[ui_.configs->item(i)];
+      try {
+        plugin->SaveConfigPlugin(out, config_path);
+      } catch (const std::exception & e) {
+        // Keep the file that is there over one that is missing displays.
+        RCLCPP_ERROR(
+          node_->get_logger(), "Did not save the config, as %s (%s) failed: %s",
+          plugin->Type().c_str(), plugin->Name().c_str(), e.what());
+        return;
+      }
 
       out << YAML::EndMap;
       out << YAML::EndMap;
@@ -1308,14 +1324,15 @@ void Mapviz::SelectNewDisplay()
     std::string type_name = selection.first()->text().toStdString();
     std::string type = plugin_types[type_name];
     std::string name = "new display";
-    try {
-      CreateNewDisplay(name, type, true, false);
-    } catch (const pluginlib::LibraryLoadException & e) {
+    // Creating it runs the plugin's own code, which can throw anything.
+    const std::optional<std::string> failure =
+      TryLoadDisplay([&]() {CreateNewDisplay(name, type, true, false);});
+    if (failure) {
+      RCLCPP_ERROR(node_->get_logger(), "%s %s", type.c_str(), failure->c_str());
       std::stringstream message;
       message << "Unable to load " << type << "." << std::endl
               << "Check the ROS log for more details.";
       QMessageBox::warning(this, "Plugin failed to load", QString::fromStdString(message.str()));
-      RCLCPP_ERROR(node_->get_logger(), "%s", e.what());
     }
   }
 }

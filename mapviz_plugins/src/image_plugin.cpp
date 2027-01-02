@@ -120,7 +120,9 @@ ImagePlugin::ImagePlugin()
     "sensor_msgs::msg::Image::ConstSharedPtr");
   QObject::connect(
     this, &ImagePlugin::ImageReceived,
-    this, &ImagePlugin::handleImage);
+    this, [this](const sensor_msgs::msg::Image::ConstSharedPtr & image) {
+      ReportExceptions("handling an image", [&]() {handleImage(image);});
+    });
 }
 
 void ImagePlugin::SetOffsetX(int offset)
