@@ -559,7 +559,7 @@ TEST(Subscribe, ReportsWhatAMessageHandlerThrows)
     });
   plugin.Subscribe<String, std::string>(
     "/test_mapviz_plugin/throw", qos, decoded_sub,
-    +[](const String::ConstSharedPtr & msg) {return "decoded " + msg->data;},
+    [](const String::ConstSharedPtr & msg) {return "decoded " + msg->data;},
     [&handled_decoded](std::shared_ptr<std::string> text) {
       handled_decoded++;
       throw std::runtime_error("bad " + *text);

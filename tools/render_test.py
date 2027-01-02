@@ -31,8 +31,9 @@ at what the programs say they drew.  A map can be right in its widget's own
 framebuffer and still be wrong on the screen.
 
 Needs python3-pil, Xvfb (for X11) or weston (for Wayland), and a sourced
-workspace with mapviz, mapviz_plugins, multires_image and tile_map.  It doesn't
-use the network or the desktop it is run from:
+workspace with mapviz, mapviz_plugins, multires_image and tile_map.  Scenes
+with displays that weren't built are skipped.  It doesn't use the network or the
+desktop it is run from:
 
     tools/render_test.py                       # check every scene, on X11
     tools/render_test.py --platform wayland    # the same, on Wayland
@@ -58,6 +59,7 @@ import tempfile
 import threading
 import time
 
+from ament_index_python.packages import get_package_share_directory
 from PIL import Image, ImageChops, ImageGrab
 
 SCREEN = (1280, 960)
@@ -76,6 +78,8 @@ WHITE = (255, 255, 255)
 GRAY = (128, 128, 128)
 CYAN = (0, 255, 255)
 ORANGE = (255, 128, 0)
+SKY = (100, 149, 237)
+GROUND = (160, 82, 45)
 # For tiles that mapviz may load ahead of time but must not be showing, and for
 # contour lines.
 MAGENTA = (255, 0, 255)
@@ -153,6 +157,40 @@ def quadrant_checks(size):
     return checks
 
 
+# Places on the map that displays draw lines between, in meters.
+ODOMETRY = [(-400, 100), (-400, 200), (-300, 200)]
+NAVSAT = [(50, 100), (50, 200), (130, 200)]
+PATH = [(200, 200), (200, 100), (300, 100)]
+ROUTE = [(-200, -100), (-100, -100), (-100, -150), (-100, -200)]
+DRAWN = [(50, -100), (130, -100), (130, -200)]
+
+# A frame that is a quarter turn to the left of the map's, and has its origin
+# here.  What is drawn from a message or a point in it has to be transformed.
+TURNED = (40, -30)
+
+
+def in_turned(x, y):
+    """Return a place on the map in the coordinates of TURNED."""
+    return y - TURNED[1], TURNED[0] - x
+
+
+def moved(checks, x, y, quarter_turns=0):
+    """Return checks for a picture turned to the left and moved right and down."""
+    for _ in range(quarter_turns):
+        checks = [Spot(check.y, -check.x, check.color) for check in checks]
+    return [Spot(check.x + x, check.y + y, check.color) for check in checks]
+
+
+def blend(color, alpha):
+    """Return a partly transparent color as it looks on the background."""
+    return tuple(round(a * alpha + b * (1 - alpha)) for a, b in zip(color, BACKGROUND))
+
+
+def hexadecimal(color):
+    """Return a color the way mapviz's config has it."""
+    return f'"#{bytes(color).hex()}"'
+
+
 def close(pixel, color, tolerance):
     """Return whether two colors are nearly the same."""
     return all(abs(a - b) <= tolerance for a, b in zip(pixel, color))
@@ -199,6 +237,35 @@ class Strokes:
         if found < self.pixels:
             return f'{self.what}: {found} pixels drawn, expected at least {self.pixels}'
         return None
+
+
+class Line(Strokes):
+    """A straight line between two places on the map, in meters."""
+
+    def __init__(self, what, start, end, color, width=3):
+        margin = width / 2 + 3
+        (x1, y1), (x2, y2) = start, end
+        box = (min(x1, x2) - margin, -max(y1, y2) - margin,
+               max(x1, x2) + margin, -min(y1, y2) + margin)
+        # Less than all of it, because its edges are blended.
+        super().__init__(
+            what, box, color, round(math.hypot(x2 - x1, y2 - y1) * width * 0.6))
+
+
+class InCorner:
+    """A check whose place is from the middle of a box in a corner of the map."""
+
+    def __init__(self, corner, size, check):
+        self.corner, self.size, self.check = corner, size, check
+
+    def problem(self, canvas):
+        """Return what is wrong in an image of the canvas, or None."""
+        (column, row), (width, height) = self.corner, self.size
+        left = canvas.width - width if column > 0 else 0
+        top = canvas.height - height if row > 0 else 0
+        found = self.check.problem(canvas.crop((left, top, left + width, top + height)))
+        corner = f'{"bottom" if row > 0 else "top"} {"right" if column > 0 else "left"}'
+        return found and f'in the {corner} corner, {found}'
 
 
 class MapServer:
@@ -345,11 +412,39 @@ tiepoints:
     return path
 
 
+def write_robot(directory):
+    """Write a robot model with a yellow box at the front of a red one; return its file."""
+    path = os.path.join(directory, 'robot.urdf')
+    with open(path, 'w') as file:
+        file.write(f"""\
+<robot name="render_test">
+  <link name="robot">
+    <visual>
+      <geometry><box size="120 60 10"/></geometry>
+      <material name="red"><color rgba="{' '.join(str(c / 255) for c in RED)} 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="40 0 10"/>
+      <geometry><box size="30 30 10"/></geometry>
+      <material name="yellow">
+        <color rgba="{' '.join(str(c / 255) for c in YELLOW)} 1"/>
+      </material>
+    </visual>
+  </link>
+</robot>
+""")
+    return path
+
+
 class Scene:
     """What mapviz is asked to show, and what should then be on the screen."""
 
     def __init__(self, displays, checks, view_scale=1.0):
         self.displays, self.checks, self.view_scale = displays, checks, view_scale
+
+    def reason_to_skip(self):
+        """Return why the scene can't be checked here, or None."""
+        return None
 
     def command(self, config):
         """Return the command that shows the scene."""
@@ -423,11 +518,99 @@ class RqtScene(Scene):
         return canvas_box, super().problems(screen, box)[1]
 
 
+class MouseScene(RqtScene):
+    """
+    A scene in mapviz's rqt plugin that takes the mouse to draw.
+
+    rqt is a Python program, so the mouse can be simulated inside it.  That works
+    the same way on X11 and on Wayland, which has no way to do it from outside.
+    """
+
+    def __init__(self, displays, checks, actions, needs=None):
+        super().__init__(displays, checks)
+        self.actions, self.needs = actions, needs
+
+    def reason_to_skip(self):
+        """Return why the scene can't be checked here, or None."""
+        share = get_package_share_directory('mapviz_plugins')
+        if self.needs and not os.path.exists(os.path.join(share, self.needs)):
+            return f'mapviz_plugins was built without {self.needs}'
+        return None
+
+    def command(self, config):
+        """Return the command that shows the scene."""
+        super().command(config)
+        return [sys.executable, os.path.abspath(__file__), '--mouse', json.dumps(self.actions)]
+
+
+def run_rqt_with_mouse(actions):
+    """
+    Run mapviz in rqt, and do what `actions` says once the map is there.
+
+    That is a list of `['push', button's name]` or of `['press', x, y]`, `['move', x, y]`
+    and `['release', x, y]`, right and down from the middle of the map.
+    """
+    from python_qt_binding.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer
+    from python_qt_binding.QtGui import QMouseEvent
+    from python_qt_binding.QtWidgets import QPushButton
+    from rqt_gui.main import Main
+
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    # The event, the button that changed, and the buttons that are then down.
+    events = {
+        'press': (QEvent.Type.MouseButtonPress, left, left),
+        'move': (QEvent.Type.MouseMove, none, left),
+        'release': (QEvent.Type.MouseButtonRelease, left, none),
+    }
+
+    class MouseMain(Main):
+        """Runs rqt, and a timer that waits for the map."""
+
+        def create_application(self, argv):
+            self.app = super().create_application(argv)
+            self.size, self.unchanged = None, 0
+            self.timer = QTimer()
+            self.timer.timeout.connect(self.check_map)
+            self.timer.start(100)
+            return self.app
+
+        def check_map(self):
+            """Use the mouse when the map has had the same size for a second."""
+            canvas = next((
+                widget for widget in self.app.allWidgets()
+                if widget.metaObject().className() == 'mapviz::MapCanvas'
+                and widget.isVisible()), None)
+            size = canvas and (canvas.width(), canvas.height())
+            self.unchanged = self.unchanged + 1 if size and size == self.size else 0
+            self.size = size
+            if self.unchanged < 10:
+                return
+            self.timer.stop()
+            for kind, *where in actions:
+                if kind == 'push':
+                    next(
+                        widget for widget in self.app.allWidgets()
+                        if isinstance(widget, QPushButton) and widget.objectName() == where[0]
+                    ).click()
+                    continue
+                place = QPointF(size[0] / 2 + where[0], size[1] / 2 + where[1])
+                event, button, buttons = events[kind]
+                QCoreApplication.sendEvent(canvas, QMouseEvent(
+                    event, place, QPointF(canvas.mapToGlobal(place.toPoint())), button, buttons,
+                    Qt.KeyboardModifier.NoModifier))
+
+    return MouseMain().main(['rqt_gui'], standalone='mapviz/rqt_mapviz')
+
+
 class ViewerScene:
     """The tile set in multires_view_node, which fits it in its window."""
 
     def __init__(self, geo):
         self.geo = geo
+
+    def reason_to_skip(self):
+        """Return why the scene can't be checked here, or None."""
+        return None
 
     def command(self, config):
         """Return the command that shows the scene."""
@@ -446,6 +629,332 @@ class ViewerScene:
         size = min(canvas.size) / 2
         found = (check.problem(canvas) for check in quadrant_checks(size))
         return canvas_box, [problem for problem in found if problem]
+
+
+def marker_scene():
+    """Return the scene with the types of markers that `shapes` doesn't have."""
+    return Scene("""
+  - type: mapviz_plugins/marker
+    name: markers
+    config:
+      visible: true
+      topic: /render_test/marker_types
+""", [
+        # An arrow with a pose, which starts at it and points down.
+        Spot(-400, -170, RED), Spot(-400, -260, BACKGROUND),
+        # One with two points, to the right, whose head has a barb on each side.
+        Spot(-250, -200, GREEN), Spot(-207, -207, GREEN), Spot(-207, -193, GREEN),
+        Spot(-285, -215, BACKGROUND), Spot(-285, -185, BACKGROUND),
+        # A line strip, and a line list, which has a gap.
+        Spot(-130, -200, BLUE), Spot(-90, -160, BLUE), Spot(-90, -200, BACKGROUND),
+        Spot(0, -200, YELLOW), Spot(60, -200, YELLOW), Spot(30, -200, BACKGROUND),
+        # Points, each with its own color.
+        Spot(150, -240, ORANGE), Spot(150, -160, CYAN), Spot(150, -200, BACKGROUND),
+        # Half a square.
+        Spot(240, -180, WHITE), Spot(280, -220, BACKGROUND),
+        # A cylinder is a circle from above.
+        Spot(-350, 150, RED), Spot(-320, 150, RED), Spot(-350, 120, RED),
+        Spot(-317, 117, BACKGROUND),
+        # A sphere that is longer than it is wide, and is turned to point up.
+        Spot(-200, 150, GREEN), Spot(-200, 110, GREEN), Spot(-200, 190, GREEN),
+        Spot(-165, 150, BACKGROUND), Spot(-235, 150, BACKGROUND),
+        # Lists of spheres and of cubes.
+        Spot(-50, 110, BLUE), Spot(-50, 190, BLUE), Spot(-50, 150, BACKGROUND),
+        Spot(85, 110, YELLOW), Spot(85, 190, YELLOW), Spot(60, 150, BACKGROUND),
+        Spot(60, 135, BACKGROUND)])
+
+
+def track_scene():
+    """Return the scene with the displays that draw where something was."""
+    # An arrow is drawn for the track, and again for the newest point.
+    arrow = 0.75
+
+    def arrow_checks(what, x, y, forward, color):
+        """Return the checks for an arrow of 80 meters from x, y."""
+        (fx, fy), (sx, sy) = forward, (-forward[1], forward[0])
+        tip = (x + 80 * fx, y + 80 * fy)
+        color = blend(color, arrow)
+        return [Line(f"{what}'s arrow", (x, y), tip, color, 4)] + [
+            Line(f"{what}'s arrowhead", tip,
+                 (x + 60 * fx + 16 * side * sx, y + 60 * fy + 16 * side * sy), color, 4)
+            for side in (-1, 1)]
+
+    (x1, y1), (x2, y2), (x3, y3) = (in_turned(*place) for place in DRAWN)
+    return Scene(f"""
+  - type: mapviz_plugins/odometry
+    name: odometry
+    config:
+      visible: true
+      topic: /render_test/odometry
+      color: {hexadecimal(ORANGE)}
+      draw_style: lines
+      position_tolerance: 1
+      buffer_size: 20
+      show_covariance: true
+      show_timestamps: 1
+  - type: mapviz_plugins/pose
+    name: pose
+    config:
+      visible: true
+      topic: /render_test/pose
+      color: {hexadecimal(YELLOW)}
+      draw_style: arrows
+      position_tolerance: 1
+      static_arrow_sizes: true
+      arrow_size: 80
+  - type: mapviz_plugins/gps
+    name: gps
+    config:
+      visible: true
+      topic: /render_test/gps
+      color: {hexadecimal(CYAN)}
+      draw_style: arrows
+      position_tolerance: 1
+      static_arrow_sizes: true
+      arrow_size: 80
+  - type: mapviz_plugins/navsat
+    name: navsat
+    config:
+      visible: true
+      topic: /render_test/navsat
+      color: {hexadecimal(GREEN)}
+      draw_style: lines
+      position_tolerance: 1
+      buffer_size: 20
+  - type: mapviz_plugins/path
+    name: path
+    config:
+      visible: true
+      topic: /render_test/path
+      color: {hexadecimal(WHITE)}
+  - type: mapviz_plugins/tf_frame
+    name: frame
+    config:
+      visible: true
+      frame: arrow
+      color: {hexadecimal(MAGENTA)}
+      draw_style: arrows
+      position_tolerance: 1
+      static_arrow_sizes: true
+      arrow_size: 80
+  - type: mapviz_plugins/route
+    name: route
+    config:
+      visible: true
+      topic: /render_test/route
+      color: {hexadecimal(CYAN)}
+      postopic: /render_test/route_position
+      poscolor: {hexadecimal(RED)}
+      icon_size: 30
+      draw_style: lines
+  - type: mapviz_plugins/draw_marker
+    name: drawing
+    config:
+      visible: true
+      frame: turned
+      topic: /render_test/drawing
+      type: 2
+      color: {hexadecimal(YELLOW)}
+      alpha: 1
+      vertices: [[{x1}, {y1}], [{x2}, {y2}], [{x3}, {y3}]]
+""", [
+        Line('odometry', *ODOMETRY[:2], ORANGE), Line('odometry', *ODOMETRY[1:], ORANGE),
+        # It is at the middle one of the three, and less sure of x than of y.
+        Strokes('covariance, on the left', (-465, -210, -455, -190), ORANGE, 40),
+        Strokes('covariance, at the top', (-410, -235, -390, -225), ORANGE, 40),
+        Spot(-455, -227, BACKGROUND),
+        Strokes('time', (-395, -118, -360, -98), ORANGE, 30),
+        *arrow_checks('pose', -200, 100, (-1, 0), YELLOW),
+        *arrow_checks('GPS', -100, 100, (1, 0), CYAN),
+        Line('NavSat', *NAVSAT[:2], GREEN), Line('NavSat', *NAVSAT[1:], GREEN),
+        Line('path', *PATH[:2], WHITE), Line('path', *PATH[1:], WHITE),
+        *(Strokes("path's point", (x - 4, -y - 4, x + 4, -y + 4),
+                  tuple(c // 2 for c in WHITE), 16) for x, y in PATH),
+        *arrow_checks('frame', -300, -100, (-1, 0), MAGENTA),
+        Line('route', ROUTE[0], ROUTE[1], CYAN), Line('route', ROUTE[1], ROUTE[2], CYAN),
+        # A triangle that points down, where the route does.
+        Spot(-100, 180, RED), Spot(-108, 174, RED), Spot(-92, 174, RED),
+        Spot(-113, 190, BACKGROUND), Spot(-87, 190, BACKGROUND),
+        *(Spot(x, -y, YELLOW) for x, y in DRAWN),
+        *(Line('drawing', *ends, YELLOW, 2)
+          for ends in zip(DRAWN, DRAWN[1:] + DRAWN[:1]))])
+
+
+def surface_scene(directory):
+    """Return the scene with the displays that fill a part of the map."""
+    image = os.path.join(directory, 'robot.png')
+    quadrant_picture(128).save(image)
+    return Scene(f"""
+  - type: mapviz_plugins/occupancy_grid
+    name: grid
+    config:
+      visible: true
+      topic: /render_test/occupancy_grid
+      alpha: 1
+      scheme: map
+  - type: mapviz_plugins/laserscan
+    name: scan
+    config:
+      visible: true
+      topic: /render_test/scan
+      size: 20
+      buffer_size: 1
+      color_transformer: Range
+      min_color: {hexadecimal(RED)}
+      max_color: {hexadecimal(BLUE)}
+      value_min: 60
+      value_max: 100
+      alpha: 1
+      use_rainbow: false
+  - type: mapviz_plugins/robot_image
+    name: robot image
+    config:
+      visible: true
+      frame: robot
+      offset_x: 0
+      offset_y: 95
+      image: {image}
+      width: 90
+      height: 90
+      ratio: custom
+  - type: mapviz_plugins/textured_marker
+    name: textured marker
+    config:
+      visible: true
+      topic: /render_test/textured_marker
+      alpha: 1
+  - type: mapviz_plugins/robot_model
+    name: robot model
+    config:
+      visible: true
+      source_type: 1
+      file_path: {write_robot(directory)}
+      alpha: 1
+""", [
+        # Three cells wide and two high.  Unknown cells are partly transparent.
+        Spot(-380, -140, WHITE), Spot(-340, -140, (0, 0, 0)), Spot(-300, -140, GRAY),
+        Spot(-380, -180, (0, 0, 0)), Spot(-340, -180, blend((112, 137, 134), 160 / 255)),
+        Spot(-300, -180, WHITE),
+        Spot(-420, -160, BACKGROUND), Spot(-260, -160, BACKGROUND),
+        # Ahead of, to the left of and to the right of TURNED, and nothing behind.
+        Spot(40, -30, RED), Spot(-40, 30, (120, 20, 120)), Spot(140, 30, BLUE),
+        Spot(40, 110, BACKGROUND), Spot(40, 30, BACKGROUND),
+        # The robot faces up, so this is to the left of it.
+        *moved(quadrant_checks(45), 205, -150, 1),
+        *moved(quadrant_checks(60), 300, 150, 2),
+        Spot(300, -120, RED), Spot(300, -190, YELLOW), Spot(300, -165, RED),
+        Spot(255, -150, BACKGROUND), Spot(345, -150, BACKGROUND)])
+
+
+def overlay_scene():
+    """Return the scene with the displays that stay in place on the screen."""
+    top_left, top_right, bottom_left, bottom_right = (-1, -1), (1, -1), (-1, 1), (1, 1)
+    attitude = [
+        Spot(-50, -30, SKY), Spot(50, 30, GROUND), Spot(-92, 92, (0, 0, 0)),
+        Strokes('level', (-90, -5, -25, 5), WHITE, 60)]
+    # What mapviz gives the lowest disparity, the highest, and those between.
+    disparity = [
+        Spot(-40, -30, (150, 150, 150)), Spot(40, -30, (0, 4, 255)),
+        Spot(-40, 30, (2, 255, 0)), Spot(40, 30, (255, 0, 0)), Spot(-90, 0, BACKGROUND)]
+    return Scene(f"""
+  - type: mapviz_plugins/attitude_indicator
+    name: attitude
+    config:
+      visible: true
+      topic: /render_test/imu
+      x: 20
+      y: 20
+      width: 200
+      height: 200
+  - type: mapviz_plugins/disparity
+    name: disparity
+    config:
+      visible: true
+      topic: /render_test/disparity
+      anchor: bottom right
+      units: pixels
+      offset_x: 20
+      offset_y: 20
+      width: 160
+      height: 120
+  - type: mapviz_plugins/string
+    name: string
+    config:
+      visible: true
+      topic: /render_test/string
+      color: {hexadecimal(CYAN)}
+      anchor: top right
+      units: pixels
+      offset_x: 20
+      offset_y: 20
+  - type: mapviz_plugins/float
+    name: float
+    config:
+      visible: true
+      topic: /render_test/float
+      color: {hexadecimal(ORANGE)}
+      postfix_text: " m/s"
+      anchor: bottom left
+      units: pixels
+      offset_x: 20
+      offset_y: 20
+""", [
+        *(InCorner(top_left, (240, 240), check) for check in attitude),
+        *(InCorner(bottom_right, (200, 160), check) for check in disparity),
+        InCorner(top_right, (80, 60), Strokes('string', (-20, -12, 20, 10), CYAN, 30)),
+        InCorner(bottom_left, (80, 60), Strokes('float', (-20, -10, 20, 12), ORANGE, 30))])
+
+
+def measuring_scene():
+    """Return the scene in which a distance is measured with two clicks."""
+    clicks = [(-200, -60), (60, -60)]
+    color = blend(MAGENTA, 0.6)
+    return MouseScene(f"""
+  - type: mapviz_plugins/measuring
+    name: measuring
+    config:
+      visible: true
+      main_color: {hexadecimal(MAGENTA)}
+      bkgnd_color: {hexadecimal(WHITE)}
+      show_bkgnd_color: true
+      show_measurements: true
+      font_size: 12
+      alpha: 1
+""", [
+        Strokes('line', (-190, -64, -75, -56), color, 70),
+        # Its label covers a quarter of the second one.
+        *(Strokes('end', (x - 4, y - 4, x + 4, y + 4), color, 30) for x, y in clicks),
+        # The length is below the middle of the line, and the total at its end.
+        Strokes("length's box", (-68, -58, 12, -44), WHITE, 300),
+        Strokes('length', (-68, -58, 12, -44), MAGENTA, 50),
+        Strokes("total's box", (64, -58, 144, -44), WHITE, 300),
+        Strokes('total', (64, -58, 144, -44), MAGENTA, 50),
+        Spot(-130, -40, BACKGROUND), Spot(-130, -80, BACKGROUND)],
+        [[kind, *place] for place in clicks for kind in ('press', 'release')])
+
+
+def move_base_scene():
+    """Return the scene in which a pose is being dragged to the lower right."""
+    x, y = -60, -40
+    along = math.sqrt(0.5)
+
+    def spot(forward, right, color):
+        """Return a check for a place on the arrow, or next to it."""
+        return Spot(x + (forward - right) * along, y + (forward + right) * along, color)
+
+    # The same as Qt::green.
+    green = (0, 255, 0)
+    return MouseScene("""
+  - type: mapviz_plugins/move_base
+    name: move base
+    config:
+      visible: true
+""", [
+        spot(10, 0, green), spot(50, 0, green), spot(90, 0, green),
+        spot(69, 13, green), spot(69, -13, green),
+        spot(30, 20, BACKGROUND), spot(30, -20, BACKGROUND), spot(-10, 0, BACKGROUND)],
+        [['push', 'pushButtonInitialPose'], ['press', x, y], ['move', x + 50, y + 50]],
+        needs='move_base_plugin.xml')
 
 
 def make_scenes(directory):
@@ -504,6 +1013,13 @@ def make_scenes(directory):
       width: 400
       height: 400
 """, quadrant_checks(200) + [Spot(-230, 0, BACKGROUND), Spot(0, 230, BACKGROUND)])
+
+    scenes['markers'] = marker_scene()
+    scenes['tracks'] = track_scene()
+    scenes['surfaces'] = surface_scene(directory)
+    scenes['overlays'] = overlay_scene()
+    scenes['measuring'] = measuring_scene()
+    scenes['move_base'] = move_base_scene()
 
     half_width = 260
     geo = write_tile_set(os.path.join(directory, 'tile_set'), half_width)
@@ -719,10 +1235,184 @@ focus-animation=none
         yield screenshot
 
 
+def set_pose(position, orientation, x, y, degrees):
+    """Set a place, and a direction to the left of east."""
+    position.x, position.y = float(x), float(y)
+    orientation.z = math.sin(math.radians(degrees) / 2)
+    orientation.w = math.cos(math.radians(degrees) / 2)
+
+
+def set_turned_pose(pose, x, y, degrees=0):
+    """Set a pose in TURNED to a place on the map and a direction there."""
+    set_pose(pose.position, pose.orientation, *in_turned(x, y), degrees - 90)
+
+
+def make_transforms():
+    """Return where the frames that the scenes use are on the map."""
+    import geometry_msgs.msg
+
+    transforms = []
+    for frame, *place in (
+            ('origin', 0, 0, 0), ('turned', *TURNED, 90), ('arrow', -300, -100, 180),
+            ('robot', 300, 150, 90)):
+        transform = geometry_msgs.msg.TransformStamped()
+        transform.header.frame_id = 'map'
+        transform.child_frame_id = frame
+        set_pose(transform.transform.translation, transform.transform.rotation, *place)
+        transforms.append(transform)
+    return transforms
+
+
+def make_marker_types():
+    """Return the markers in the `markers` scene."""
+    from geometry_msgs.msg import Point
+    from std_msgs.msg import ColorRGBA
+    from visualization_msgs.msg import Marker, MarkerArray
+
+    markers = MarkerArray()
+
+    def rgba(color):
+        red, green, blue = (c / 255 for c in color)
+        return ColorRGBA(r=red, g=green, b=blue, a=1.0)
+
+    def add(kind, place, scale, color, points=(), colors=()):
+        """Add a marker; its points are to the right of and up from its place."""
+        marker = Marker(type=kind, id=len(markers.markers), ns='render_test', color=rgba(color))
+        marker.header.frame_id = 'turned'
+        set_turned_pose(marker.pose, *place)
+        marker.scale.x, marker.scale.y, marker.scale.z = (float(size) for size in scale)
+        marker.points = [Point(x=float(x), y=float(y)) for x, y in points]
+        marker.colors = [rgba(c) for c in colors]
+        markers.markers.append(marker)
+
+    add(Marker.ARROW, (-400, 240, -90), (100, 10, 10), RED)
+    add(Marker.ARROW, (-300, 200), (10, 80, 0), GREEN, [(0, 0), (100, 0)])
+    add(Marker.LINE_STRIP, (-130, 240), (10, 0, 0), BLUE, [(0, 0), (0, -80), (80, -80)])
+    add(Marker.LINE_LIST, (0, 240), (10, 0, 0), YELLOW, [(0, 0), (0, -80), (60, 0), (60, -80)])
+    add(Marker.POINTS, (150, 240), (20, 20, 0), WHITE, [(0, 0), (0, -80)], [ORANGE, CYAN])
+    add(Marker.TRIANGLE_LIST, (220, 160), (1, 1, 1), WHITE, [(0, 0), (80, 0), (0, 80)])
+    add(Marker.CYLINDER, (-350, -150), (80, 80, 1), RED)
+    add(Marker.SPHERE, (-200, -150, 90), (100, 40, 1), GREEN)
+    add(Marker.SPHERE_LIST, (-50, -110), (40, 40, 40), BLUE, [(0, 0), (0, -80)])
+    add(Marker.CUBE_LIST, (60, -110), (60, 20, 1), YELLOW, [(0, 0), (0, -80)])
+    return markers
+
+
+def make_tracks():
+    """Return the topics in the `tracks` scene with their messages."""
+    import geometry_msgs.msg
+    import gps_msgs.msg
+    import marti_nav_msgs.msg
+    import nav_msgs.msg
+    import sensor_msgs.msg
+
+    def there_and_back(places):
+        """Return the places in an order that can be repeated along the same lines."""
+        return [*places, places[1]]
+
+    odometry = []
+    for place in there_and_back(ODOMETRY):
+        message = nav_msgs.msg.Odometry()
+        message.header.frame_id = 'turned'
+        # Shown next to it.
+        message.header.stamp.sec = 1234
+        set_turned_pose(message.pose.pose, *place)
+        # Three standard deviations are drawn: 60 meters in x and 30 in y.
+        message.pose.covariance[0] = 10.0**2
+        message.pose.covariance[7] = 20.0**2
+        odometry.append(message)
+
+    pose = geometry_msgs.msg.PoseStamped()
+    pose.header.frame_id = 'turned'
+    set_turned_pose(pose.pose, -200, 100, 180)
+
+    latitude, longitude = meters_to_latlon(-100, 100)
+    gps = gps_msgs.msg.GPSFix(latitude=latitude, longitude=longitude, track=90.0)
+
+    navsat = []
+    for place in there_and_back(NAVSAT):
+        latitude, longitude = meters_to_latlon(*place)
+        navsat.append(sensor_msgs.msg.NavSatFix(latitude=latitude, longitude=longitude))
+
+    path = nav_msgs.msg.Path()
+    path.header.frame_id = 'turned'
+    for place in PATH:
+        point = geometry_msgs.msg.PoseStamped()
+        set_turned_pose(point.pose, *place)
+        path.poses.append(point)
+
+    route = marti_nav_msgs.msg.Route()
+    route.header.frame_id = 'turned'
+    for number, place in enumerate(ROUTE):
+        point = marti_nav_msgs.msg.RoutePoint(id=str(number))
+        set_turned_pose(point.pose, *place)
+        route.route_points.append(point)
+    # Where the route is straight: it turns gradually between points.
+    position = marti_nav_msgs.msg.RoutePosition(id='2', distance=20.0)
+
+    return {
+        'odometry': odometry, 'pose': [pose], 'gps': [gps], 'navsat': navsat, 'path': [path],
+        'route': [route], 'route_position': [position]}
+
+
+def make_surfaces():
+    """Return the topics in the `surfaces` scene with their messages."""
+    import marti_visualization_msgs.msg
+    import nav_msgs.msg
+    import sensor_msgs.msg
+
+    grid = nav_msgs.msg.OccupancyGrid()
+    grid.header.frame_id = 'turned'
+    grid.info.width, grid.info.height, grid.info.resolution = 3, 2, 40.0
+    set_turned_pose(grid.info.origin, -400, 120)
+    # From the lower left.
+    grid.data = [0, 100, 50, 100, -1, 0]
+
+    scan = sensor_msgs.msg.LaserScan(
+        angle_increment=math.pi / 2, angle_max=math.pi * 3 / 2, range_max=200.0,
+        ranges=[60.0, 80.0, math.inf, 100.0])
+    scan.header.frame_id = 'turned'
+
+    size = 128
+    red, green, blue = quadrant_picture(size).split()
+    marker = marti_visualization_msgs.msg.TexturedMarker(resolution=120 / size, alpha=1.0)
+    marker.header.frame_id = 'turned'
+    marker.image = sensor_msgs.msg.Image(
+        height=size, width=size, encoding='bgr8', step=3 * size,
+        data=Image.merge('RGB', (blue, green, red)).tobytes())
+    set_turned_pose(marker.pose, 300, -150, 180)
+
+    return {'occupancy_grid': [grid], 'scan': [scan], 'textured_marker': [marker]}
+
+
+def make_overlays():
+    """Return the topics in the `overlays` scene with their messages."""
+    import sensor_msgs.msg
+    import std_msgs.msg
+    import stereo_msgs.msg
+
+    imu = sensor_msgs.msg.Imu()
+    roll = math.radians(60)
+    imu.orientation.x, imu.orientation.w = math.sin(roll / 2), math.cos(roll / 2)
+
+    width, height = 80, 60
+    rows = [[0.0, 85.0], [170.0, 255.0]]
+    values = [rows[row * 2 // height][column * 2 // width]
+              for row in range(height) for column in range(width)]
+    disparity = stereo_msgs.msg.DisparityImage(min_disparity=0.0, max_disparity=255.0)
+    disparity.image = sensor_msgs.msg.Image(
+        height=height, width=width, encoding='32FC1', step=4 * width,
+        data=struct.pack(f'<{len(values)}f', *values))
+
+    return {
+        'imu': [imu], 'disparity': [disparity],
+        'string': [std_msgs.msg.String(data='Mapviz MMMMMM')],
+        'float': [std_msgs.msg.Float32(data=12.5)]}
+
+
 @contextlib.contextmanager
 def ros_publishers(log):
     """Publish where the map is, and the messages that the scenes show."""
-    import geometry_msgs.msg
     import rclpy
     from rclpy.executors import ExternalShutdownException
     import sensor_msgs.msg
@@ -731,12 +1421,15 @@ def ros_publishers(log):
 
     rclpy.init()
     node = rclpy.create_node('render_test')
-    transform = geometry_msgs.msg.TransformStamped()
-    transform.header.frame_id = 'map'
-    transform.child_frame_id = 'origin'
-    transform.transform.rotation.w = 1.0
     broadcaster = tf2_ros.StaticTransformBroadcaster(node)
-    broadcaster.sendTransform(transform)
+    broadcaster.sendTransform(make_transforms())
+
+    topics = {
+        'marker_types': [make_marker_types()], **make_tracks(), **make_surfaces(),
+        **make_overlays()}
+    publishers = [
+        (node.create_publisher(type(messages[0]), f'/render_test/{name}', 10), messages)
+        for name, messages in topics.items()]
 
     marker_type = visualization_msgs.msg.Marker
     markers = visualization_msgs.msg.MarkerArray()
@@ -789,6 +1482,9 @@ def ros_publishers(log):
         publisher.publish(markers)
         cloud_publisher.publish(cloud)
         image_publisher.publish(image)
+        for topic_publisher, messages in publishers:
+            for message in messages:
+                topic_publisher.publish(message)
 
     node.create_timer(0.5, publish)
 
@@ -845,7 +1541,11 @@ def main():
     parser.add_argument('scenes', nargs='*', help='the scenes to check (default: all)')
     parser.add_argument('--platform', choices=('x11', 'wayland'), default='x11')
     parser.add_argument('--output', help='where to keep the screenshots and logs')
+    # Runs rqt for a MouseScene.
+    parser.add_argument('--mouse', type=json.loads, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.mouse:
+        return run_rqt_with_mouse(args.mouse)
 
     with tempfile.TemporaryDirectory(prefix='mapviz_render_test_') as scratch:
         output = os.path.abspath(args.output or scratch)
@@ -872,6 +1572,10 @@ def main():
             with ros_publishers(log):
                 for name, scene in scenes.items():
                     if args.scenes and name not in args.scenes and name != 'empty':
+                        continue
+                    reason = scene.reason_to_skip()
+                    if reason:
+                        print(f'skip {name}: {reason}', flush=True)
                         continue
                     start = time.monotonic()
                     # A new display each time, because weston 13 sometimes
