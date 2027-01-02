@@ -264,14 +264,17 @@ public:
   {
     MAPVIZ_ASSERT_GUI_THREAD();
     if (visible_ && initialized_) {
-      meas_transform_.start();
-      Transform();
-      meas_transform_.stop();
-      transformed_for_paint_ = true;
+      ReportExceptions(
+        "drawing", [&]() {
+          meas_transform_.start();
+          Transform();
+          meas_transform_.stop();
+          transformed_for_paint_ = true;
 
-      meas_draw_.start();
-      Draw(x, y, scale);
-      meas_draw_.stop();
+          meas_draw_.start();
+          Draw(x, y, scale);
+          meas_draw_.stop();
+        });
     }
   }
 
@@ -279,18 +282,21 @@ public:
   {
     MAPVIZ_ASSERT_GUI_THREAD();
     if (visible_ && initialized_) {
-      // The canvas paints right after drawing, so the transform DrawPlugin()
-      // just made is still current.
-      if (!transformed_for_paint_) {
-        meas_transform_.start();
-        Transform();
-        meas_transform_.stop();
-      }
-      transformed_for_paint_ = false;
+      ReportExceptions(
+        "painting", [&]() {
+          // The canvas paints right after drawing, so the transform DrawPlugin()
+          // just made is still current.
+          if (!transformed_for_paint_) {
+            meas_transform_.start();
+            Transform();
+            meas_transform_.stop();
+          }
+          transformed_for_paint_ = false;
 
-      meas_paint_.start();
-      Paint(painter, x, y, scale);
-      meas_paint_.stop();
+          meas_paint_.start();
+          Paint(painter, x, y, scale);
+          meas_paint_.stop();
+        });
     }
   }
 
@@ -300,9 +306,12 @@ public:
     if (frame_id != target_frame_) {
       target_frame_ = frame_id;
 
-      meas_transform_.start();
-      Transform();
-      meas_transform_.stop();
+      ReportExceptions(
+        "changing the target frame", [&]() {
+          meas_transform_.start();
+          Transform();
+          meas_transform_.stop();
+        });
 
       Q_EMIT TargetFrameChanged(target_frame_);
     }
@@ -573,7 +582,9 @@ protected:
           // means Qt discards the event if the plugin is destroyed, and
           // because teardown runs on the GUI thread there is no race.
           QMetaObject::invokeMethod(
-            this, [cb, msg]() {cb(msg);}, Qt::QueuedConnection);
+            this, [this, cb, msg]() {
+              ReportExceptions("handling a message", [&]() {cb(msg);});
+            }, Qt::QueuedConnection);
         });
     } catch (const rclcpp::exceptions::NameValidationError & e) {
       out_sub.reset();
@@ -617,7 +628,9 @@ protected:
           // message; the decoded result is handed to the GUI thread.
           auto decoded = std::make_shared<DecodedT>(decode(msg));
           QMetaObject::invokeMethod(
-            this, [cb, decoded]() {cb(decoded);}, Qt::QueuedConnection);
+            this, [this, cb, decoded]() {
+              ReportExceptions("handling a message", [&]() {cb(decoded);});
+            }, Qt::QueuedConnection);
         });
     } catch (const rclcpp::exceptions::NameValidationError & e) {
       out_sub.reset();
@@ -657,6 +670,26 @@ protected:
   void ReportInvalidName(const rclcpp::exceptions::NameValidationError & e)
   {
     PrintError("Invalid " + e.name_type + " \"" + e.name + "\": " + e.error_msg);
+  }
+
+  /**
+   * Runs @p action, and shows what it throws with PrintError() as an error
+   * while @p doing, such as "drawing".
+   *
+   * An exception that leaves a slot or an event handler ends the program when
+   * mapviz runs in rqt.  On its own, mapviz catches it in
+   * MapvizApplication::notify(), but rqt has its own application object.  The
+   * framework runs a plugin's message handlers and its Draw(), Paint() and
+   * Transform() through this.  Use it for other slots that could throw.
+   */
+  template<typename ActionT>
+  void ReportExceptions(const std::string & doing, const ActionT & action)
+  {
+    try {
+      action();
+    } catch (const std::exception & e) {
+      PrintError("Error while " + doing + ": " + e.what());
+    }
   }
 
   /// The mapviz node's logger.  Safe to call from any thread.

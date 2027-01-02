@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -40,7 +41,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <builtin_interfaces/msg/time.hpp>
@@ -98,6 +101,33 @@ public:
 
 protected:
   void Transform() override {transforms++;}
+};
+
+/// Throws from everything mapviz calls for a message or a frame, and keeps the
+/// errors it shows.
+class ThrowingPlugin : public TestPlugin
+{
+public:
+  ThrowingPlugin() {initialized_ = true;}
+
+  void PrintError(const std::string & message) override {errors.push_back(message);}
+  bool SupportsPainting() override {return true;}
+
+  bool transform_throws = false;
+  std::vector<std::string> errors;
+
+protected:
+  void Transform() override
+  {
+    if (transform_throws) {
+      throw std::runtime_error("no transform");
+    }
+  }
+  void Draw(double, double, double) override {throw std::runtime_error("no drawing");}
+  void Paint(QPainter *, double, double, double) override
+  {
+    throw std::runtime_error("no painting");
+  }
 };
 
 /// Draws and paints @p plugin as the map canvas does each frame.
@@ -509,6 +539,55 @@ TEST(Subscribe, AppliesEveryQosField)
   ExpectSameQos(requested, sub->get_actual_qos().get_rmw_qos_profile());
 }
 
+TEST(Subscribe, ReportsWhatAMessageHandlerThrows)
+{
+  // In rqt, nothing else catches it, so it ended rqt (#1368).
+  using std_msgs::msg::String;
+  ThrowingPlugin plugin;
+  plugin.SetNode(*g_node);
+  int handled = 0;
+  int handled_decoded = 0;
+  rclcpp::Subscription<String>::SharedPtr sub;
+  rclcpp::Subscription<String>::SharedPtr decoded_sub;
+  rmw_qos_profile_t qos = rmw_qos_profile_default;
+  qos.durability = RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
+  plugin.Subscribe<String>(
+    "/test_mapviz_plugin/throw", qos, sub,
+    [&handled](String::ConstSharedPtr msg) {
+      handled++;
+      throw std::runtime_error("bad " + msg->data);
+    });
+  plugin.Subscribe<String, std::string>(
+    "/test_mapviz_plugin/throw", qos, decoded_sub,
+    +[](const String::ConstSharedPtr & msg) {return "decoded " + msg->data;},
+    [&handled_decoded](std::shared_ptr<std::string> text) {
+      handled_decoded++;
+      throw std::runtime_error("bad " + *text);
+    });
+
+  const auto publisher = g_node->create_publisher<String>(
+    "/test_mapviz_plugin/throw", rclcpp::QoS(5).transient_local());
+  String message;
+  message.data = "message";
+  publisher->publish(message);
+  publisher->publish(message);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(g_node);
+  for (int i = 0; i < 1000 && (handled < 2 || handled_decoded < 2); i++) {
+    executor.spin_some();
+    ASSERT_NO_THROW(QCoreApplication::processEvents());
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  // The messages after one that throws are handled too.
+  EXPECT_EQ(2, handled);
+  EXPECT_EQ(2, handled_decoded);
+  const std::string error = "Error while handling a message: bad ";
+  EXPECT_EQ(2, std::count(plugin.errors.begin(), plugin.errors.end(), error + "message"));
+  EXPECT_EQ(
+    2, std::count(plugin.errors.begin(), plugin.errors.end(), error + "decoded message"));
+}
+
 TEST(TrimString, RemovesLeadingAndTrailingWhitespace)
 {
   TestPlugin plugin;
@@ -566,6 +645,27 @@ TEST(DrawAndPaint, PaintingAloneStillTransforms)
   plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
   plugin.PaintPlugin(&painter, 0.0, 0.0, 1.0);
   EXPECT_EQ(2, plugin.transforms);
+}
+
+TEST(DrawAndPaint, ReportsWhatADisplayThrows)
+{
+  // It ended rqt, and on its own mapviz didn't draw the other displays (#1368).
+  ThrowingPlugin plugin;
+  ASSERT_NO_THROW(Frame(plugin));
+  EXPECT_EQ(
+    (std::vector<std::string>{
+    "Error while drawing: no drawing", "Error while painting: no painting"}),
+    plugin.errors);
+
+  plugin.errors.clear();
+  plugin.transform_throws = true;
+  ASSERT_NO_THROW(plugin.SetTargetFrame("map"));
+  ASSERT_NO_THROW(Frame(plugin));
+  EXPECT_EQ(
+    (std::vector<std::string>{
+    "Error while changing the target frame: no transform",
+    "Error while drawing: no transform", "Error while painting: no transform"}),
+    plugin.errors);
 }
 
 /// Exposes the protected MessageTime() helper.
