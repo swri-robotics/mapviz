@@ -388,6 +388,9 @@ void MapCanvas::mousePressEvent(QMouseEvent * e)
   mouse_x_ = mouse_position.x();
   mouse_y_ = mouse_position.y();
   mouse_previous_y_ = mouse_y_;
+  // This can be a second button, pressed during a drag.
+  offset_x_ += drag_x_;
+  offset_y_ += drag_y_;
   drag_x_ = 0;
   drag_y_ = 0;
   mouse_pressed_ = true;
@@ -428,7 +431,7 @@ void MapCanvas::mouseMoveEvent(QMouseEvent * e)
   const QPointF mouse_position = MouseEventPosition(e);
 
   if (mouse_pressed_ && canvas_able_to_move_) {
-    int diff;
+    double diff;
     switch (mouse_button_) {
       case Qt::LeftButton:
       case Qt::MiddleButton:

@@ -28,16 +28,21 @@
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QObject>
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <QPointF>
+#include <QString>
 #include <QSurfaceFormat>
 #include <QWheelEvent>
 #include <Qt>
+#include <QtGlobal>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <initializer_list>
@@ -106,6 +111,32 @@ public:
     return shown;
   }
 
+  /// Sends a mouse event at a place in pixels, right and up from the center.
+  void Mouse(
+    QEvent::Type type, double right, double up, Qt::MouseButton button, Qt::MouseButtons held)
+  {
+    const QPointF position(width() / 2.0 + right, height() / 2.0 - up);
+    QMouseEvent event(type, position, position, button, held, Qt::NoModifier);
+    QCoreApplication::sendEvent(this, &event);
+  }
+
+  void Press(Qt::MouseButton button, double right, double up)
+  {
+    held_ |= button;
+    Mouse(QEvent::MouseButtonPress, right, up, button, held_);
+  }
+
+  void Move(double right, double up)
+  {
+    Mouse(QEvent::MouseMove, right, up, Qt::NoButton, held_);
+  }
+
+  void Release(Qt::MouseButton button, double right, double up)
+  {
+    held_ &= ~Qt::MouseButtons(button);
+    Mouse(QEvent::MouseButtonRelease, right, up, button, held_);
+  }
+
   /// Scrolls by @p angle, in eighths of a degree.  One notch of an ordinary
   /// mouse wheel is 120.
   void Scroll(int angle)
@@ -116,6 +147,9 @@ public:
       Qt::NoScrollPhase, false);
     wheelEvent(&event);
   }
+
+private:
+  Qt::MouseButtons held_ = Qt::NoButton;
 };
 
 /// A display that doesn't keep the canvas itself.
@@ -131,12 +165,20 @@ public:
   }
   void Shutdown() override {}
   void ReleaseGl() override {++releases;}
+  bool event(QEvent * event) override
+  {
+    if (event->type() == QEvent::KeyPress) {
+      keys += static_cast<QKeyEvent *>(event)->text().toStdString();
+    }
+    return MapvizPlugin::event(event);
+  }
   void PrintError(const std::string &) override {}
   void PrintInfo(const std::string &) override {}
   void PrintWarning(const std::string &) override {}
 
   QOpenGLWidget * canvas_when_initialized = nullptr;
   int releases = 0;
+  std::string keys;
 
 protected:
   void Draw(double, double, double) override {}
@@ -229,6 +271,152 @@ TEST(MapCanvas, ZoomsAsFarInSmallScrollStepsAsInOne)
       EXPECT_NEAR(notch.ViewScale(), smooth.ViewScale(), 1e-4f * original);
     }
   }
+}
+
+TEST(MapCanvas, StaysWithinTheScaleLimits)
+{
+  TestCanvas canvas;
+  canvas.SetMinViewScale(0.5f);
+  canvas.SetMaxViewScale(4.0f);
+  canvas.Scroll(120 * 100);
+  EXPECT_FLOAT_EQ(0.5f, canvas.ViewScale());
+  canvas.Scroll(-120 * 100);
+  EXPECT_FLOAT_EQ(4.0f, canvas.ViewScale());
+
+  // A new limit applies right away, and one past the other is ignored.
+  canvas.SetMaxViewScale(2.0f);
+  EXPECT_FLOAT_EQ(2.0f, canvas.ViewScale());
+  canvas.SetMinViewScale(3.0f);
+  EXPECT_FLOAT_EQ(0.5f, canvas.MinViewScale());
+}
+
+TEST(MapCanvas, MovesTheMapWithTheMouse)
+{
+  for (const Qt::MouseButton button : {Qt::LeftButton, Qt::MiddleButton}) {
+    SCOPED_TRACE(button);
+    TestCanvas canvas;
+    canvas.resize(200, 100);
+    canvas.SetViewScale(2.0f);
+    canvas.Press(button, 10, 10);
+    canvas.Move(20, 5);
+    canvas.Move(40, -5);
+    canvas.Release(button, 40, -5);
+    // 30 pixels right and 15 down, at 2 m per pixel.
+    EXPECT_FLOAT_EQ(60.0f, canvas.OffsetX());
+    EXPECT_FLOAT_EQ(-30.0f, canvas.OffsetY());
+    // What was under the mouse still is.
+    EXPECT_EQ(QPointF(20, 20), canvas.HoverAt(40, -5));
+
+    // It doesn't follow the mouse afterward, and the next drag adds to it.
+    canvas.Move(0, 0);
+    canvas.Press(button, 0, 0);
+    canvas.Move(-10, 0);
+    canvas.Release(button, -10, 0);
+    EXPECT_FLOAT_EQ(40.0f, canvas.OffsetX());
+    EXPECT_FLOAT_EQ(-30.0f, canvas.OffsetY());
+    EXPECT_FLOAT_EQ(2.0f, canvas.ViewScale());
+  }
+}
+
+TEST(MapCanvas, KeepsTheMapInPlaceWhileADisplayUsesTheMouse)
+{
+  TestCanvas canvas;
+  canvas.resize(200, 100);
+  canvas.setCanvasAbleToMove(false);
+  for (const Qt::MouseButton button : {Qt::LeftButton, Qt::RightButton}) {
+    canvas.Press(button, 0, 0);
+    canvas.Move(30, 20);
+    canvas.Release(button, 30, 20);
+  }
+  EXPECT_FLOAT_EQ(0.0f, canvas.OffsetX());
+  EXPECT_FLOAT_EQ(0.0f, canvas.OffsetY());
+  EXPECT_FLOAT_EQ(1.0f, canvas.ViewScale());
+}
+
+TEST(MapCanvas, KeepsADragWhenAnotherButtonIsPressed)
+{
+  // The map jumped back to where the drag began.
+  TestCanvas canvas;
+  canvas.resize(200, 100);
+  canvas.Press(Qt::LeftButton, 0, 0);
+  canvas.Move(30, 20);
+  canvas.Press(Qt::RightButton, 30, 20);
+  canvas.Release(Qt::RightButton, 30, 20);
+  canvas.Release(Qt::LeftButton, 30, 20);
+  EXPECT_FLOAT_EQ(30.0f, canvas.OffsetX());
+  EXPECT_FLOAT_EQ(20.0f, canvas.OffsetY());
+}
+
+TEST(MapCanvas, ZoomsWithTheRightButton)
+{
+  // Dragging up zooms in, and down zooms out.
+  for (const int direction : {1, -1}) {
+    SCOPED_TRACE(direction);
+    TestCanvas canvas;
+    canvas.resize(200, 100);
+    canvas.Press(Qt::RightButton, 0, 0);
+    canvas.Move(0, direction * 10);
+    canvas.Move(0, direction * 20);
+    canvas.Release(Qt::RightButton, 0, direction * 20);
+    EXPECT_NEAR(std::pow(1.1, -2 * direction), canvas.ViewScale(), 1e-4);
+    EXPECT_FLOAT_EQ(0.0f, canvas.OffsetX());
+    EXPECT_FLOAT_EQ(0.0f, canvas.OffsetY());
+
+#if QT_VERSION >= 0x060000
+    // With display scaling, the mouse moves by fractions of a pixel.  Those
+    // were rounded, so dragging up slowly didn't zoom at all.
+    TestCanvas smooth;
+    smooth.resize(200, 100);
+    smooth.Press(Qt::RightButton, 0, 0);
+    for (int step = 1; step <= 40; step++) {
+      smooth.Move(0, direction * step / 2.0);
+    }
+    EXPECT_NEAR(canvas.ViewScale(), smooth.ViewScale(), 1e-4);
+#endif
+  }
+}
+
+TEST(MapCanvas, GoesBackToTheStart)
+{
+  TestCanvas canvas;
+  canvas.resize(200, 100);
+  canvas.Press(Qt::LeftButton, 0, 0);
+  canvas.Move(30, 20);
+  canvas.Release(Qt::LeftButton, 30, 20);
+  canvas.Scroll(120);
+  canvas.ResetLocation();
+  EXPECT_FLOAT_EQ(0.0f, canvas.OffsetX());
+  EXPECT_FLOAT_EQ(0.0f, canvas.OffsetY());
+  EXPECT_FLOAT_EQ(1.0f, canvas.ViewScale());
+}
+
+TEST(MapCanvas, PassesKeysToEveryDisplay)
+{
+  TestCanvas canvas;
+  const auto first = std::make_shared<TestPlugin>();
+  const auto second = std::make_shared<TestPlugin>();
+  canvas.AddPlugin(first, 0);
+  canvas.AddPlugin(second, 1);
+  QKeyEvent press(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+  QCoreApplication::sendEvent(&canvas, &press);
+  EXPECT_EQ("a", first->keys);
+  EXPECT_EQ("a", second->keys);
+}
+
+TEST(MapCanvas, HidesTheMousePositionWhenTheMouseLeaves)
+{
+  TestCanvas canvas;
+  double shown_scale = -1.0;
+  QObject::connect(
+    &canvas, &mapviz::MapCanvas::Hover, [&shown_scale](double, double, double scale) {
+      shown_scale = scale;
+    });
+  canvas.Move(0, 0);
+  EXPECT_EQ(1.0, shown_scale);
+  QEvent leave(QEvent::Leave);
+  QCoreApplication::sendEvent(&canvas, &leave);
+  // Which is what mapviz hides it for.
+  EXPECT_EQ(0.0, shown_scale);
 }
 
 TEST(MapvizPlugin, GetsTheCanvasBeforeItIsInitialized)

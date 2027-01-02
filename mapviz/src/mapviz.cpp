@@ -305,6 +305,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
   ui_.statusbar->addPermanentWidget(spacer1_);
 
   screenshot_button_ = new QPushButton();
+  screenshot_button_->setObjectName("screenshotbutton");
   screenshot_button_->setIcon(Theme::Icon(ThemeIcon::Screenshot));
   screenshot_button_->setFlat(true);
   screenshot_button_->setToolTip("Capture screenshot of display canvas");
@@ -314,6 +315,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
   ui_.statusbar->addPermanentWidget(spacer2_);
 
   rec_button_ = new QPushButton();
+  rec_button_->setObjectName("recordbutton");
   rec_button_->setIcon(Theme::Icon(ThemeIcon::Record));
   rec_button_->setCheckable(true);
   rec_button_->setFlat(true);
@@ -321,6 +323,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
   ui_.statusbar->addPermanentWidget(rec_button_);
 
   stop_button_ = new QPushButton();
+  stop_button_->setObjectName("stopbutton");
   stop_button_->setIcon(Theme::Icon(ThemeIcon::Stop));
   stop_button_->setToolTip("Stop recording video of display canvas");
   stop_button_->setEnabled(false);
@@ -331,6 +334,7 @@ Mapviz::Mapviz(bool is_standalone, int argc, char ** argv, QWidget * parent, Qt:
   ui_.statusbar->addPermanentWidget(spacer3_);
 
   recenter_button_ = new QPushButton();
+  recenter_button_->setObjectName("recenterbutton");
   recenter_button_->setIcon(Theme::Icon(ThemeIcon::Recenter));
   recenter_button_->setToolTip("Reset the viewport to the default location and zoom level");
   recenter_button_->setFlat(true);
@@ -581,8 +585,11 @@ void Mapviz::Initialize()
       RCLCPP_ERROR(node_->get_logger(), "Error initializing tf_manager");
     }
 
-    loader_ = new pluginlib::ClassLoader<MapvizPlugin>(
+    // Every window shares one that is never deleted.  Deleting it would unload
+    // the displays' libraries, and Qt can still use what they registered.
+    static auto * const loader = new pluginlib::ClassLoader<MapvizPlugin>(
       "mapviz", "mapviz::MapvizPlugin");
+    loader_ = loader;
 
     std::vector<std::string> plugins = loader_->getDeclaredClasses();
     for (const auto & plugin : plugins) {
@@ -2262,6 +2269,7 @@ void Mapviz::SelectBackgroundColor(const QColor & color)
 void Mapviz::SetCaptureDirectory()
 {
   QFileDialog dialog(this, "Select Capture Directory");
+  dialog.setFileMode(QFileDialog::Directory);
   dialog.setOption(QFileDialog::ShowDirsOnly, true);
 
   dialog.exec();

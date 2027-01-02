@@ -203,14 +203,15 @@ protected:
 
   Qt::MouseButton mouse_button_;
   bool mouse_pressed_;
-  int mouse_x_;
-  int mouse_y_;
+  // In fractions of a pixel, which is how the mouse moves with display scaling.
+  double mouse_x_;
+  double mouse_y_;
   // Used when right-click dragging to zoom
-  int mouse_previous_y_;
+  double mouse_previous_y_;
 
   bool mouse_hovering_;
-  int mouse_hover_x_;
-  int mouse_hover_y_;
+  double mouse_hover_x_;
+  double mouse_hover_y_;
 
   // Offset based on previous mouse drags
   double offset_x_;

@@ -136,3 +136,26 @@ TEST(VideoWriter, KeepsRecordingWhenTheFrameSizeChanges)
 
   EXPECT_EQ(7, frames);
 }
+
+TEST(VideoWriter, CanRecordAfterAVideoThatCannotBeOpened)
+{
+  // The writer stops itself here, while it holds the lock that stop() takes.
+  const QImage frame = SplitFrame(64, 48);
+  mapviz::VideoWriter writer;
+  EXPECT_FALSE(writer.initializeWriter(::testing::TempDir() + "missing/video.avi", 64, 48));
+  EXPECT_FALSE(writer.isRecording());
+  // One that was already on its way is dropped.
+  writer.processFrame(frame);
+
+  const std::string path = ::testing::TempDir() + "test_video_writer_retry.avi";
+  ASSERT_TRUE(writer.initializeWriter(path, 64, 48));
+  EXPECT_TRUE(writer.isRecording());
+  writer.processFrame(frame);
+  writer.stop();
+  EXPECT_FALSE(writer.isRecording());
+
+  cv::VideoCapture video(path);
+  cv::Mat written;
+  EXPECT_TRUE(video.read(written));
+  std::remove(path.c_str());
+}

@@ -543,12 +543,58 @@ class MouseScene(RqtScene):
         return [sys.executable, os.path.abspath(__file__), '--mouse', json.dumps(self.actions)]
 
 
+class CaptureScene(MouseScene):
+    """A scene that mapviz takes screenshots and videos of, which have to be right too."""
+
+    # Over and over, because the first ones can be from before the map was loaded.
+    ACTIONS = [
+        ['push', 'recordbutton'], ['wait', 1], ['push', 'stopbutton'],
+        ['push', 'screenshotbutton'], ['repeat']]
+
+    def __init__(self, displays, checks, directory):
+        super().__init__(displays, checks, self.ACTIONS)
+        self.directory = directory
+        os.makedirs(directory)
+
+    def config(self):
+        """Return the mapviz config file."""
+        return f'capture_directory: {self.directory}\n{super().config()}'
+
+    def problems(self, screen, canvas_box):
+        """Return mapviz's box, unchanged, and a list of what is wrong."""
+        box, problems = super().problems(screen, canvas_box)
+        for what, extension, load in (
+                ('screenshot', 'png', Image.open), ('video', 'avi', last_video_frame)):
+            files = sorted(
+                glob.glob(os.path.join(self.directory, f'*.{extension}')), key=os.path.getmtime)
+            # The last one may not be finished.
+            if len(files) < 2:
+                problems.append(f'there is no {what}')
+                continue
+            with load(files[-2]) as image:
+                found = [check.problem(image.convert('RGB')) for check in self.checks]
+            problems += [f'in the {what}, {problem}' for problem in found if problem]
+        return box, problems
+
+
+def last_video_frame(path):
+    """Return the last picture in a video from mapviz, which is an AVI file of JPEGs."""
+    with open(path, 'rb') as file:
+        data = file.read()
+    # The index at the end has the name of each frame too, but no JPEG after it.
+    start = data.rfind(b'\xff\xd8\xff')
+    if start < 0:
+        raise RuntimeError(f'{path} has no frames')
+    return Image.open(io.BytesIO(data[start:]))
+
+
 def run_rqt_with_mouse(actions):
     """
     Run mapviz in rqt, and do what `actions` says once the map is there.
 
-    That is a list of `['push', button's name]` or of `['press', x, y]`, `['move', x, y]`
-    and `['release', x, y]`, right and down from the middle of the map.
+    That is a list of `['push', button's name]`, `['wait', seconds]` or of `['press', x, y]`,
+    `['move', x, y]` and `['release', x, y]`, right and down from the middle of the map.
+    `['repeat']` at the end starts over.
     """
     from python_qt_binding.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer
     from python_qt_binding.QtGui import QMouseEvent
@@ -592,6 +638,16 @@ def run_rqt_with_mouse(actions):
                         widget for widget in self.app.allWidgets()
                         if isinstance(widget, QPushButton) and widget.objectName() == where[0]
                     ).click()
+                    continue
+                if kind == 'wait':
+                    end = time.monotonic() + where[0]
+                    while time.monotonic() < end:
+                        QCoreApplication.processEvents()
+                        time.sleep(0.01)
+                    continue
+                if kind == 'repeat':
+                    self.unchanged = 0
+                    self.timer.start()
                     continue
                 place = QPointF(size[0] / 2 + where[0], size[1] / 2 + where[1])
                 event, button, buttons = events[kind]
@@ -1039,6 +1095,10 @@ def make_scenes(directory):
 
     # At half the size, because rqt's window can be small.
     scenes['rqt'] = RqtScene(multires_image, quadrant_checks(half_width / 2), 2)
+
+    scenes['capture'] = CaptureScene(
+        multires_image, scenes['rqt'].checks, os.path.join(directory, 'captures'))
+    scenes['capture'].view_scale = 2
 
     scenes['viewer'] = ViewerScene(geo)
 
