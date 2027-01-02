@@ -39,7 +39,6 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
-#include <QFileDialog>
 #include <QIODevice>
 #include <QImage>
 #include <QLineEdit>
@@ -202,7 +201,9 @@ void PickDisplay(QDialog & dialog, const QString & type)
 /// Picks a file or directory in a file dialog.
 void PickFile(QDialog & dialog, const QString & path)
 {
-  dynamic_cast<QFileDialog &>(dialog).selectFile(path);
+  // Not selectFile(), which does nothing once the field for the name has the
+  // keyboard focus: that can be before or after this.
+  dialog.findChild<QLineEdit *>("fileNameEdit")->setText(path);
   // Its accept(), which checks the file, is protected.
   QMetaObject::invokeMethod(&dialog, "accept");
 }
