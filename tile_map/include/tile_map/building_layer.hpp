@@ -74,7 +74,7 @@ class BuildingLayer : public QObject
 {
   Q_OBJECT
 
-  /// The unit test fixture shortens the time between tries.
+  /// The unit test fixture shortens the timeout and the time between tries.
   friend class BuildingLayerTest;
 
 public:
@@ -192,6 +192,9 @@ private:
   /// and after any other failure.
   qint64 busy_retry_ms_ = 60 * 1000;
   qint64 failed_retry_ms_ = 5 * 60 * 1000;
+  /// How long a request can go without receiving anything.  Overpass can take a
+  /// minute on a busy day.
+  int request_timeout_ms_ = 120 * 1000;
   uint64_t frame_ = 0;
   /// Incremented whenever the source or key changes, so replies to requests
   /// made before the change are ignored.

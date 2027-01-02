@@ -30,15 +30,12 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
-#include <QHostAddress>
 #include <QImage>
 #include <QIODevice>
 #include <QMap>
 #include <QMutexLocker>
 #include <QObject>
 #include <QString>
-#include <QTcpServer>
-#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <Qt>
 
@@ -57,6 +54,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <tile_map/image_cache.hpp>
+#include "test_server.hpp"  // NOLINT(build/include_subdir)
 
 namespace
 {
@@ -72,64 +70,11 @@ QByteArray Png()
   return png;
 }
 
-/// Serves a tile at /tile.png, redirects /old.png there, and never answers for
-/// anything in /stalled.
-class TileServer : public QObject
+/// A server with a tile at /tile.png, and nothing else.
+class TileServer : public TestServer
 {
 public:
-  TileServer()
-  {
-    EXPECT_TRUE(server_.listen(QHostAddress::LocalHost));
-    QObject::connect(&server_, &QTcpServer::newConnection, this, &TileServer::Accept);
-  }
-
-  QString Url(const QString & path) const
-  {
-    return QString("http://127.0.0.1:%1%2").arg(server_.serverPort()).arg(path);
-  }
-
-  /// Answers the next @p requests requests as an overloaded server does.
-  void FailNext(int requests) {failures_left_ = requests;}
-
-  /// How many requests it has received.
-  int Requests() const {return requests_;}
-
-private:
-  void Accept()
-  {
-    while (QTcpSocket * socket = server_.nextPendingConnection()) {
-      QObject::connect(
-        socket, &QTcpSocket::readyRead, this, [this, socket]() {
-          const QByteArray request = socket->readAll();
-          requests_++;
-          if (request.startsWith("GET /stalled/")) {
-            return;
-          }
-          QByteArray response;
-          if (failures_left_ > 0) {
-            failures_left_--;
-            response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
-            "Connection: close\r\n\r\n";
-          } else if (request.startsWith("GET /old.png ")) {
-            response = "HTTP/1.1 302 Found\r\nLocation: " + Url("/tile.png").toUtf8() +
-            "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-          } else if (request.startsWith("GET /tile.png ")) {
-            const QByteArray png = Png();
-            response = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
-            QByteArray::number(png.size()) + "\r\nConnection: close\r\n\r\n" + png;
-          } else {
-            response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-          }
-          socket->write(response);
-          socket->disconnectFromHost();
-        });
-      QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-    }
-  }
-
-  QTcpServer server_;
-  int failures_left_ = 0;
-  int requests_ = 0;
+  TileServer() {Serve("/tile.png", Png());}
 };
 
 std::mutex g_log_mutex;
@@ -144,20 +89,6 @@ void KeepLog(
   vsnprintf(message, sizeof(message), format, *args);
   std::lock_guard<std::mutex> lock(g_log_mutex);
   g_log.push_back(message);
-}
-
-/// Runs the event loop, which delivers network replies, until @p done or
-/// five seconds pass.
-bool WaitFor(const std::function<bool()> & done)
-{
-  for (int tries = 0; tries < 1000; tries++) {
-    if (done()) {
-      return true;
-    }
-    QCoreApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  return done();
 }
 }  // namespace
 
@@ -309,6 +240,7 @@ TEST_F(ImageCacheTest, LoadsARedirectedTile)
   // A redirected reply's url() is where it was redirected to, so the tile it
   // was for wasn't found and stayed loading forever (#1022).
   TileServer server;
+  server.Redirect("/old.png", "/tile.png");
   EXPECT_TRUE(Loads(server.Url("/old.png")));
   EXPECT_FALSE(Tracking());
 }
@@ -350,7 +282,7 @@ TEST_F(ImageCacheTest, LoadsATileOnceTheServerRecovers)
   // short outage left holes in the map (#1361).
   SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
   TileServer server;
-  server.FailNext(20);
+  server.AnswerNext(20, Answer::Busy);
   EXPECT_TRUE(Loads(server.Url("/tile.png")));
   EXPECT_EQ(21, server.Requests());
   EXPECT_FALSE(Tracking());
@@ -361,7 +293,7 @@ TEST_F(ImageCacheTest, WaitsBeforeAskingABusyServerAgain)
   // It was asked again on the next frame (#1361).
   SetRetryDelays(std::chrono::hours(1), std::chrono::hours(1));
   TileServer server;
-  server.FailNext(1);
+  server.AnswerNext(1, Answer::Busy);
   const QString uri = server.Url("/tile.png");
   ASSERT_TRUE(WaitFor([&]() {return Request(uri) && server.Requests() == 1 && !Tracking();}));
   for (int i = 0; i < 20; i++) {
@@ -399,16 +331,82 @@ TEST_F(ImageCacheTest, LoadsTilesAfterRequestsThatAreNeverAnswered)
     [&errors](const QString &, const QString & error) {errors.insert(error.toStdString());});
 
   TileServer server;
+  server.AnswerNext(6, Answer::Stall);
   ASSERT_TRUE(
     WaitFor(
       [&]() {
         for (int i = 0; i < 6; i++) {
-          Request(server.Url(QString("/stalled/%1.png").arg(i)));
+          Request(server.Url(QString("/%1.png").arg(i)));
         }
         return server.Requests() == 6;
       }));
   EXPECT_TRUE(Loads(server.Url("/tile.png")));
   EXPECT_EQ(std::set<std::string>{"Operation timed out"}, errors);
+}
+
+TEST_F(ImageCacheTest, LoadsATileAfterTheConnectionClosesPartway)
+{
+  SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
+  TileServer server;
+  // More often than it tries a tile that doesn't exist.
+  server.AnswerNext(20, Answer::CutShort);
+  EXPECT_TRUE(Loads(server.Url("/tile.png")));
+  EXPECT_EQ(21, server.Requests());
+  EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, LoadsATileAfterTheServerStopsPartway)
+{
+  SetRequestTimeout(100);
+  SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
+  TileServer server;
+  server.AnswerNext(2, Answer::StallPartway);
+  EXPECT_TRUE(Loads(server.Url("/tile.png")));
+  EXPECT_EQ(3, server.Requests());
+  EXPECT_FALSE(Tracking());
+}
+
+TEST_F(ImageCacheTest, DownloadsATileAgainThatIsNotAnImage)
+{
+  // Nothing says that part of it is missing, so it goes in the disk cache.  The
+  // tile was then read from there each time it was tried again, and also after
+  // mapviz restarted.
+  SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
+  TileServer server;
+  server.Redirect("/old.png", "/tile.png");
+  for (const char * path : {"/tile.png", "/old.png"}) {
+    SCOPED_TRACE(path);
+    cache_.Clear();
+    server.AnswerNext(4, Answer::CutShortWithoutLength);
+    EXPECT_TRUE(Loads(server.Url(path)));
+    EXPECT_FALSE(Tracking());
+  }
+}
+
+TEST_F(ImageCacheTest, WaitsBeforeDownloadingATileAgainThatIsNotAnImage)
+{
+  SetRetryDelays(std::chrono::hours(1), std::chrono::hours(1));
+  TileServer server;
+  server.AnswerNext(1, Answer::CutShortWithoutLength);
+  const QString uri = server.Url("/tile.png");
+  ASSERT_TRUE(WaitFor([&]() {return Request(uri) && server.Requests() == 1 && !Tracking();}));
+  for (int i = 0; i < 20; i++) {
+    EXPECT_NE(nullptr, Request(uri));
+    QCoreApplication::processEvents();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_EQ(1, server.Requests());
+}
+
+TEST_F(ImageCacheTest, GivesUpOnATileThatIsNeverAnImage)
+{
+  // As from a server that answers with a web page instead of an error.
+  SetRetryDelays(std::chrono::milliseconds(1), std::chrono::milliseconds(10));
+  TileServer server;
+  server.Serve("/page.png", "<html></html>");
+  const QString uri = server.Url("/page.png");
+  ASSERT_TRUE(WaitFor([&]() {return !Request(uri);}));
+  EXPECT_EQ(6, server.Requests());
 }
 
 TEST_F(ImageCacheTest, DoesNotLogApiKeys)

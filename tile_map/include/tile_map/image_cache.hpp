@@ -100,6 +100,11 @@ public:
   void SetPendingData(const QByteArray & data);
   QByteArray TakePendingData();
 
+  /// Whether to download it even if it is on disk, because what was downloaded
+  /// before isn't an image.
+  bool SkipDiskCache() const {return skip_disk_cache_;}
+  void SetSkipDiskCache(bool skip) {skip_disk_cache_ = skip;}
+
 private:
   QString uri_;
   size_t uri_hash_;
@@ -109,6 +114,7 @@ private:
 
   QByteArray pending_data_;
   bool has_pending_data_ = false;
+  bool skip_disk_cache_ = false;
 
   // Guards the members below.
   mutable std::mutex mutex_;
