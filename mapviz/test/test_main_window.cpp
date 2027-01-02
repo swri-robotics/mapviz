@@ -27,6 +27,7 @@
 // *****************************************************************************
 
 #include <gtest/gtest.h>
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
@@ -37,16 +38,22 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDir>
+#include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QEnterEvent>
+#include <QEvent>
 #include <QFile>
 #include <QIODevice>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QList>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QObject>
+#include <QPointF>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStatusBar>
@@ -59,7 +66,9 @@
 #include <QWidget>
 #include <Qt>
 #include <QtGlobal>
+#include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -69,7 +78,10 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <mapviz/color_button.hpp>
 #include <mapviz/config_item.hpp>
 #include <mapviz/map_canvas.hpp>
@@ -80,7 +92,12 @@
 #include <mapviz_interfaces/srv/add_mapviz_display.hpp>
 #include <mapviz_interfaces/srv/remove_mapviz_display.hpp>
 #include <marti_common_msgs/msg/key_value.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include "swri_transform_util/local_xy_util.h"
+#include "swri_transform_util/transform_manager.h"
+#include <tf2_ros/buffer.hpp>
 #include "ui_mapviz.h"  // NOLINT(build/include_subdir)
 
 namespace
@@ -100,16 +117,33 @@ public:
   using Mapviz::Open;
   using Mapviz::RemoveDisplays;
   using Mapviz::Save;
+  using Mapviz::TogglePinConfigPanel;
+  using Mapviz::UpdateFrames;
   using Mapviz::canvas_;
   using Mapviz::capture_directory_;
+  using Mapviz::image_transport_menu_;
+  using Mapviz::lat_lon_pos_label_;
+  using Mapviz::node_;
   using Mapviz::record_timer_;
   using Mapviz::rec_button_;
   using Mapviz::recenter_button_;
   using Mapviz::save_timer_;
   using Mapviz::screenshot_button_;
   using Mapviz::stop_button_;
+  using Mapviz::tf_manager_;
   using Mapviz::ui_;
   using Mapviz::vid_writer_;
+  using Mapviz::xy_pos_label_;
+
+  /// Adds a frame to TF.
+  void AddFrame(const std::string & parent, const std::string & child)
+  {
+    geometry_msgs::msg::TransformStamped transform;
+    transform.header.frame_id = parent;
+    transform.child_frame_id = child;
+    transform.transform.rotation.w = 1.0;
+    tf_buf_->setTransform(transform, "test", true);
+  }
 
   /// Adds a display with @p text in its form, and selects it.
   void Add(const std::string & name, const std::string & type, const QString & text)
@@ -206,6 +240,15 @@ void PickFile(QDialog & dialog, const QString & path)
   dialog.findChild<QLineEdit *>("fileNameEdit")->setText(path);
   // Its accept(), which checks the file, is protected.
   QMetaObject::invokeMethod(&dialog, "accept");
+}
+
+QStringList Items(const QComboBox * list)
+{
+  QStringList items;
+  for (int i = 0; i < list->count(); i++) {
+    items.append(list->itemText(i));
+  }
+  return items;
 }
 
 QByteArray Read(const QString & path)
@@ -723,6 +766,393 @@ TEST_F(MainWindowTest, ClearsTheHistoryOfEveryDisplay)
   EXPECT_EQ(QStringList({"one: ", "two: "}), window.Shown());
 }
 
+TEST_F(MainWindowTest, ListsTheFramesAsTheyArrive)
+{
+  MainWindow window;
+  window.Initialize();
+  window.AddFrame("odom", "base_link");
+  window.UpdateFrames();
+  EXPECT_EQ(QStringList({"base_link", "odom"}), Items(window.ui_.fixedframe));
+  EXPECT_EQ(QStringList({"<none>", "base_link", "odom"}), Items(window.ui_.targetframe));
+  // Nothing was chosen, so mapviz chooses the fixed frame, but the view follows
+  // nothing.
+  EXPECT_EQ("odom", window.ui_.fixedframe->currentText());
+  EXPECT_EQ("<none>", window.ui_.targetframe->currentText());
+
+  window.AddFrame("map", "odom");
+  window.UpdateFrames();
+  EXPECT_EQ(QStringList({"base_link", "map", "odom"}), Items(window.ui_.fixedframe));
+  EXPECT_EQ("map", window.ui_.fixedframe->currentText());
+}
+
+TEST_F(MainWindowTest, KeepsTheChosenFramesWhenOthersArrive)
+{
+  MainWindow window;
+  window.Initialize();
+  window.AddFrame("map", "odom");
+  window.AddFrame("odom", "base_link");
+  window.UpdateFrames();
+  window.ui_.fixedframe->setCurrentText("odom");
+  window.ui_.targetframe->setCurrentText("base_link");
+
+  window.AddFrame("base_link", "a_sensor");
+  window.UpdateFrames();
+  EXPECT_EQ(
+    QStringList({"a_sensor", "base_link", "map", "odom"}), Items(window.ui_.fixedframe));
+  EXPECT_EQ("odom", window.ui_.fixedframe->currentText());
+  EXPECT_EQ("base_link", window.ui_.targetframe->currentText());
+}
+
+TEST_F(MainWindowTest, ListsASavedFrameThatArrivesLater)
+{
+  MainWindow window;
+  window.Initialize();
+  window.ui_.fixedframe->setEditText("map");
+  window.ui_.targetframe->setEditText("robot");
+  window.AddFrame("odom", "base_link");
+  window.UpdateFrames();
+  // They can be chosen again, even though TF doesn't have them.
+  EXPECT_EQ(QStringList({"base_link", "odom", "map"}), Items(window.ui_.fixedframe));
+  EXPECT_EQ(
+    QStringList({"<none>", "base_link", "odom", "robot"}), Items(window.ui_.targetframe));
+  EXPECT_EQ("map", window.ui_.fixedframe->currentText());
+  EXPECT_EQ("robot", window.ui_.targetframe->currentText());
+}
+
+TEST_F(MainWindowTest, ListsTheFixedFrameAsATargetOnceItArrives)
+{
+  MainWindow window;
+  window.Initialize();
+  window.ui_.fixedframe->setEditText("world");
+  window.AddFrame("base_link", "camera");
+  window.UpdateFrames();
+  EXPECT_EQ(QStringList({"<none>", "base_link", "camera"}), Items(window.ui_.targetframe));
+
+  // The fixed frames were the same as before, with the one that was missing, so
+  // mapviz took it that nothing had changed.
+  window.AddFrame("world", "base_link");
+  window.UpdateFrames();
+  EXPECT_EQ(QStringList({"base_link", "camera", "world"}), Items(window.ui_.fixedframe));
+  EXPECT_EQ(
+    QStringList({"<none>", "base_link", "camera", "world"}), Items(window.ui_.targetframe));
+}
+
+TEST_F(MainWindowTest, LeavesTheFrameListsAloneWhileNothingChanges)
+{
+  MainWindow window;
+  window.Initialize();
+  window.ui_.fixedframe->setEditText("missing");
+  window.AddFrame("odom", "base_link");
+  window.UpdateFrames();
+
+  // They were filled again every second while TF didn't have the fixed frame,
+  // which moved the cursor of someone who was typing one.
+  window.ui_.fixedframe->setEditText("mising");
+  window.ui_.fixedframe->lineEdit()->setCursorPosition(3);
+  window.UpdateFrames();
+  EXPECT_EQ("mising", window.ui_.fixedframe->currentText());
+  EXPECT_EQ(3, window.ui_.fixedframe->lineEdit()->cursorPosition());
+}
+
+TEST_F(MainWindowTest, ShowsWhereTheMouseIs)
+{
+  MainWindow window;
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  EXPECT_FALSE(window.xy_pos_label_->isVisible());
+
+  // With as many decimals as a pixel needs.
+  Q_EMIT window.canvas_->Hover(1234.5678, -9.8765, 1.0);
+  EXPECT_TRUE(window.xy_pos_label_->isVisible());
+  EXPECT_EQ("fixed: 1235, -10", window.xy_pos_label_->text());
+  Q_EMIT window.canvas_->Hover(1234.5678, -9.8765, 0.05);
+  EXPECT_EQ("fixed: 1234.57, -9.88", window.xy_pos_label_->text());
+  Q_EMIT window.canvas_->Hover(1234.5678, -9.8765, 20.0);
+  EXPECT_EQ("fixed: 1235, -10", window.xy_pos_label_->text());
+
+  window.ui_.fixedframe->setEditText("odom");
+  Q_EMIT window.canvas_->Hover(1.0, 2.0, 1.0);
+  EXPECT_EQ("odom: 1, 2", window.xy_pos_label_->text());
+  // TF can't say where this is on the Earth.
+  EXPECT_FALSE(window.lat_lon_pos_label_->isVisible());
+
+  // The mouse left the map.
+  Q_EMIT window.canvas_->Hover(0.0, 0.0, 0.0);
+  EXPECT_FALSE(window.xy_pos_label_->isVisible());
+}
+
+TEST_F(MainWindowTest, ShowsTheLatitudeAndLongitudeOfTheMouse)
+{
+  const auto talker = std::make_shared<rclcpp::Node>("test_main_window_origin");
+  const auto publisher = talker->create_publisher<geometry_msgs::msg::PoseStamped>(
+    "/local_xy_origin", rclcpp::QoS(1).transient_local());
+  geometry_msgs::msg::PoseStamped origin;
+  origin.header.frame_id = "map";
+  origin.pose.position.x = -98.5;
+  origin.pose.position.y = 29.25;
+  origin.pose.orientation.w = 1.0;
+  publisher->publish(origin);
+
+  MainWindow window;
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  window.AddFrame("map", "odom");
+  window.UpdateFrames();
+  ASSERT_EQ("map", window.ui_.fixedframe->currentText());
+  ASSERT_TRUE(
+    QTest::qWaitFor([&]() {return window.tf_manager_->LocalXyUtil()->Initialized();}, 10000));
+
+  // A pixel is just less than 0.00001 degrees of latitude, and just more than
+  // that of longitude.
+  Q_EMIT window.canvas_->Hover(0.0, 0.0, 1.0);
+  EXPECT_TRUE(window.lat_lon_pos_label_->isVisible());
+  EXPECT_EQ("lat/lon: 29.250000, -98.50000", window.lat_lon_pos_label_->text());
+
+  // About 0.01 degrees to the north and to the east.
+  Q_EMIT window.canvas_->Hover(972.7, 1108.5, 100.0);
+  EXPECT_EQ("lat/lon: 29.2600, -98.490", window.lat_lon_pos_label_->text());
+
+  // It isn't left over from another frame.
+  window.ui_.fixedframe->setEditText("unconnected");
+  Q_EMIT window.canvas_->Hover(0.0, 0.0, 1.0);
+  EXPECT_TRUE(window.xy_pos_label_->isVisible());
+  EXPECT_FALSE(window.lat_lon_pos_label_->isVisible());
+
+  window.ui_.fixedframe->setEditText("map");
+  Q_EMIT window.canvas_->Hover(0.0, 0.0, 1.0);
+  EXPECT_TRUE(window.lat_lon_pos_label_->isVisible());
+  Q_EMIT window.canvas_->Hover(0.0, 0.0, 0.0);
+  EXPECT_FALSE(window.lat_lon_pos_label_->isVisible());
+}
+
+/// Publishes topics for the Auto button to find.
+class AutoSetupTest : public MainWindowTest
+{
+protected:
+  template<typename Message>
+  void Advertise(const std::string & topic, const rclcpp::QoS & qos)
+  {
+    publishers_.push_back(talker_->create_publisher<Message>(topic, qos));
+  }
+
+  /// Waits until @p window knows about every publisher.
+  ::testing::AssertionResult IsFoundBy(const MainWindow & window) const
+  {
+    const auto is_found = [&]() {
+        for (const auto & publisher : publishers_) {
+          const auto expected = std::count_if(
+            publishers_.begin(), publishers_.end(), [&](const auto & other) {
+              return std::string(other->get_topic_name()) == publisher->get_topic_name();
+            });
+          if (window.node_->count_publishers(publisher->get_topic_name()) !=
+            static_cast<size_t>(expected))
+          {
+            return false;
+          }
+        }
+        return true;
+      };
+    return QTest::qWaitFor(is_found, 10000) ?
+           ::testing::AssertionSuccess() : ::testing::AssertionFailure() << "not found";
+  }
+
+  /// A setting of the display in @p row.
+  static std::string Setting(const MainWindow & window, int row, const std::string & name)
+  {
+    YAML::Emitter emitter;
+    emitter << YAML::BeginMap;
+    window.Display(row)->SaveConfigPlugin(emitter, "");
+    emitter << YAML::EndMap;
+    return YAML::Load(emitter.c_str())[name].as<std::string>("");
+  }
+
+  rclcpp::Node::SharedPtr talker_ = std::make_shared<rclcpp::Node>("test_main_window_talker");
+  std::vector<rclcpp::PublisherBase::SharedPtr> publishers_;
+};
+
+TEST_F(AutoSetupTest, ShowsWhatIsPublished)
+{
+  Advertise<nav_msgs::msg::Path>("/test_auto/path", rclcpp::QoS(1).transient_local());
+  Advertise<sensor_msgs::msg::PointCloud2>("/test_auto/cloud", rclcpp::QoS(1));
+  // One of the two can't be received reliably.
+  Advertise<sensor_msgs::msg::PointCloud2>("/test_auto/cloud", rclcpp::QoS(1).best_effort());
+  MainWindow window;
+  window.Initialize();
+  window.AddFrame("map", "odom");
+  window.AddFrame("odom", "base_link");
+  ASSERT_TRUE(IsFoundBy(window));
+
+  window.ui_.autobutton->click();
+
+  // The map is below everything else, and lines are above point clouds.
+  const QStringList displays{
+    "map: OpenStreetMap", "/test_auto/cloud: /test_auto/cloud",
+    "/test_auto/path: /test_auto/path"};
+  ASSERT_EQ(displays, window.Shown());
+  EXPECT_EQ("mapviz_plugins/tile_map", window.Display(0)->Type());
+  EXPECT_EQ("mapviz_plugins/pointcloud2", window.Display(1)->Type());
+  EXPECT_EQ("mapviz_plugins/path", window.Display(2)->Type());
+  EXPECT_EQ("map", window.ui_.fixedframe->currentText());
+  EXPECT_EQ("base_link", window.ui_.targetframe->currentText());
+  EXPECT_EQ(
+    "Fixed frame: map.  Target frame: base_link.  Displays added: 3.",
+    window.ui_.statusbar->currentMessage());
+
+  const auto reliable = std::to_string(RMW_QOS_POLICY_RELIABILITY_RELIABLE);
+  const auto best_effort = std::to_string(RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT);
+  const auto transient_local = std::to_string(RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL);
+  const auto is_volatile = std::to_string(RMW_QOS_POLICY_DURABILITY_VOLATILE);
+  EXPECT_EQ(best_effort, Setting(window, 1, "qos_reliability"));
+  EXPECT_EQ(is_volatile, Setting(window, 1, "qos_durability"));
+  EXPECT_EQ(reliable, Setting(window, 2, "qos_reliability"));
+  EXPECT_EQ(transient_local, Setting(window, 2, "qos_durability"));
+}
+
+TEST_F(AutoSetupTest, KeepsTheDisplaysThatThereAre)
+{
+  Advertise<nav_msgs::msg::Path>("/test_auto/shown", rclcpp::QoS(1));
+  Advertise<nav_msgs::msg::Path>("/test_auto/new", rclcpp::QoS(1));
+  MainWindow window;
+  window.Initialize();
+  window.Add("mine", NOTE, "my note");
+  // This is the same topic, without its slash.
+  window.Add("my path", "mapviz_plugins/path", "test_auto/shown");
+  window.Add("unfinished", "mapviz_plugins/path", "");
+  window.Add("invalid", "mapviz_plugins/path", "not a topic");
+  const QStringList before = window.Shown();
+  window.ui_.fixedframe->setEditText("my_frame");
+  window.AddFrame("map", "base_link");
+  ASSERT_TRUE(IsFoundBy(window));
+
+  const auto answer_with = [](QMessageBox::StandardButton button) {
+      return [button](QDialog & dialog) {
+               auto * box = qobject_cast<QMessageBox *>(&dialog);
+               ASSERT_NE(nullptr, box);
+               // So that pressing Enter by accident is harmless.
+               EXPECT_EQ(box->button(QMessageBox::Cancel), box->defaultButton());
+               box->button(button)->click();
+             };
+    };
+  {
+    Answer answer(answer_with(QMessageBox::Cancel));
+    window.ui_.autobutton->click();
+  }
+  EXPECT_EQ(before, window.Shown());
+  EXPECT_EQ("my_frame", window.ui_.fixedframe->currentText());
+
+  {
+    Answer answer(answer_with(QMessageBox::Yes));
+    window.ui_.autobutton->click();
+  }
+  QStringList after = before;
+  after.prepend("map: OpenStreetMap");
+  after.append("/test_auto/new: /test_auto/new");
+  EXPECT_EQ(after, window.Shown());
+  EXPECT_EQ("map", window.ui_.fixedframe->currentText());
+
+  // Everything is shown by now.
+  {
+    Answer answer(answer_with(QMessageBox::Yes));
+    window.ui_.autobutton->click();
+  }
+  EXPECT_EQ(after, window.Shown());
+}
+
+TEST_F(AutoSetupTest, SaysThatThereIsNothingToShow)
+{
+  MainWindow window;
+  window.Initialize();
+  window.ui_.autobutton->click();
+
+  const auto * box = window.findChild<QMessageBox *>();
+  ASSERT_NE(nullptr, box);
+  EXPECT_TRUE(box->isVisible());
+  EXPECT_EQ("Nothing found", box->windowTitle());
+  EXPECT_EQ(QStringList(), window.Shown());
+}
+
+TEST_F(AutoSetupTest, AddsTheOthersWhenADisplayFails)
+{
+  Advertise<nav_msgs::msg::Path>("/test_auto/a_path", rclcpp::QoS(1));
+  Advertise<nav_msgs::msg::Path>("/test_auto/unloadable", rclcpp::QoS(1));
+  Advertise<nav_msgs::msg::Path>("/test_auto/z_path", rclcpp::QoS(1));
+  MainWindow window;
+  window.Initialize();
+  ASSERT_TRUE(IsFoundBy(window));
+  window.ui_.autobutton->click();
+
+  const auto * box = window.findChild<QMessageBox *>();
+  ASSERT_NE(nullptr, box);
+  EXPECT_TRUE(box->text().contains("mapviz_plugins/path (/test_auto/unloadable)")) <<
+    box->text().toStdString();
+  const QStringList shown = window.Shown();
+  EXPECT_TRUE(shown.contains("/test_auto/a_path: /test_auto/a_path"));
+  EXPECT_TRUE(shown.contains("/test_auto/z_path: /test_auto/z_path"));
+  EXPECT_TRUE(window.ui_.statusbar->currentMessage().endsWith("Displays added: 3."));
+}
+
+TEST_F(MainWindowTest, HidesAnUnpinnedPanelUntilTheMouseIsOverIt)
+{
+  MainWindow window;
+  window.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  QDockWidget * panel = window.ui_.configdock;
+  const int width = panel->width();
+  ASSERT_TRUE(window.ui_.configs->isVisible());
+
+  window.TogglePinConfigPanel(false);
+  EXPECT_FALSE(window.ui_.configs->isVisible());
+  EXPECT_LT(panel->maximumWidth(), 50);
+
+  QEnterEvent enter(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1));
+  QCoreApplication::sendEvent(panel, &enter);
+  EXPECT_TRUE(window.ui_.configs->isVisible());
+  EXPECT_TRUE(QTest::qWaitFor([&]() {return panel->width() >= width;}, 5000)) << panel->width();
+
+  QEvent leave(QEvent::Leave);
+  QCoreApplication::sendEvent(panel, &leave);
+  EXPECT_FALSE(window.ui_.configs->isVisible());
+  EXPECT_LT(panel->maximumWidth(), 50);
+
+  window.TogglePinConfigPanel(true);
+  EXPECT_TRUE(window.ui_.configs->isVisible());
+  QCoreApplication::sendEvent(panel, &leave);
+  EXPECT_TRUE(window.ui_.configs->isVisible());
+}
+
+TEST_F(MainWindowTest, KeepsTheImageTransportThatIsPicked)
+{
+  MainWindow window;
+  window.Initialize();
+  const auto checked = [&window]() {
+      // Opening the menu updates it.
+      Q_EMIT window.image_transport_menu_->aboutToShow();
+      QStringList transports;
+      for (const QAction * action : window.image_transport_menu_->actions()) {
+        if (action->isChecked()) {
+          transports.append(action->text());
+        }
+      }
+      return transports;
+    };
+  EXPECT_EQ(QStringList{"raw"}, checked());
+
+  // Only raw is sure to be installed, so add one.
+  auto * action = window.image_transport_menu_->addAction("test_transport");
+  action->setCheckable(true);
+  action->setActionGroup(window.image_transport_menu_->actions().front()->actionGroup());
+  int changes = 0;
+  QObject::connect(&window, &mapviz::Mapviz::ImageTransportChanged, [&changes]() {changes++;});
+  action->trigger();
+  EXPECT_EQ(1, changes);
+  EXPECT_EQ(QStringList{"test_transport"}, checked());
+
+  window.Save(Path("saved.mvc").toStdString());
+  EXPECT_EQ(
+    "test_transport",
+    YAML::LoadFile(Path("saved.mvc").toStdString())["image_transport"].as<std::string>(""));
+}
+
 int main(int argc, char ** argv)
 {
   // Leave the user's config, theme and logs alone.
@@ -738,6 +1168,9 @@ int main(int argc, char ** argv)
   // The window needs a QApplication.  The test runs headless; see the ENV set
   // on this target in CMakeLists.txt.
   QApplication app(argc, argv);
+  // The Auto button shows whatever is published, so keep away from any robots
+  // and other tests.
+  qputenv("ROS_DOMAIN_ID", QByteArray::number(1 + QCoreApplication::applicationPid() % 100));
   rclcpp::init(argc, argv);
   testing::InitGoogleTest(&argc, argv);
   const int result = RUN_ALL_TESTS();

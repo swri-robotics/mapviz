@@ -263,6 +263,8 @@ protected:
   VideoWriter * vid_writer_;
 
   bool updating_frames_;
+  /// The TF frames that the frame lists were last filled with.
+  std::vector<std::string> listed_frames_;
   /// Whether Mapviz still chooses the fixed frame, because nothing has set it.
   bool choose_fixed_frame_;
 

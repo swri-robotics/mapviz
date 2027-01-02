@@ -42,6 +42,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <mapviz/mapviz_plugin.hpp>
 #include <pluginlib/class_list_macros.hpp>
@@ -52,8 +53,9 @@ namespace mapviz_test_displays
 class Note : public mapviz::MapvizPlugin
 {
 public:
-  Note()
-  : form_(new QWidget()), text_(new QLineEdit(form_))
+  /// @param[in] setting What the text is called in a config.
+  explicit Note(std::string setting = "text")
+  : setting_(std::move(setting)), form_(new QWidget()), text_(new QLineEdit(form_))
   {
     text_->setObjectName("text");
     auto * layout = new QVBoxLayout(form_);
@@ -90,8 +92,8 @@ protected:
   void Transform() override {}
   void LoadConfig(const YAML::Node & node, const std::string &) override
   {
-    if (node["text"]) {
-      text_->setText(QString::fromStdString(node["text"].as<std::string>()));
+    if (node[setting_]) {
+      text_->setText(QString::fromStdString(node[setting_].as<std::string>()));
     }
   }
   void SaveConfig(YAML::Emitter & emitter, const std::string &) override
@@ -99,16 +101,55 @@ protected:
     if (text_->text() == "unsavable") {
       throw std::runtime_error("This text can't be saved");
     }
-    emitter << YAML::Key << "text" << YAML::Value << text_->text().toStdString();
+    emitter << YAML::Key << setting_ << YAML::Value << text_->text().toStdString();
   }
 
 private:
+  const std::string setting_;
   QPointer<QWidget> form_;
   QPointer<QLineEdit> text_;
 };
 
 /// Another type, to tell whether a display's type is kept.
 class Label : public Note {};
+
+/// Stands in for the displays that the Auto button adds.  Its text is the topic,
+/// and it also keeps the QoS that it is given.
+class Topic : public Note
+{
+public:
+  Topic()
+  : Note("topic") {}
+
+protected:
+  void LoadConfig(const YAML::Node & node, const std::string & path) override
+  {
+    Note::LoadConfig(node, path);
+    reliability_ = node["qos_reliability"].as<int>(-1);
+    durability_ = node["qos_durability"].as<int>(-1);
+    if (node["topic"].as<std::string>("").find("unloadable") != std::string::npos) {
+      throw std::runtime_error("This topic can't be loaded");
+    }
+  }
+  void SaveConfig(YAML::Emitter & emitter, const std::string & path) override
+  {
+    Note::SaveConfig(emitter, path);
+    emitter << YAML::Key << "qos_reliability" << YAML::Value << reliability_;
+    emitter << YAML::Key << "qos_durability" << YAML::Value << durability_;
+  }
+
+private:
+  int reliability_ = -1;
+  int durability_ = -1;
+};
+
+/// Stands in for the Tile Map display.  Its text is the source.
+class Map : public Note
+{
+public:
+  Map()
+  : Note("source") {}
+};
 
 /// A display that can't be created.
 class Broken : public Note
@@ -120,4 +161,6 @@ public:
 
 PLUGINLIB_EXPORT_CLASS(mapviz_test_displays::Note, mapviz::MapvizPlugin)
 PLUGINLIB_EXPORT_CLASS(mapviz_test_displays::Label, mapviz::MapvizPlugin)
+PLUGINLIB_EXPORT_CLASS(mapviz_test_displays::Topic, mapviz::MapvizPlugin)
+PLUGINLIB_EXPORT_CLASS(mapviz_test_displays::Map, mapviz::MapvizPlugin)
 PLUGINLIB_EXPORT_CLASS(mapviz_test_displays::Broken, mapviz::MapvizPlugin)
