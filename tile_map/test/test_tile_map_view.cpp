@@ -27,8 +27,11 @@
 // *****************************************************************************
 
 #include <gtest/gtest.h>
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QString>
+#include <QTemporaryDir>
+#include <QtGlobal>
 
 #include <cmath>
 #include <cstddef>
@@ -371,6 +374,26 @@ TEST_F(TileMapViewTest, ReportsWhenItsTexturesMayHaveChanged)
   EXPECT_TRUE(view.DrawnTiles().empty());
 }
 
+TEST_F(TileMapViewTest, ResettingTheCacheRemakesTheTilesInView)
+{
+  // They kept their textures until the view moved to other tiles, which put
+  // those back into the cache.
+  TileMapView view;
+  view.SetTileSource(
+    std::make_shared<tile_map::WmtsSource>(
+      "test", "file:///nonexistent/{level}/{x}/{y}.png", true, 20));
+  view.SetView(29.45, -98.61, 0.5, 800, 600);
+  const auto urls = TileUrls(view);
+  ASSERT_FALSE(urls.empty());
+
+  view.ResetCache();
+  EXPECT_TRUE(TileUrls(view).empty());
+
+  // The same view as before.
+  view.SetView(29.45, -98.61, 0.5, 800, 600);
+  EXPECT_EQ(urls, TileUrls(view));
+}
+
 TEST_F(TileMapViewTest, RemakesTilesWithANewApiKey)
 {
   // Tiles used to keep the URL with the old key until the view moved to
@@ -414,6 +437,9 @@ TEST_F(TileMapViewTest, TilesKnowWhereTheyAre)
 
 int main(int argc, char ** argv)
 {
+  // Resetting the cache mustn't delete the user's tiles.
+  QTemporaryDir scratch;
+  qputenv("XDG_CACHE_HOME", scratch.path().toLocal8Bit());
   // TileMapView owns an ImageCache, which needs a Qt event loop to live in.
   QCoreApplication app(argc, argv);
   testing::InitGoogleTest(&argc, argv);

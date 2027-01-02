@@ -707,6 +707,9 @@ void TileMapPlugin::SelectSource(const QString & source)
   if (iter != tile_sources_.end()) {
     selectTileSource(iter->second);
     initialized_ = true;
+  } else if (!WmtsSource::ValidateBaseUrl(ui_.base_url_text->text()).isEmpty()) {
+    // The URL of the last source is a start for a new one, but not its API key.
+    ui_.base_url_text->clear();
   }
 
   // Switching sources discards whatever was typed but not saved.
@@ -924,7 +927,8 @@ void TileMapPlugin::HandleTestReply(QNetworkReply * reply)
   }
 
   reply->deleteLater();
-  ui_.test_button->setEnabled(true);
+  // There may be unsaved changes since, which can't be tested.
+  UpdateControlState();
 }
 
 void TileMapPlugin::SaveCustomSource()
@@ -975,7 +979,9 @@ void TileMapPlugin::SaveCustomSource()
     }
   }
 
-  QString problem = WmtsSource::ValidateBaseUrl(ui_.base_url_text->text());
+  // Spaces often come along when a URL is copied.
+  const QString base_url = ui_.base_url_text->text().trimmed();
+  QString problem = WmtsSource::ValidateBaseUrl(base_url);
   if (!problem.isEmpty()) {
     QMessageBox mbox;
     mbox.setText(problem);
@@ -987,41 +993,52 @@ void TileMapPlugin::SaveCustomSource()
     }
   }
 
+  const QString title = tr("Save New Tile Source");
+  const auto confirm_replacing = [this, &title](const QString & source_name) {
+      return QMessageBox::warning(
+        config_widget_, title,
+        tr("There is already a tile source named \"%1\". Do you want to replace it?")
+        .arg(source_name),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes;
+    };
   QString name = default_name;
-  bool ok = false;
   while (true) {
+    bool ok = false;
     name = QInputDialog::getText(
-      config_widget_,
-      tr("Save New Tile Source"),
-      tr("Tile Source Name:"),
-      QLineEdit::Normal,
-      name,
-      &ok).trimmed();
-    if (!ok || !IsBuiltInSourceName(tile_sources_, name)) {
+      config_widget_, title, tr("Tile Source Name:"), QLineEdit::Normal, name, &ok).trimmed();
+    if (!ok || name.isEmpty()) {
+      return;
+    }
+    const bool is_source = tile_sources_.count(name) != 0;
+    if (IsBuiltInSourceName(tile_sources_, name)) {
+      // Saving under a built-in source's name would replace that source.
+      QMessageBox::warning(
+        config_widget_, title,
+        tr("\"%1\" is the name of a built-in tile source. Choose another name.").arg(name));
+    } else if (!is_source && ui_.source_combo->findText(name) != -1) {
+      // The entry for adding a source would be replaced.
+      QMessageBox::warning(
+        config_widget_, title,
+        tr("\"%1\" can't be the name of a tile source. Choose another name.").arg(name));
+    } else if (!is_source || name == default_name || confirm_replacing(name)) {
       break;
     }
-    // Saving under a built-in source's name would replace that source.
-    QMessageBox::warning(
-      config_widget_,
-      tr("Save New Tile Source"),
-      tr("\"%1\" is the name of a built-in tile source. Choose another name.").arg(name));
   }
-  if (ok && !name.isEmpty()) {
-    std::shared_ptr<WmtsSource> source = std::make_shared<WmtsSource>(
-      name,
-      ui_.base_url_text->text(),
-      true,
-      ui_.max_zoom_spin_box->value());
-    int existing_index = ui_.source_combo->findText(name);
-    if (existing_index != -1) {
-      ui_.source_combo->removeItem(existing_index);
-    }
-    tile_sources_[name] = source;
-    ui_.source_combo->addItem(name);
-    int new_index = ui_.source_combo->findText(name);
-    ui_.source_combo->setCurrentIndex(new_index);
-    SelectSource(name);
+
+  std::shared_ptr<WmtsSource> source = std::make_shared<WmtsSource>(
+    name,
+    base_url,
+    true,
+    ui_.max_zoom_spin_box->value());
+  int existing_index = ui_.source_combo->findText(name);
+  if (existing_index != -1) {
+    ui_.source_combo->removeItem(existing_index);
   }
+  tile_sources_[name] = source;
+  ui_.source_combo->addItem(name);
+  int new_index = ui_.source_combo->findText(name);
+  ui_.source_combo->setCurrentIndex(new_index);
+  SelectSource(name);
 }
 
 void TileMapPlugin::ResetTileCache()

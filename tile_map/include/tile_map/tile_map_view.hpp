@@ -86,6 +86,8 @@ public:
 
   bool IsReady();
 
+  /// Forgets every tile, even those in view.  The next SetView() asks for them
+  /// again.
   void ResetCache();
 
   void SetLogger(rclcpp::Logger logger);
@@ -152,7 +154,8 @@ private:
   int64_t center_x_;
   int64_t center_y_;
 
-  int64_t size_;
+  /// How many tiles wide and high the view is, or 0 before there are any.
+  int64_t size_ = 0;
 
   int32_t width_;
   int32_t height_;
