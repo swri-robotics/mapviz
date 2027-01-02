@@ -168,25 +168,27 @@ public:
   /**
    * Set a datatype filter to limit displayed topics based on their
    * types.  If the vector is empty (default), the dialog will display
-   * all available topics.
+   * all available topics.  Hidden topics, which have a part that starts with
+   * an underscore, are never displayed.
    */
   void setDatatypeFilter(const std::vector<std::string> & datatypes);
 
   /**
    * Returns the currently selected topic and QoS profile. If multiple
    * topics are allowed, this will only return the first selected element.
-   * If there is no selection, the returned info will have an empty topic
-   * name and default QoS profile.
+   * If there is no selection, the topic name is empty.
    */
   std::pair<std::string, rmw_qos_profile_t> selectedTopic() const;
   /**
-   * Returns the currently selected topics and QoS setting.  If there is no
-   * selection, the returned vector will be empty and the QoS will be the RMW
-   * default.
+   * Returns the currently selected topics, in the order they're listed, and
+   * the QoS settings.  If there is no selection, the vector is empty.
    */
   std::pair<std::vector<std::string>, rmw_qos_profile_t> selectedTopics() const;
 
 private:
+  /// The names of the selected topics, in the order they're listed.
+  std::vector<std::string> selectedNames() const;
+
   void timerEvent(QTimerEvent *) override;
   void closeEvent(QCloseEvent *) override;
 
@@ -201,7 +203,6 @@ private:
   std::set<std::string> allowed_datatypes_;
   std::map<std::string, std::vector<std::string>> known_topics_;
 
-  std::vector<std::string> displayed_topics_;
   int fetch_topics_timer_id_;
   std::unique_ptr<Ui::TopicSelect> ui_;
 

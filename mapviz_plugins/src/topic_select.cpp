@@ -34,14 +34,10 @@
 #include <QSpinBox>
 #include <QTimerEvent>
 #include <QAbstractItemView>
-#include <QItemSelectionModel>
 #include <QListWidgetItem>
-#include <QModelIndex>
-#include <QModelIndexList>
 #include <QRadioButton>
 #include <QString>
 #include <Qt>
-#include <QtGlobal>
 
 // *****************************************************************************
 //
@@ -74,7 +70,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -263,6 +258,8 @@ void SelectTopicDialog::allowMultipleTopics(
 {
   if (allow) {
     ui_->topicList->setSelectionMode(QAbstractItemView::MultiSelection);
+    // A click no longer deselects the topic that was selected to start with.
+    ui_->topicList->clearSelection();
   } else {
     ui_->topicList->setSelectionMode(QAbstractItemView::SingleSelection);
   }
@@ -292,24 +289,21 @@ std::pair<std::string, rmw_qos_profile_t> SelectTopicDialog::selectedTopic() con
   }
 }
 
+std::vector<std::string> SelectTopicDialog::selectedNames() const
+{
+  // From the list itself, because its order depends on the user's language.
+  std::vector<std::string> names;
+  for (int row = 0; row < ui_->topicList->count(); row++) {
+    const QListWidgetItem * item = ui_->topicList->item(row);
+    if (item->isSelected()) {
+      names.push_back(item->text().toStdString());
+    }
+  }
+  return names;
+}
+
 std::pair<std::vector<std::string>, rmw_qos_profile_t> SelectTopicDialog::selectedTopics() const
 {
-  QModelIndexList qt_selection = ui_->topicList->selectionModel()->selectedIndexes();
-
-  std::vector<std::string> selection;
-  selection.resize(qt_selection.size());
-  for (int i = 0; i < qt_selection.size(); i++) {
-    if (!qt_selection[i].isValid()) {
-      continue;
-    }
-
-    int row = qt_selection[i].row();
-    if (row < 0 || static_cast<size_t>(row) >= displayed_topics_.size()) {
-      continue;
-    }
-
-    selection[i] = displayed_topics_[row];
-  }
   rmw_qos_profile_t qos = rmw_qos_profile_default;
   qos.depth = static_cast<size_t>(ui_->depthSpinBox->value());
   qos.history = CheckedPolicy(
@@ -325,26 +319,34 @@ std::pair<std::vector<std::string>, rmw_qos_profile_t> SelectTopicDialog::select
     *ui_->durabilityTransientRadioButton, RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL,
     *ui_->durabilityVolatileRadioButton, RMW_QOS_POLICY_DURABILITY_VOLATILE);
 
-  auto ret_value = std::pair<std::vector<std::string>, rmw_qos_profile_t>(
-    std::move(selection),
-    std::move(qos));
-
-  return ret_value;
+  return {selectedNames(), qos};
 }
 
 void SelectTopicDialog::fetchTopics()
 {
-  known_topics_ = source_.topics();
+  std::map<std::string, std::vector<std::string>> topics = source_.topics();
+  // Keep what is selected, even if its publisher has just stopped.  The list
+  // would select the topic next to it, which could then be accepted by mistake.
+  for (const std::string & name : selectedNames()) {
+    topics.emplace(name, known_topics_[name]);
+  }
+  known_topics_ = std::move(topics);
   updateDisplayedTopics();
 }
 
 std::vector<std::string> SelectTopicDialog::filterTopics(
   const std::map<std::string, std::vector<std::string>> & topics) const
 {
-  QString topic_filter = ui_->filterLineEdit->text();
+  const QString topic_filter = ui_->filterLineEdit->text().trimmed();
   std::vector<std::string> filtered;
 
   for (auto const & topic : topics) {
+    // Hidden topics are for ROS's own use, such as the copy of an image or point
+    // cloud topic that Lyrical publishes as <topic>/_buf_cpu.
+    if (topic.first.find("/_") != std::string::npos) {
+      continue;
+    }
+
     if (!allowed_datatypes_.empty()) {
       // Skip any topic names that don't contain allowed types
       bool missing_allowed_type = true;   // Assume the worst
@@ -374,63 +376,31 @@ std::vector<std::string> SelectTopicDialog::filterTopics(
 
 void SelectTopicDialog::updateDisplayedTopics()
 {
-  std::vector<std::string> next_displayed_topics = filterTopics(known_topics_);
-
-  // It's a lot more work to keep track of the additions/removals like
-  // this compared to resetting the QListWidget's items each time, but
-  // it allows Qt to properly track the selection and current items
-  // across updates, which results in much less frustration for the user.
-
-  displayed_topics_.clear();
-  std::set<std::string> prev_names;
-
-  for (int i = 0; i < ui_->topicList->count(); i++) {
-    prev_names.insert(ui_->topicList->item(i)->text().toStdString());
-    displayed_topics_.push_back(ui_->topicList->item(i)->text().toStdString());
-  }
-  std::set<std::string> next_names;
-  for (const auto & next_displayed_topic : next_displayed_topics) {
-    next_names.insert(next_displayed_topic);
-  }
-
-  std::set<std::string> added_names;
-  std::set_difference(
-    next_names.begin(), next_names.end(),
-    prev_names.begin(), prev_names.end(),
-    std::inserter(added_names, added_names.end()));
-
-  std::set<std::string> removed_names;
-  std::set_difference(
-    prev_names.begin(), prev_names.end(),
-    next_names.begin(), next_names.end(),
-    std::inserter(removed_names, removed_names.end()));
-
-  // Remove all the removed names
-  size_t removed = 0;
-  for (size_t i = 0; i < displayed_topics_.size(); i++) {
-    if (removed_names.count(displayed_topics_[i]) == 0) {
-      continue;
-    }
-    RCLCPP_DEBUG(source_.logger, "Removing %s", displayed_topics_[i].c_str());
-
-    QListWidgetItem * item = ui_->topicList->takeItem(i - removed);
-    delete item;
-    removed++;
-  }
-
-  // Now we can add the new items.
-  for (size_t i = 0; i < next_displayed_topics.size(); i++) {
-    if (added_names.count(next_displayed_topics[i]) == 0) {
-      continue;
-    }
-
-    ui_->topicList->insertItem(i, QString::fromStdString(next_displayed_topics[i]));
-    RCLCPP_DEBUG(source_.logger, "Inserting %s", next_displayed_topics[i].c_str());
-    if (ui_->topicList->count() == 1) {
-      ui_->topicList->setCurrentRow(0);
+  // It's more work to keep track of the additions and removals than to fill the
+  // list again each time, but it allows Qt to keep the selection and the current
+  // item across updates, which results in much less frustration for the user.
+  QListWidget & list = *ui_->topicList;
+  const std::vector<std::string> topics = filterTopics(known_topics_);
+  std::set<std::string> added(topics.begin(), topics.end());
+  for (int row = 0; row < list.count(); ) {
+    const std::string name = list.item(row)->text().toStdString();
+    if (added.erase(name) > 0) {
+      row++;
+    } else {
+      RCLCPP_DEBUG(source_.logger, "Removing %s", name.c_str());
+      delete list.takeItem(row);
     }
   }
 
-  displayed_topics_.swap(next_displayed_topics);
+  const bool was_empty = list.count() == 0;
+  for (const std::string & name : added) {
+    RCLCPP_DEBUG(source_.logger, "Inserting %s", name.c_str());
+    list.addItem(QString::fromStdString(name));
+  }
+  if (was_empty && !added.empty() &&
+    list.selectionMode() == QAbstractItemView::SingleSelection)
+  {
+    list.setCurrentRow(0);
+  }
 }
 }  // namespace mapviz_plugins

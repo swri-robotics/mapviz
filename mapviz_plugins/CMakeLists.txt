@@ -397,6 +397,7 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(Qt${QT_VERSION_MAJOR}Test REQUIRED)
 
   # A package that uses this one has to configure against an OpenCV with only
   # the core module, since that's all the exported targets link publicly.
@@ -496,6 +497,16 @@ if(BUILD_TESTING)
     target_link_libraries(test_display_settings class_loader::class_loader ${mapviz_TARGETS})
   endif()
 
+  ament_add_gtest(test_display_topics test/test_display_topics.cpp
+    ENV QT_QPA_PLATFORM=offscreen)
+  if(TARGET test_display_topics)
+    add_dependencies(test_display_topics ${PROJECT_NAME})
+    target_compile_definitions(test_display_topics
+      PRIVATE MAPVIZ_PLUGINS_LIBRARY="$<TARGET_FILE:${PROJECT_NAME}>")
+    target_link_libraries(test_display_topics
+      class_loader::class_loader ${mapviz_TARGETS} Qt${QT_VERSION_MAJOR}::Test)
+  endif()
+
   ament_add_gtest(test_plugin_signals test/test_plugin_signals.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_plugin_signals)
@@ -515,7 +526,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_topic_select test/test_topic_select.cpp
     ENV QT_QPA_PLATFORM=offscreen)
   if(TARGET test_topic_select)
-    target_link_libraries(test_topic_select ${PROJECT_NAME})
+    target_link_libraries(test_topic_select ${PROJECT_NAME} Qt${QT_VERSION_MAJOR}::Test)
     target_include_directories(test_topic_select
       PRIVATE ${MAPVIZ_PLUGINS_AUTOGEN_INCLUDE_DIR})
   endif()
